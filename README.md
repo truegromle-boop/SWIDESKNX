@@ -1,19 +1,37 @@
 # DeskNX
 
-Nintendo Switch homebrew application built as an NRO.
+A homebrew desktop and launcher for Nintendo Switch (NRO).
 
-## Requirements
+## Status
 
-- [devkitPro](https://devkitpro.org/wiki/Getting_Started) with devkitA64, libnx and tools
-- DEVKITPRO environment variable (or the default install path)
+Project bootstrap: build pipeline and minimal libnx skeleton are in place.
+Product features are under active development.
 
 ## Build
 
-~~~sh
-make
-~~~
+### GitHub Actions (recommended)
 
-The build produces desknx.nro.
+Every push to `main` builds `desknx.nro` in the `devkitpro/devkita64` container.
+The resulting `desknx.nro` and `desknx.nacp` are attached to the workflow run
+as the `desknx-nro` artifact.
+
+### Locally with devkitPro
+
+Requirements:
+
+- [devkitPro](https://devkitpro.org/wiki/Getting_Started) with `switch-dev`
+  (devkitA64, libnx, switch-tools)
+- `DEVKITPRO` pointing to the devkitPro installation
+
+```sh
+make -j"$(nproc)"
+```
+
+The build produces `desknx.nro` in the project root.
+
+> On Windows + MSYS2, GNU make has trouble with spaces in the project path.
+> If the checkout path contains spaces, map a drive letter first:
+> `subst X: "C:\path\to\SWIDESKNX"` and build from `X:\` (or use CI).
 
 ## Run on a Switch
 
@@ -21,15 +39,16 @@ The build produces desknx.nro.
 2. Find the console IP in System Settings or hbmenu.
 3. From this directory run:
 
-~~~sh
+```sh
 nxlink -s -a <switch-ip> desknx.nro
-~~~
+```
 
-The -s flag keeps stdout attached to the console. Press + in the app to exit.
+The `-s` flag keeps stdout attached to the console. Press `+` in the app to exit.
 
 ## Layout
 
-- source/main.c - application entry point
-- include/ - headers
-- data/ - binary assets compiled into the application
-- romfs/ - files packaged into RomFS
+- `source/` — application sources (`main.c` is the entry point)
+- `include/` — headers
+- `data/` — binary assets compiled into the application
+- `romfs/` — files packaged into RomFS
+- `.github/workflows/build.yml` — CI that builds and uploads the NRO

@@ -7,6 +7,7 @@
 // "unknown" state instead of inventing values.
 
 #include "platform.h"
+#include "log.h"
 #include "model.h"
 
 #include "../vendor/stb_image.h"
@@ -36,9 +37,7 @@ constexpr const char *kBackupConfig = "config.json.bak";
 constexpr const char *kCorruptConfig = "config.json.corrupt";
 constexpr const char *kTmpConfig = "config.json.tmp";
 constexpr const char *kTmpBackup = "config.json.bak.tmp";
-constexpr const char *kLogPath = "sdmc:/switch/DeskNX/desknx.log";
 constexpr const char *kHomebrewRoot = "sdmc:/switch/";
-constexpr size_t kMaxLogBytes = 192u * 1024u;
 constexpr size_t kMaxNroEntries = 200;
 constexpr size_t kMaxIconBytes = 0x40000;
 
@@ -290,12 +289,17 @@ void scanNroDir(const std::string &dir, int depth, std::vector<std::string> &pat
 class SwitchPlatform final : public Platform {
 public:
     bool init() override {
+        LOG_INFO("platform: init begin");
+        LOG_INFO("platform: romfsInit");
         Result rc = romfsInit();
-        logLine(std::string("init romfs=") + (R_SUCCEEDED(rc) ? "ok" : "fail"));
-        if (!ensureConfigDir()) logLine("config dir unavailable");
+        romfsOk_ = R_SUCCEEDED(rc);
+        logWriteResult(romfsOk_ ? LogLevel::Info : LogLevel::Warn, "platform: romfsInit", rc);
+        if (!ensureConfigDir()) LOG_WARN("platform: config dir unavailable");
 
+        LOG_INFO("platform: setsysInitialize");
         rc = setsysInitialize();
         setsysOk_ = R_SUCCEEDED(rc);
+        logWriteResult(setsysOk_ ? LogLevel::Info : LogLevel::Warn, "platform: setsysInitialize", rc);
         if (setsysOk_) {
             SetSysFirmwareVersion fw {};
             if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw))) {
@@ -307,63 +311,104 @@ public:
                                   static_cast<unsigned>(fw.minor), static_cast<unsigned>(fw.micro));
                     fw_.firmware = buf;
                 }
+                LOG_INFO("platform: firmware=%s", fw_.firmware.c_str());
+            } else {
+                LOG_WARN("platform: setsysGetFirmwareVersion failed");
             }
             SetSysDeviceNickName nn {};
             if (R_SUCCEEDED(setsysGetDeviceNickname(&nn))) {
                 fw_.nicknameKnown = true;
                 fw_.nickname = boundedField(nn.nickname, sizeof(nn.nickname));
+                LOG_INFO("platform: nickname read (len=%zu)", fw_.nickname.size());
+            } else {
+                LOG_WARN("platform: setsysGetDeviceNickname failed");
             }
         }
 
-        if (R_SUCCEEDED(setInitialize())) {
+        LOG_INFO("platform: setInitialize");
+        rc = setInitialize();
+        setOk_ = R_SUCCEEDED(rc);
+        logWriteResult(setOk_ ? LogLevel::Info : LogLevel::Warn, "platform: setInitialize", rc);
+        if (setOk_) {
             u64 code = 0;
             SetLanguage sl = SetLanguage_ENUS;
             if (R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &sl))) {
                 defaultLanguage_ = (sl == SetLanguage_RU) ? "ru" : "en";
             }
             setExit();
+            setOk_ = false;
         }
         language_ = defaultLanguage_;
+        LOG_INFO("platform: default language=%s", defaultLanguage_.c_str());
 
-        nsOk_ = R_SUCCEEDED(nsInitialize());
-        psmOk_ = R_SUCCEEDED(psmInitialize());
-        nifmOk_ = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
-        timeOk_ = R_SUCCEEDED(timeInitialize());
-        accOk_ = R_SUCCEEDED(accountInitialize(AccountServiceType_Application));
+        LOG_INFO("platform: nsInitialize");
+        rc = nsInitialize();
+        nsOk_ = R_SUCCEEDED(rc);
+        logWriteResult(nsOk_ ? LogLevel::Info : LogLevel::Warn, "platform: nsInitialize", rc);
 
+        LOG_INFO("platform: psmInitialize");
+        rc = psmInitialize();
+        psmOk_ = R_SUCCEEDED(rc);
+        logWriteResult(psmOk_ ? LogLevel::Info : LogLevel::Warn, "platform: psmInitialize", rc);
+
+        LOG_INFO("platform: nifmInitialize");
+        rc = nifmInitialize(NifmServiceType_User);
+        nifmOk_ = R_SUCCEEDED(rc);
+        logWriteResult(nifmOk_ ? LogLevel::Info : LogLevel::Warn, "platform: nifmInitialize", rc);
+
+        LOG_INFO("platform: timeInitialize");
+        rc = timeInitialize();
+        timeOk_ = R_SUCCEEDED(rc);
+        logWriteResult(timeOk_ ? LogLevel::Info : LogLevel::Warn, "platform: timeInitialize", rc);
+
+        LOG_INFO("platform: accountInitialize");
+        rc = accountInitialize(AccountServiceType_Application);
+        accOk_ = R_SUCCEEDED(rc);
+        logWriteResult(accOk_ ? LogLevel::Info : LogLevel::Warn, "platform: accountInitialize", rc);
+
+        LOG_INFO("platform: pad/touch init");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         padInitializeDefault(&pad_);
         hidInitializeTouchScreen();
         touchActive_ = false;
 
+        LOG_INFO("platform: appletGetAppletType");
         appletMode_ = appletGetAppletType();
-        logLine(std::string("services ns=") + (nsOk_ ? "1" : "0") + " psm=" + (psmOk_ ? "1" : "0") +
-                " nifm=" + (nifmOk_ ? "1" : "0") + " setsys=" + (setsysOk_ ? "1" : "0") +
-                " time=" + (timeOk_ ? "1" : "0") + " appletMode=" + std::to_string(static_cast<int>(appletMode_)));
+        LOG_INFO("platform: services ns=%d psm=%d nifm=%d setsys=%d time=%d acc=%d appletMode=%d",
+                 nsOk_ ? 1 : 0, psmOk_ ? 1 : 0, nifmOk_ ? 1 : 0, setsysOk_ ? 1 : 0, timeOk_ ? 1 : 0,
+                 accOk_ ? 1 : 0, static_cast<int>(appletMode_));
+        LOG_INFO("platform: init done");
         return true;
     }
 
     void shutdown() override {
-        logLine("shutdown");
+        LOG_INFO("platform: shutdown begin");
         if (psmOk_) psmExit();
         if (nifmOk_) nifmExit();
         if (nsOk_) nsExit();
         if (accOk_) accountExit();
         if (timeOk_) timeExit();
+        if (setOk_) setExit();
         if (setsysOk_) setsysExit();
-        romfsExit();
+        if (romfsOk_) romfsExit();
+        LOG_INFO("platform: shutdown done");
     }
 
     bool loadResource(const std::string &path, std::vector<uint8_t> &out) override {
         std::string full = "romfs:/" + path;
         FILE *f = std::fopen(full.c_str(), "rb");
-        if (!f) return false;
+        if (!f) {
+            LOG_WARN("platform: loadResource missing %s", full.c_str());
+            return false;
+        }
         if (std::fseek(f, 0, SEEK_END) != 0) {
+            LOG_WARN("platform: loadResource seek failed %s", full.c_str());
             std::fclose(f);
             return false;
         }
         long sz = std::ftell(f);
         if (sz <= 0 || sz > 32 * 1024 * 1024) {
+            LOG_WARN("platform: loadResource bad size %ld for %s", sz, full.c_str());
             std::fclose(f);
             return false;
         }
@@ -371,7 +416,12 @@ public:
         out.assign(static_cast<size_t>(sz), 0);
         size_t got = std::fread(out.data(), 1, out.size(), f);
         std::fclose(f);
-        return got == out.size();
+        if (got != out.size()) {
+            LOG_ERROR("platform: loadResource short read %s (%zu/%zu)", full.c_str(), got, out.size());
+            return false;
+        }
+        LOG_DEBUG("platform: loadResource %s (%ld bytes)", full.c_str(), sz);
+        return true;
     }
 
     std::string defaultLanguage() override { return defaultLanguage_; }
@@ -522,6 +572,11 @@ public:
         si.firmware = fw_.firmware;
         si.nicknameKnown = fw_.nicknameKnown;
         si.nickname = fw_.nickname;
+        if (full) {
+            LOG_INFO("platform: system info net=%d battery=%d mem=%d storage=%d controllers=%d firmware=%d nickname=%d",
+                     si.netKnown ? 1 : 0, si.batteryKnown ? 1 : 0, si.memoryKnown ? 1 : 0, si.storageKnown ? 1 : 0,
+                     si.controllersKnown ? 1 : 0, si.firmwareKnown ? 1 : 0, si.nicknameKnown ? 1 : 0);
+        }
         return si;
     }
 
@@ -629,8 +684,10 @@ public:
     bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) override {
         error.clear();
         out.clear();
+        LOG_INFO("scanGames: begin");
         if (!nsOk_) {
             error = tr("Служба приложений недоступна", "Application service unavailable");
+            LOG_WARN("scanGames: ns service unavailable");
             return false;
         }
         std::vector<u64> ids;
@@ -663,8 +720,11 @@ public:
         std::unique_ptr<NsApplicationControlData> ctl(new (std::nothrow) NsApplicationControlData());
         if (!ctl) {
             error = tr("Недостаточно памяти для списка игр", "Not enough memory for the game list");
+            LOG_ERROR("scanGames: out of memory for control data");
             return false;
         }
+        LOG_INFO("scanGames: listed=%zu", ids.size());
+        size_t ctlFailed = 0;
         for (u64 id : ids) {
             DiscoveredGame g;
             g.id = "game:" + hexTitleId(id);
@@ -672,6 +732,10 @@ public:
             u64 actual = 0;
             Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, id, ctl.get(),
                                                     sizeof(NsApplicationControlData), &actual);
+            if (R_FAILED(rc) && ctlFailed < 3) {
+                ++ctlFailed;
+                logWriteResult(LogLevel::Warn, ("scanGames: control data " + hexTitleId(id)).c_str(), rc);
+            }
             if (R_SUCCEEDED(rc)) {
                 std::string title, author;
                 if (pickNacpText(ctl->nacp, language_, title, author)) {
@@ -695,18 +759,19 @@ public:
             }
             out.push_back(std::move(g));
         }
-        logLine("scanGames found=" + std::to_string(out.size()));
+        LOG_INFO("scanGames: done found=%zu", out.size());
         return true;
     }
 
     bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) override {
         error.clear();
         out.clear();
+        LOG_INFO("scanHomebrew: begin");
         DIR *root = opendir("sdmc:/switch");
         if (!root) {
             error = tr("Не удалось открыть папку sdmc:/switch на SD-карте",
                        "Could not open sdmc:/switch on the SD card");
-            logLine("scanHomebrew opendir failed");
+            LOG_WARN("scanHomebrew: opendir sdmc:/switch failed (errno=%d)", errno);
             return false;
         }
         closedir(root);
@@ -715,6 +780,7 @@ public:
         scanNroDir("sdmc:/switch", 4, paths);
         std::sort(paths.begin(), paths.end());
         if (paths.size() > kMaxNroEntries) paths.resize(kMaxNroEntries);
+        LOG_INFO("scanHomebrew: nro paths=%zu", paths.size());
 
         for (const std::string &path : paths) {
             struct stat st {};
@@ -732,7 +798,7 @@ public:
             h.hasIcon = meta.hasIcon;
             out.push_back(std::move(h));
         }
-        logLine("scanHomebrew found=" + std::to_string(out.size()));
+        LOG_INFO("scanHomebrew: done found=%zu", out.size());
         return true;
     }
 
@@ -750,7 +816,9 @@ public:
         if (actual <= iconStart) return false;
         u64 len = actual - iconStart;
         if (len > sizeof(ctl->icon)) len = sizeof(ctl->icon);
-        return decodeJpegImage(ctl->icon, static_cast<int>(len), out);
+        const bool ok = decodeJpegImage(ctl->icon, static_cast<int>(len), out);
+        if (!ok) LOG_DEBUG("platform: game icon decode failed for %s", gameId.c_str());
+        return ok;
     }
 
     bool loadHomebrewIcon(const std::string &path, Image &out) override {
@@ -767,14 +835,21 @@ public:
                   std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
         std::fclose(f);
         if (!ok) return false;
-        return decodeJpegImage(bytes.data(), static_cast<int>(bytes.size()), out);
+        const bool decoded = decodeJpegImage(bytes.data(), static_cast<int>(bytes.size()), out);
+        if (!decoded) LOG_DEBUG("platform: homebrew icon decode failed for %s", path.c_str());
+        return decoded;
     }
 
     std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,
                              bool &canceled) override {
         canceled = true;
+        LOG_INFO("platform: openKeyboard maxLen=%d initial=%zu", maxLen, initial.size());
         SwkbdConfig kbd {};
-        if (R_FAILED(swkbdCreate(&kbd, 0))) return initial;
+        Result rc = swkbdCreate(&kbd, 0);
+        if (R_FAILED(rc)) {
+            logWriteResult(LogLevel::Warn, "platform: swkbdCreate failed", rc);
+            return initial;
+        }
         swkbdConfigMakePresetDefault(&kbd);
         swkbdConfigSetType(&kbd, SwkbdType_Normal);
         swkbdConfigSetHeaderText(&kbd, title.c_str());
@@ -789,11 +864,15 @@ public:
         if (maxLen > 0) cap = std::max<size_t>(256, static_cast<size_t>(maxLen) * 4u + 16u);
         if (cap > 4096) cap = 4096;
         std::vector<char> buf(cap, 0);
-        Result rc = swkbdShow(&kbd, buf.data(), buf.size());
+        rc = swkbdShow(&kbd, buf.data(), buf.size());
         swkbdClose(&kbd);
-        if (R_FAILED(rc)) return initial;
+        if (R_FAILED(rc)) {
+            logWriteResult(LogLevel::Warn, "platform: swkbdShow failed", rc);
+            return initial;
+        }
         buf.back() = '\0';
         canceled = false;
+        LOG_INFO("platform: openKeyboard done len=%zu", std::strlen(buf.data()));
         return std::string(buf.data());
     }
 
@@ -802,12 +881,15 @@ public:
         u64 id = 0;
         if (!parseGameId(gameId, id) || id == 0) {
             o.error = tr("Некорректный идентификатор игры.", "Invalid game identifier.");
+            LOG_WARN("launchGame: invalid id %s", gameId.c_str());
             return o;
         }
         const AppletType at = appletGetAppletType();
         const bool appMode = (at == AppletType_Application || at == AppletType_SystemApplication);
+        LOG_INFO("launchGame: begin id=%s mode=%s", hexTitleId(id).c_str(), appMode ? "application" : "applet");
         Result rc = 0;
         if (appMode) {
+            LOG_INFO("launchGame: appletRequestLaunchApplication");
             rc = appletRequestLaunchApplication(id, nullptr);
         } else {
             // Home-menu launch request through the general channel ("SAMS"):
@@ -818,6 +900,8 @@ public:
                 if (R_SUCCEEDED(accountGetLastOpenedUser(&uid))) {
                     uid0 = uid.uid[0];
                     uid1 = uid.uid[1];
+                } else {
+                    LOG_WARN("launchGame: accountGetLastOpenedUser failed");
                 }
             }
             struct SamsHeader {
@@ -828,20 +912,25 @@ public:
                 u64 uid[2];
             } args {id, {uid0, uid1}};
             AppletStorage st {};
+            bool storageCreated = false;
+            LOG_INFO("launchGame: appletCreateStorage for SAMS");
             rc = appletCreateStorage(&st, static_cast<s64>(sizeof(hdr) + sizeof(args)));
             if (R_SUCCEEDED(rc)) {
+                storageCreated = true;
+                LOG_INFO("launchGame: appletStorageWrite");
                 rc = appletStorageWrite(&st, 0, &hdr, sizeof(hdr));
                 if (R_SUCCEEDED(rc)) rc = appletStorageWrite(&st, static_cast<s64>(sizeof(hdr)), &args, sizeof(args));
             }
             if (R_SUCCEEDED(rc)) {
+                LOG_INFO("launchGame: appletPushToGeneralChannel");
                 rc = appletPushToGeneralChannel(&st); // closes the storage itself
-            } else {
-                appletStorageClose(&st);
+                storageCreated = false;
             }
+            if (storageCreated) appletStorageClose(&st);
         }
         char code[24];
         std::snprintf(code, sizeof(code), "0x%X", rc);
-        logLine(std::string("launchGame ") + hexTitleId(id) + (appMode ? " app" : " applet") + " rc=" + code);
+        LOG_INFO("launchGame: %s %s rc=%s", hexTitleId(id).c_str(), appMode ? "app" : "applet", code);
         if (R_FAILED(rc)) {
             if (appMode) {
                 o.error = std::string(tr("Система отклонила запуск (", "The system rejected the launch (")) + code + ").";
@@ -859,26 +948,29 @@ public:
 
     LaunchOutcome launchHomebrew(const std::string &path) override {
         LaunchOutcome o;
+        LOG_INFO("launchHomebrew: begin %s", path.c_str());
         if (!isValidHomebrewPath(path)) {
             o.error = tr("Некорректный путь к Homebrew.", "Invalid homebrew path.");
+            LOG_WARN("launchHomebrew: invalid path");
             return o;
         }
         struct stat st {};
         if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
             o.error = tr("Файл Homebrew не найден на SD-карте.", "Homebrew file not found on the SD card.");
+            LOG_WARN("launchHomebrew: file missing %s", path.c_str());
             return o;
         }
         if (!envHasNextLoad()) {
             o.error = tr("Загрузчик не поддерживает запуск NRO. Откройте DeskNX из Homebrew Menu (hbmenu).",
                          "The loader does not support NRO chain-loading. Start DeskNX from Homebrew Menu (hbmenu).");
-            logLine("launchHomebrew no nextload");
+            LOG_WARN("launchHomebrew: envHasNextLoad false");
             return o;
         }
         const std::string argv = "\"" + path + "\"";
         Result rc = envSetNextLoad(path.c_str(), argv.c_str());
         char code[24];
         std::snprintf(code, sizeof(code), "0x%X", rc);
-        logLine(std::string("launchHomebrew ") + path + " rc=" + code);
+        LOG_INFO("launchHomebrew: %s rc=%s", path.c_str(), code);
         if (R_FAILED(rc)) {
             o.error = std::string(tr("Загрузчик отклонил запуск NRO (", "The loader rejected the NRO launch (")) + code + ").";
             return o;
@@ -891,24 +983,15 @@ public:
     bool exitRequested() const override { return exitAfterLaunch_; }
 
     void logLine(const std::string &line) override {
-        if (!line.empty() && line.size() > 300) {
-            // Keep log lines compact.
-        }
-        struct stat st {};
-        if (stat(kLogPath, &st) == 0 && st.st_size > static_cast<off_t>(kMaxLogBytes)) {
-            remove(kLogPath);
-        }
-        FILE *f = std::fopen(kLogPath, "ab");
-        if (!f) return;
-        std::fwrite(line.data(), 1, std::min<size_t>(line.size(), 300), f);
-        std::fputc('\n', f);
-        std::fclose(f);
+        if (!line.empty()) LOG_INFO("app: %s", line.c_str());
     }
 
 private:
     const char *tr(const char *ruText, const char *enText) const { return language_ == "ru" ? ruText : enText; }
 
+    bool romfsOk_ = false;
     bool setsysOk_ = false;
+    bool setOk_ = false;
     bool nsOk_ = false;
     bool psmOk_ = false;
     bool nifmOk_ = false;

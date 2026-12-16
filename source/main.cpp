@@ -5,6 +5,7 @@
 
 #include "app.h"
 #include "gfx.h"
+#include "log.h"
 #include "platform.h"
 
 #include <switch.h>
@@ -21,10 +22,17 @@ namespace {
 constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
 
-void presentCanvas(Framebuffer &fb, const Canvas &canvas) {
+bool presentCanvas(Framebuffer &fb, const Canvas &canvas) {
     u32 stride = 0;
     void *base = framebufferBegin(&fb, &stride);
-    if (!base) return;
+    if (!base) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            LOG_ERROR("main: framebufferBegin returned null");
+        }
+        return false;
+    }
     if (stride == 0) stride = static_cast<u32>(canvas.w);
     const size_t copyW = std::min<size_t>(static_cast<size_t>(canvas.w), static_cast<size_t>(stride));
     if (copyW > 0) {
@@ -38,6 +46,7 @@ void presentCanvas(Framebuffer &fb, const Canvas &canvas) {
         }
     }
     framebufferEnd(&fb);
+    return true;
 }
 
 } // namespace
@@ -46,21 +55,46 @@ int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
 
+    logInit("DeskNX", "1.0.0");
+    logInstallCrashHandlers();
+    LOG_INFO("main: start");
+
     Framebuffer fb {};
     NWindow *win = nwindowGetDefault();
-    if (!win) return 1;
-    if (R_FAILED(framebufferCreate(&fb, win, kWidth, kHeight, PIXEL_FORMAT_RGBA_8888, 2))) return 1;
-    if (R_FAILED(framebufferMakeLinear(&fb))) {
-        framebufferClose(&fb);
+    if (!win) {
+        LOG_ERROR("main: nwindowGetDefault returned null");
+        logShutdown();
         return 1;
     }
+    Result rc = framebufferCreate(&fb, win, kWidth, kHeight, PIXEL_FORMAT_RGBA_8888, 2);
+    if (R_FAILED(rc)) {
+        logWriteResult(LogLevel::Error, "main: framebufferCreate failed", rc);
+        logShutdown();
+        return 1;
+    }
+    LOG_INFO("main: framebuffer created (%dx%d, 2 buffers)", kWidth, kHeight);
+
+    rc = framebufferMakeLinear(&fb);
+    if (R_FAILED(rc)) {
+        logWriteResult(LogLevel::Error, "main: framebufferMakeLinear failed", rc);
+        framebufferClose(&fb);
+        logShutdown();
+        return 1;
+    }
+    LOG_INFO("main: framebuffer is linear");
 
     std::unique_ptr<Platform> platform = createPlatform();
+    LOG_INFO("main: platform created");
     App app(*platform);
+    LOG_INFO("main: app constructed");
     if (!app.init()) {
+        LOG_ERROR("main: app.init failed");
+        platform->shutdown();
         framebufferClose(&fb);
+        logShutdown();
         return 1;
     }
+    LOG_INFO("main: app initialized");
 
     Canvas canvas(kWidth, kHeight);
     canvas.clear(RGBA{8, 10, 22, 255});
@@ -71,9 +105,12 @@ int main(int argc, char **argv) {
     bool haveLast = false;
 
     // Paint the first frame immediately so the screen never shows stale memory.
-    presentCanvas(fb, canvas);
+    const bool firstPresented = presentCanvas(fb, canvas);
+    LOG_INFO("main: first frame presented=%d", firstPresented ? 1 : 0);
 
-    while (appletMainLoop() && !app.quitRequested()) {
+    LOG_INFO("main: entering loop");
+    bool appletAlive = true;
+    while ((appletAlive = appletMainLoop()) && !app.quitRequested()) {
         const u64 nowTick = armGetSystemTick();
         float dt = 1.0f / 60.0f;
         if (haveLast && nowTick > lastTick) {
@@ -90,7 +127,11 @@ int main(int argc, char **argv) {
         if (!redrawn) svcSleepThread(2000000ull);
     }
 
+    LOG_INFO("main: loop exited (appletAlive=%d quitRequested=%d)", appletAlive ? 1 : 0,
+             app.quitRequested() ? 1 : 0);
     app.shutdown();
     framebufferClose(&fb);
+    LOG_INFO("main: shutdown complete");
+    logShutdown();
     return 0;
 }

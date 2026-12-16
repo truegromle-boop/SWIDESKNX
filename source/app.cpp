@@ -1,4 +1,5 @@
 #include "app.h"
+#include "log.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,15 +39,25 @@ const char *App::tr(const char *ruText, const char *enText) const {
 // ---------------------------------------------------------------------------
 
 bool App::init() {
-    if (!platform_.init()) return false;
+    LOG_INFO("app: init begin");
+    if (!platform_.init()) {
+        LOG_ERROR("app: platform init failed");
+        return false;
+    }
+    LOG_INFO("app: loading fonts");
     text_.init([this](const std::string &path, std::vector<uint8_t> &out) {
         return platform_.loadResource(path, out);
     });
+    LOG_INFO("app: fonts loaded (ready=%d)", text_.ready() ? 1 : 0);
 
+    LOG_INFO("app: loading config");
     loadInitialConfig();
     platform_.setLanguage(config_.language);
     applyPalette();
+    LOG_INFO("app: config ready desktops=%zu active=%d firstRun=%d language=%s theme=%s", config_.desktops.size(),
+             config_.activeDesktop, config_.firstRun ? 1 : 0, config_.language.c_str(), config_.theme.c_str());
 
+    LOG_INFO("app: building widget catalog and placeholders");
     buildCatalog();
     buildPlaceholders();
     if (config_.firstRun) ensureFirstRunWidgets();
@@ -55,7 +66,9 @@ bool App::init() {
     rebuildVisible();
     ensureGridVisible();
     libScrollRow_ = static_cast<float>(libScrollTargetRow_);
+    LOG_INFO("app: catalog ready items=%zu visible=%zu", items_.size(), visible_.size());
 
+    LOG_INFO("app: refreshing system info and clock");
     refreshSystem(true);
     refreshDate();
     dateTimer_ = 1.0f;
@@ -76,9 +89,12 @@ bool App::init() {
         showToast(pendingToastText_, pendingToastKind_);
         pendingToastText_.clear();
     }
+    LOG_INFO("app: saving initial config");
     saveConfig();
+    LOG_INFO("app: starting initial library scan");
     startScan(false);
     dirty_ = true;
+    LOG_INFO("app: init done items=%zu visible=%zu", items_.size(), visible_.size());
     return true;
 }
 
@@ -91,18 +107,25 @@ bool App::loadInitialConfig() {
     bool mainParsed = false;
 
     if (platform_.loadConfigFile(text, false)) {
+        LOG_INFO("app: main config file read (%zu bytes)", text.size());
         if (parseConfig(text, config_, err)) {
             loaded = true;
             mainParsed = true;
         } else {
+            LOG_WARN("app: main config is corrupt: %s", err.c_str());
             platform_.quarantineCorruptConfig();
         }
+    } else {
+        LOG_INFO("app: main config file not present/unreadable");
     }
     if (!loaded) {
         std::string backup;
         if (platform_.loadConfigFile(backup, true) && parseConfig(backup, config_, err)) {
             loaded = true;
             backupUsed = true;
+            LOG_WARN("app: main config unusable, restored from backup (%zu bytes)", backup.size());
+        } else {
+            LOG_INFO("app: no usable backup config");
         }
     }
     if (!loaded) {
@@ -111,6 +134,7 @@ bool App::loadInitialConfig() {
         pendingToastText_ = tr("Добро пожаловать в DeskNX! Базовые виджеты уже на столе.",
                                "Welcome to DeskNX! Base widgets are already on your desktop.");
         pendingToastKind_ = 0;
+        LOG_INFO("app: using default config (lang=%s)", config_.language.c_str());
     } else if (backupUsed) {
         pendingToastText_ = tr("Настройки восстановлены из резервной копии",
                                "Settings restored from backup");
@@ -121,6 +145,7 @@ bool App::loadInitialConfig() {
         skipRotateOnce_ = true;
     }
     sanitizeConfig(config_);
+    LOG_INFO("app: config sanitized: %zu desktops, %d active", config_.desktops.size(), config_.activeDesktop);
     return loaded;
 }
 
@@ -132,12 +157,14 @@ bool App::saveConfig() {
     bool ok = platform_.saveConfigFile(data, !skipRotateOnce_);
     skipRotateOnce_ = false;
     if (!ok) {
+        LOG_ERROR("app: saveConfig failed (%zu bytes)", data.size());
         if (saveErrorCooldown_ <= 0.0f) {
             showToast(tr("Не удалось сохранить настройки", "Could not save settings"), 2);
             saveErrorCooldown_ = 5.0f;
         }
         return false;
     }
+    LOG_DEBUG("app: config saved (%zu bytes)", data.size());
     return true;
 }
 
@@ -151,6 +178,7 @@ void App::showToast(const std::string &text, int kind) {
 }
 
 void App::showError(const std::string &title, const std::string &message, Overlay returnTo) {
+    LOG_ERROR("app: error dialog: %s — %s", title.c_str(), message.c_str());
     errorTitle_ = sanitizeUtf8(title, 64, true);
     errorMessage_ = sanitizeUtf8(message, 360, true);
     errorReturn_ = returnTo;
@@ -422,9 +450,11 @@ void App::autoPopulateFirstRun() {
 
 void App::startScan(bool manual) {
     if (scan_.active) {
+        LOG_INFO("scan: already active (manual=%d)", manual ? 1 : 0);
         if (manual) showToast(tr("Сканирование уже выполняется", "Scan is already running"), 0);
         return;
     }
+    LOG_INFO("scan: start manual=%d", manual ? 1 : 0);
     scan_ = ScanState{};
     scan_.active = true;
     scan_.manual = manual;
@@ -444,12 +474,15 @@ void App::updateScan(float dt) {
         return;
     }
     if (scan_.stage == 2) {
+        LOG_INFO("scan: gathering sources");
         std::vector<DiscoveredGame> games;
         std::string gerr;
         bool gok = platform_.scanGames(games, gerr);
+        LOG_INFO("scan: games done ok=%d count=%zu", gok ? 1 : 0, games.size());
         std::vector<DiscoveredHomebrew> hb;
         std::string herr;
         bool hok = platform_.scanHomebrew(hb, herr);
+        LOG_INFO("scan: homebrew done ok=%d count=%zu", hok ? 1 : 0, hb.size());
 
         scan_.gamesOk = gok;
         scan_.hbOk = hok;
@@ -465,6 +498,7 @@ void App::updateScan(float dt) {
         scan_.hbIdx = 0;
         scan_.gameTurn = true;
         scan_.stage = 3;
+        LOG_INFO("scan: merging total=%d", scan_.total);
         if (scan_.total == 0) finishScan();
         return;
     }
@@ -611,6 +645,8 @@ void App::finishScan() {
         showToast(tr("Библиотека: SD-карта недоступна", "Library: SD card unavailable"), 2);
     }
 
+    LOG_INFO("scan: finish manual=%d gamesOk=%d hbOk=%d discovered=%d items=%zu", manual ? 1 : 0, gok ? 1 : 0,
+             hok ? 1 : 0, discovered, items_.size());
     scan_.active = false;
     scan_.stage = 0;
     scan_.seen.clear();
@@ -1278,6 +1314,8 @@ void App::handleAction(const std::string &action) {
 // ---------------------------------------------------------------------------
 
 bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
+    static bool firstRenderLogged = false;
+    static bool firstRenderDone = false;
     dt = std::clamp(dt, 0.001f, 0.05f);
     animTime_ += dt;
     if (saveErrorCooldown_ > 0.0f) saveErrorCooldown_ -= dt;
@@ -1351,10 +1389,19 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
 
     bool redrawn = false;
     if (dirty_) {
+        if (!firstRenderLogged) {
+            firstRenderLogged = true;
+            LOG_INFO("app: first render begin screen=%d overlay=%d", static_cast<int>(screen_),
+                     static_cast<int>(overlay_));
+        }
         hits_.clear();
         render(canvas);
         dirty_ = false;
         redrawn = true;
+        if (!firstRenderDone) {
+            firstRenderDone = true;
+            LOG_INFO("app: first render done");
+        }
     }
 
     if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();
@@ -1411,6 +1458,7 @@ void App::updateLaunch(float dt) { (void)dt; }
 
 void App::executeLaunch() {
     if (!launching_) return;
+    LOG_INFO("launch: executing id=%s type=%d", launchId_.c_str(), static_cast<int>(launchType_));
     LaunchOutcome out;
     if (launchType_ == ObjType::Homebrew) {
         std::string path = startsWith(launchId_, "hb:") ? launchId_.substr(3) : std::string();
@@ -1425,6 +1473,7 @@ void App::executeLaunch() {
     }
 
     if (!out.ok) {
+        LOG_ERROR("launch: failed: %s", out.error.c_str());
         launching_ = false;
         launchPending_ = false;
         overlay_ = Overlay::None;
@@ -1434,6 +1483,7 @@ void App::executeLaunch() {
         return;
     }
 
+    LOG_INFO("launch: accepted id=%s", launchId_.c_str());
     uint64_t ts = platform_.unixTime();
     if (ts > 0) config_.items[launchId_].lastPlayed = ts;
     launching_ = false;

@@ -1,0 +1,511 @@
+#include "app.h"
+#include "icons.h"
+#include "ui_draw.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace {
+constexpr float kPi = 3.14159265358979323846f;
+
+std::string objectCountText(int n, bool ru) {
+    if (!ru) return std::to_string(n) + (n == 1 ? " item" : " items");
+    int m100 = n % 100, m10 = n % 10;
+    const char *word = "объектов";
+    if (m100 < 11 || m100 > 14) {
+        if (m10 == 1) word = "объект";
+        else if (m10 >= 2 && m10 <= 4) word = "объекта";
+    }
+    return std::to_string(n) + " " + word;
+}
+
+const char *settingSectionName(int section, bool ru) {
+    switch (section) {
+    case 0: return ru ? "Оформление" : "Appearance";
+    case 1: return ru ? "Рабочие столы" : "Desktops";
+    case 2: return ru ? "Система" : "System";
+    case 3: return ru ? "Управление" : "Controls";
+    case 4: return ru ? "О программе" : "About";
+    default: return "";
+    }
+}
+
+} // namespace
+
+void App::addHit(const std::string &action, float x, float y, float w, float h) {
+    if (w <= 0.0f || h <= 0.0f) return;
+    hits_.push_back(HitRegion{RectF{x, y, w, h}, action});
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool strong, bool shadow) {
+    RGBA base = strong ? pal_.glassStrong : pal_.glass;
+    if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
+    RGBA top = mixc(base, rgb(255, 255, 255), 0.10f);
+    top.a = base.a;
+    RGBA bottom = mixc(base, rgb(0, 0, 0), 0.20f);
+    bottom.a = base.a;
+    ui::roundVGrad(c, x, y, w, h, r, top, bottom);
+    c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, r - 0.5f, 1.0f,
+                      alphaOf(rgb(255, 255, 255), strong ? 50 : 40));
+    float hlH = std::min(h * 0.45f, 34.0f);
+    if (hlH > 2.0f) {
+        ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, hlH, std::max(0.0f, r - 1.5f),
+                       alphaOf(rgb(255, 255, 255), strong ? 24 : 16), alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
+    }
+}
+
+void App::drawChip(Canvas &c, float x, float y, float w, float h, const std::string &label, const TextStyle &st,
+                   RGBA fill, RGBA stroke, RGBA textColor) {
+    c.fillRoundRect(x, y, w, h, h * 0.5f, fill);
+    if (stroke.a > 0) c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, h * 0.5f, 1.0f, stroke);
+    TextStyle ts = st;
+    ts.color = textColor;
+    textVC(c, x + w * 0.5f, y, h, ts, label);
+}
+
+float App::drawChipAuto(Canvas &c, float x, float y, float h, const std::string &label, bool active, bool focused) {
+    TextStyle st;
+    st.weight = active ? FontWeight::SemiBold : FontWeight::Medium;
+    st.size = 14.0f;
+    float tw = text_.width(st, label);
+    float w = tw + 30.0f;
+    float r = h * 0.5f;
+    if (focused) {
+        c.softShadow(x - 1, y - 1, w + 2, h + 2, r, 10, 2, alphaOf(pal_.accent, 90));
+        c.strokeRoundRect(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, r + 1.0f, 2.0f, pal_.accent);
+    }
+    if (active) {
+        ui::roundVGrad(c, x, y, w, h, r, pal_.accent, pal_.accent2);
+        st.color = pal_.onAccent;
+        textVC(c, x + w * 0.5f, y, h, st, label);
+    } else {
+        c.fillRoundRect(x, y, w, h, r, rgba255(255, 255, 255, 20));
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, r, 1.0f, pal_.stroke);
+        st.color = pal_.textDim;
+        textVC(c, x + w * 0.5f, y, h, st, label);
+    }
+    return w;
+}
+
+RGBA App::keyColor(const std::string &key) const {
+    if (key == "A") return pal_.accent;
+    if (key == "B") return pal_.danger;
+    if (key == "X") return rgb(98, 184, 255);
+    if (key == "Y") return pal_.warning;
+    return rgba255(255, 255, 255, 36);
+}
+
+float App::keyHintWidth(const std::string &key, const std::string &label) const {
+    TextStyle ks;
+    ks.weight = FontWeight::Bold;
+    ks.size = 11.0f;
+    float kw = std::max(22.0f, text_.width(ks, key) + 12.0f);
+    TextStyle ls;
+    ls.size = 13.0f;
+    return kw + 6.0f + text_.width(ls, label);
+}
+
+void App::drawKeyHint(Canvas &c, float x, float y, const std::string &key, const std::string &label) {
+    TextStyle ks;
+    ks.weight = FontWeight::Bold;
+    ks.size = 11.0f;
+    float kw = std::max(22.0f, text_.width(ks, key) + 12.0f);
+    float kh = 22.0f;
+    RGBA bg = keyColor(key);
+    bool colored = key == "A" || key == "B" || key == "X" || key == "Y";
+    c.fillRoundRect(x, y, kw, kh, 6.0f, bg);
+    c.strokeRoundRect(x + 0.5f, y + 0.5f, kw - 1.0f, kh - 1.0f, 5.5f, 1.1f,
+                      colored ? alphaOf(rgb(255, 255, 255), 70) : alphaOf(rgb(255, 255, 255), 70));
+    RGBA ink = colored ? (key == "B" ? rgb(34, 8, 12) : pal_.onAccent) : pal_.text;
+    ks.color = ink;
+    textVC(c, x + kw * 0.5f, y, kh, ks, key);
+    TextStyle ls;
+    ls.size = 13.0f;
+    ls.color = pal_.textDim;
+    textVL(c, x + kw + 6.0f, y, kh, ls, label);
+}
+
+void App::textVC(Canvas &c, float cx, float y, float h, const TextStyle &st, const std::string &t) const {
+    if (t.empty()) return;
+    float lh = text_.lineHeight(st.weight, st.size);
+    text_.draw(c, cx - text_.width(st, t) * 0.5f, y + (h - lh) * 0.5f, st, t);
+}
+
+void App::textVL(Canvas &c, float x, float y, float h, const TextStyle &st, const std::string &t) const {
+    if (t.empty()) return;
+    float lh = text_.lineHeight(st.weight, st.size);
+    text_.draw(c, x, y + (h - lh) * 0.5f, st, t);
+}
+
+void App::textVR(Canvas &c, float right, float y, float h, const TextStyle &st, const std::string &t) const {
+    if (t.empty()) return;
+    float lh = text_.lineHeight(st.weight, st.size);
+    text_.drawRight(c, right, y + (h - lh) * 0.5f, st, t);
+}
+
+void App::drawSpinner(Canvas &c, float cx, float cy, float r, float thickness, float phase, RGBA color) {
+    const int dots = 10;
+    for (int i = 0; i < dots; ++i) {
+        float ang = phase + static_cast<float>(i) * 2.0f * kPi / static_cast<float>(dots);
+        float fade = static_cast<float>(i + 1) / static_cast<float>(dots);
+        float px = cx + std::cos(ang) * r;
+        float py = cy + std::sin(ang) * r;
+        RGBA col = alphaMul(color, 0.18f + 0.82f * fade);
+        c.fillCircle(px, py, thickness * 0.5f, col);
+    }
+}
+
+void App::drawBatteryGlyph(Canvas &c, float x, float cy, float scale, bool known, int percent, bool charging) {
+    float w = 30.0f * scale, h = 15.0f * scale;
+    float y = cy - h * 0.5f;
+    RGBA stroke = known ? pal_.textDim : pal_.textFaint;
+    c.strokeRoundRect(x, y, w, h, 4.5f * scale, 1.6f, stroke);
+    c.fillRoundRect(x + w + 1.5f * scale, cy - 3.5f * scale, 3.0f * scale, 7.0f * scale, 1.5f * scale, stroke);
+    if (known) {
+        float t = std::clamp(static_cast<float>(percent) / 100.0f, 0.0f, 1.0f);
+        RGBA fill = charging ? pal_.success : (percent <= 15 ? pal_.danger : pal_.text);
+        float iw = (w - 6.0f * scale) * t;
+        if (iw > 0.5f) c.fillRoundRect(x + 3.0f * scale, y + 3.0f * scale, iw, h - 6.0f * scale, 2.2f * scale, fill);
+    } else {
+        c.fillRoundRect(x + 7.0f * scale, cy - 1.0f * scale, w - 14.0f * scale, 2.0f * scale, 1.0f * scale, pal_.textFaint);
+    }
+}
+
+void App::drawBar(Canvas &c, float x, float y, float w, float h, float t, RGBA track, RGBA fill) {
+    c.fillRoundRect(x, y, w, h, h * 0.5f, track);
+    t = std::clamp(t, 0.0f, 1.0f);
+    if (t > 0.001f) c.fillRoundRect(x, y, std::max(h, w * t), h, h * 0.5f, fill);
+}
+
+void App::drawRing(Canvas &c, float cx, float cy, float r, float t, float thickness, RGBA track, RGBA fill) {
+    c.strokeCircle(cx, cy, r, thickness, track);
+    float tt = std::clamp(t, 0.0f, 1.0f);
+    if (tt > 0.002f) ui::arc(c, cx, cy, r, thickness, -kPi * 0.5f, -kPi * 0.5f + tt * 2.0f * kPi, fill);
+}
+
+void App::drawSparkline(Canvas &c, float x, float y, float w, float h, const std::vector<float> &vals, RGBA color) {
+    if (vals.size() < 2) return;
+    float lo = vals[0], hi = vals[0];
+    for (float v : vals) {
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+    }
+    float span = std::max(1e-4f, hi - lo);
+    for (size_t i = 1; i < vals.size(); ++i) {
+        float x0 = x + w * static_cast<float>(i - 1) / static_cast<float>(vals.size() - 1);
+        float x1 = x + w * static_cast<float>(i) / static_cast<float>(vals.size() - 1);
+        float y0 = y + h - (vals[i - 1] - lo) / span * h;
+        float y1 = y + h - (vals[i] - lo) / span * h;
+        c.line(x0, y0, x1, y1, 2.0f, color);
+    }
+}
+
+void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color) {
+    Icon ic = Icon::Sparkles;
+    switch (kind) {
+    case WidgetKind::Clock: ic = Icon::Clock; break;
+    case WidgetKind::Battery: ic = Icon::Battery; break;
+    case WidgetKind::Memory: ic = Icon::Memory; break;
+    case WidgetKind::Storage: ic = Icon::Storage; break;
+    case WidgetKind::Network: ic = Icon::Wifi; break;
+    case WidgetKind::Controllers: ic = Icon::Gamepad; break;
+    default: break;
+    }
+    drawIcon(c, ic, cx, cy, size, color);
+}
+
+// ---------------------------------------------------------------------------
+// Background
+// ---------------------------------------------------------------------------
+
+void App::drawBackground(Canvas &c) {
+    if (wpFade_ < 1.0f) {
+        drawWallpaper(c, wpFrom_, 0, 0, kW, kH, 1.0f);
+        float t = ui::smooth01(wpFade_);
+        if (t > 0.002f) drawWallpaper(c, wpTo_, 0, 0, kW, kH, t);
+    } else {
+        drawWallpaper(c, wpTo_, 0, 0, kW, kH, 1.0f);
+    }
+    // Legibility scrims for the top bar and the dock area.
+    c.fillVGradient(0, 0, kW, 118, rgba255(3, 5, 12, 118), rgba255(3, 5, 12, 0));
+    c.fillVGradient(0, 548, kW, 172, rgba255(3, 5, 12, 0), rgba255(3, 5, 12, 158));
+}
+
+// ---------------------------------------------------------------------------
+// Top bar
+// ---------------------------------------------------------------------------
+
+void App::drawTopBar(Canvas &c) {
+    // Brand pill.
+    TextStyle bs;
+    bs.weight = FontWeight::SemiBold;
+    bs.size = 20.0f;
+    bs.color = pal_.text;
+    float brandTw = text_.width(bs, "DeskNX");
+    float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
+    drawGlass(c, 24, 14, brandW, 48, 24, false, true);
+    ui::roundVGrad(c, 38, 22, 32, 32, 10, pal_.accent, pal_.accent2);
+    c.strokeRoundRect(38.5f, 22.5f, 31, 31, 9.5f, 1.0f, alphaOf(rgb(255, 255, 255), 70));
+    TextStyle ds;
+    ds.weight = FontWeight::Bold;
+    ds.size = 19.0f;
+    ds.color = pal_.onAccent;
+    textVC(c, 54, 22, 32, ds, "D");
+    textVL(c, 80, 14, 48, bs, "DeskNX");
+    addHit("dock:desktop", 24, 14, brandW, 48);
+
+    // Center pill.
+    float cx = kW * 0.5f, pillW = 340.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
+    drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
+    if (screen_ == Screen::Desktop) {
+        int n = static_cast<int>(config_.desktops.size());
+        int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
+        // Middle hit: open desktop manager.
+        addHit("top:deskpill", pillX + 44, pillY, pillW - 88, pillH);
+        // Prev / next chevrons.
+        for (int side = 0; side < 2; ++side) {
+            float bx = side == 0 ? pillX + 26.0f : pillX + pillW - 26.0f;
+            float by = pillY + pillH * 0.5f;
+            bool can = n > 1;
+            c.fillCircle(bx, by, 16.0f, rgba255(255, 255, 255, 18));
+            c.strokeCircle(bx, by, 16.0f, 1.0f, alphaOf(rgb(255, 255, 255), 30));
+            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 16.0f,
+                     can ? pal_.text : pal_.textFaint);
+            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 22, by - 22, 44, 44);
+        }
+        std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
+        TextStyle ns;
+        ns.weight = FontWeight::SemiBold;
+        ns.size = 16.0f;
+        ns.color = pal_.text;
+        float maxNameW = pillW - 112.0f;
+        textVC(c, cx, pillY + 3.0f, 26.0f, ns, text_.ellipsize(maxNameW, ns, name));
+        // Page dots.
+        if (n > 0) {
+            const float dotW = 4.0f, activeW = 14.0f, gap = 5.0f;
+            float total = 0.0f;
+            for (int i = 0; i < n; ++i) total += (i == di ? activeW : dotW) + (i > 0 ? gap : 0.0f);
+            float px = cx - total * 0.5f;
+            float py = pillY + 38.0f;
+            for (int i = 0; i < n; ++i) {
+                if (i == di) {
+                    ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
+                    px += activeW + gap;
+                } else {
+                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, rgba255(255, 255, 255, 82));
+                    px += dotW + gap;
+                }
+            }
+        }
+    } else {
+        Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
+        drawIcon(c, ic, pillX + 34.0f, pillY + pillH * 0.5f, 20.0f, pal_.accent);
+        TextStyle ts;
+        ts.weight = FontWeight::SemiBold;
+        ts.size = 17.0f;
+        ts.color = pal_.text;
+        textVL(c, pillX + 54.0f, pillY, pillH, ts, screen_ == Screen::Library ? tr("Библиотека", "Library")
+                                                                             : tr("Настройки", "Settings"));
+        TextStyle ss;
+        ss.weight = FontWeight::Medium;
+        ss.size = 12.5f;
+        ss.color = pal_.textDim;
+        std::string sub;
+        if (screen_ == Screen::Library) sub = objectCountText(static_cast<int>(items_.size()), ru());
+        else sub = settingSectionName(settingsSection_, ru());
+        textVR(c, pillX + pillW - 22.0f, pillY, pillH, ss, sub);
+    }
+
+    // Time + date pill.
+    float timeW = 164.0f, timeX = 896.0f;
+    drawGlass(c, timeX, 14, timeW, 48, 24, false, true);
+    TextStyle ts;
+    ts.weight = FontWeight::SemiBold;
+    ts.size = 17.0f;
+    ts.color = pal_.text;
+    textVL(c, timeX + 18.0f, 14, 48, ts, formatTime(now_, false));
+    TextStyle dt;
+    dt.weight = FontWeight::Regular;
+    dt.size = 12.5f;
+    dt.color = pal_.textDim;
+    textVR(c, timeX + timeW - 16.0f, 14, 48, dt, formatDateShort(now_));
+
+    // System pill.
+    float sysX = 1070.0f, sysW = 186.0f;
+    drawGlass(c, sysX, 14, sysW, 48, 24, false, true);
+    float sy = 38.0f;
+    RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
+    drawIcon(c, Icon::Wifi, sysX + 24.0f, sy, 22.0f, wifiCol);
+    if (sysInfo_.netKnown && !sysInfo_.netConnected) c.line(sysX + 15, sy + 11, sysX + 33, sy - 11, 1.8f, pal_.danger);
+    float batX = sysX + 44.0f;
+    drawBatteryGlyph(c, batX, sy, 1.0f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
+    TextStyle ps;
+    ps.weight = FontWeight::SemiBold;
+    ps.size = 14.0f;
+    ps.color = sysInfo_.batteryKnown ? pal_.text : pal_.textFaint;
+    std::string pct = sysInfo_.batteryKnown ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%" : "—";
+    textVL(c, batX + 44.0f, 14, 48, ps, pct);
+    if (sysInfo_.batteryKnown && sysInfo_.charging) {
+        // Small charging bolt.
+        float bx = batX + 44.0f + text_.width(ps, pct) + 13.0f;
+        float by = sy;
+        RGBA bolt = pal_.warning;
+        c.fillSDF(bx - 8, by - 10, 16, 20,
+                  [=](float px, float py) {
+                      float x = px - bx, y = py - by;
+                      // x = 0.30*|y| - 0.14 style lightning bolt
+                      float ax = std::fabs(x);
+                      float d = ax - (0.34f - 0.42f * std::fabs(y));
+                      d = std::max(d, std::fabs(y) - 0.92f);
+                      return d * 9.0f;
+                  },
+                  bolt);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dock
+// ---------------------------------------------------------------------------
+
+void App::drawDock(Canvas &c) {
+    struct Tab {
+        const char *ru;
+        const char *en;
+        Icon icon;
+        bool active;
+        const char *action;
+    };
+    static const Tab tabs[4] = {
+        {"Стол", "Desktop", Icon::Home, false, "dock:desktop"},
+        {"Библиотека", "Library", Icon::Library, false, "dock:library"},
+        {"Столы", "Desktops", Icon::Layers, false, "dock:desktops"},
+        {"Настройки", "Settings", Icon::Settings, false, "dock:settings"},
+    };
+    const float tabW = 124.0f, gap = 4.0f, padX = 10.0f, h = 50.0f;
+    const float w = 4.0f * tabW + 3.0f * gap + 2.0f * padX;
+    const float x = (kW - w) * 0.5f, y = 634.0f;
+    drawGlass(c, x, y, w, h, 25, false, true);
+    for (int i = 0; i < 4; ++i) {
+        bool active = false;
+        if (i == 0) active = (screen_ == Screen::Desktop);
+        else if (i == 1) active = (screen_ == Screen::Library);
+        else if (i == 3) active = (screen_ == Screen::Settings);
+        float tx = x + padX + static_cast<float>(i) * (tabW + gap);
+        float ty = y + 5.0f, th = h - 10.0f;
+        const std::string label = ru() ? tabs[i].ru : tabs[i].en;
+        TextStyle ts;
+        ts.weight = active ? FontWeight::SemiBold : FontWeight::Medium;
+        ts.size = 14.0f;
+        float tw = text_.width(ts, label);
+        float groupW = 18.0f + 8.0f + tw;
+        float gx = tx + (tabW - groupW) * 0.5f;
+        float gcy = ty + th * 0.5f;
+        if (active) {
+            ui::roundVGrad(c, tx, ty, tabW, th, th * 0.5f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
+                              alphaOf(rgb(255, 255, 255), 80));
+            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.0f, pal_.onAccent);
+            ts.color = pal_.onAccent;
+            textVL(c, gx + 26.0f, ty, th, ts, label);
+        } else {
+            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.0f, pal_.textDim);
+            ts.color = pal_.textDim;
+            textVL(c, gx + 26.0f, ty, th, ts, label);
+        }
+        addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hints & toast
+// ---------------------------------------------------------------------------
+
+void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right) {
+    // Modal overlays cover the screen and carry their own cues; page hints would be stale there.
+    if (launching_ || overlay_ != Overlay::None) return;
+    const float y = 694.0f;
+    float x = 24.0f;
+    for (const HintItem &h : left) {
+        float w = keyHintWidth(h.key, h.label);
+        if (x + w > 820.0f) break;
+        drawKeyHint(c, x, y, h.key, h.label);
+        x += w + 16.0f;
+    }
+    // Right group right-aligned.
+    float total = 0.0f;
+    for (size_t i = 0; i < right.size(); ++i) total += keyHintWidth(right[i].key, right[i].label) + (i ? 16.0f : 0.0f);
+    float rx = kW - 24.0f - total;
+    for (const HintItem &h : right) {
+        drawKeyHint(c, rx, y, h.key, h.label);
+        rx += keyHintWidth(h.key, h.label) + 16.0f;
+    }
+}
+
+void App::drawToast(Canvas &c) {
+    if (!toast_.active || toast_.text.empty()) return;
+    float t = toast_.age;
+    float a = 1.0f;
+    const float fadeIn = 0.16f, fadeOut = 0.24f;
+    if (t < fadeIn) a = ui::smooth01(t / fadeIn);
+    else if (t > toast_.ttl - fadeOut) a = ui::smooth01((toast_.ttl - t) / fadeOut);
+    a = std::clamp(a, 0.0f, 1.0f);
+    if (a <= 0.01f) return;
+
+    TextStyle ts;
+    ts.weight = FontWeight::Medium;
+    ts.size = 15.0f;
+    std::string label = toast_.text;
+    const float maxW = 760.0f;
+    ts.color = pal_.text;
+    float tw = text_.width(ts, label);
+    if (tw > maxW - 60.0f) {
+        label = text_.ellipsize(maxW - 60.0f, ts, label);
+        tw = text_.width(ts, label);
+    }
+    float w = tw + 64.0f, h = 38.0f;
+    float x = 640.0f - w * 0.5f;
+    float y = 578.0f - (1.0f - a) * 8.0f;
+    RGBA sh = pal_.shadow;
+    sh.a = static_cast<uint8_t>(sh.a * a);
+    c.softShadow(x, y + 6.0f, w, h, 19.0f, 18.0f, 2.0f, sh);
+    RGBA base = pal_.glassStrong;
+    base.a = static_cast<uint8_t>(base.a * a);
+    RGBA top = mixc(base, rgb(255, 255, 255), 0.09f);
+    top.a = base.a;
+    RGBA bottom = mixc(base, rgb(0, 0, 0), 0.16f);
+    bottom.a = base.a;
+    ui::roundVGrad(c, x, y, w, h, 19.0f, top, bottom);
+    RGBA border = toast_.kind == 1 ? pal_.success : (toast_.kind == 2 ? pal_.danger : rgba255(255, 255, 255, 86));
+    RGBA bcol = border;
+    bcol.a = static_cast<uint8_t>(border.a * a);
+    c.strokeRoundRect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 18.0f, 1.6f, bcol);
+    c.fillCircle(x + 23.0f, y + h * 0.5f, 4.2f, bcol);
+    ts.color.a = static_cast<uint8_t>(255.0f * a);
+    textVL(c, x + 36.0f, y, h, ts, label);
+}
+
+// ---------------------------------------------------------------------------
+// Frame rendering
+// ---------------------------------------------------------------------------
+
+void App::render(Canvas &canvas) {
+    hits_.clear();
+    drawBackground(canvas);
+    switch (screen_) {
+    case Screen::Desktop: renderDesktop(canvas); break;
+    case Screen::Library: renderLibrary(canvas); break;
+    case Screen::Settings: renderSettings(canvas); break;
+    }
+    drawTopBar(canvas);
+    drawDock(canvas);
+    renderOverlays(canvas);
+    // Toasts stay visible over the desktop manager (e.g. "Desktop added"), but modal dialogs,
+    // menus and the launching screen should stay clean.
+    if (overlay_ == Overlay::None || overlay_ == Overlay::DesktopManager) drawToast(canvas);
+    if (launching_ || overlay_ == Overlay::Launching) drawLaunchingOverlay(canvas);
+}

@@ -1,0 +1,641 @@
+#include "app.h"
+#include "icons.h"
+#include "ui_draw.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace {
+constexpr float kGridX = 65.0f, kGridY = 152.0f, kGridW = 730.0f, kGridH = 460.0f;
+constexpr float kDetX = 811.0f, kDetY = 152.0f, kDetW = 404.0f, kDetH = 460.0f;
+constexpr float kCardW = 234.0f, kCardH = 144.0f;
+constexpr float kPitchX = 248.0f, kPitchY = 158.0f;
+
+uint32_t hashId(const std::string &s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char ch : s) {
+        h ^= ch;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+std::string versionStr(const std::string &version) {
+    if (version.empty()) return "";
+    if (version[0] >= '0' && version[0] <= '9') return "v" + version;
+    return version;
+}
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Empty state
+// ---------------------------------------------------------------------------
+
+void App::drawEmptyState(Canvas &c, const RectF &area) {
+    const float pw = 550.0f, ph = 320.0f;
+    const float px = area.x + (area.w - pw) * 0.5f;
+    const float py = area.y + (area.h - ph) * 0.5f;
+    const float cx = area.x + area.w * 0.5f;
+    drawGlass(c, px, py, pw, ph, 26.0f, false, true);
+
+    const bool scanningFirst = scan_.active && libSearch_.empty() && config_.filter == "all" && visible_.empty();
+    Icon icon = Icon::Library;
+    std::string title, subtitle;
+    std::string button;
+    std::string buttonAction;
+    bool spinner = false;
+
+    if (scanningFirst) {
+        spinner = true;
+        title = tr("Идёт сканирование…", "Scanning…");
+        subtitle = scan_.total > 0 ? (std::to_string(scan_.done) + " " + tr("из", "of") + " " + std::to_string(scan_.total))
+                                   : tr("Проверяем установленные игры и Homebrew на SD-карте.", "Checking installed games and homebrew on the SD card.");
+    } else if (!libSearch_.empty()) {
+        icon = Icon::Search;
+        title = tr("Ничего не найдено", "Nothing found");
+        subtitle = tr("По запросу «", "Nothing matches \"") + libSearch_ +
+                   tr("» ничего нет. Измените запрос или сбросьте фильтры.", "\". Try another query or reset the filters.");
+        button = tr("Сбросить фильтры", "Reset filters");
+        buttonAction = "lib:empty:reset";
+    } else if (config_.filter != "all") {
+        icon = Icon::Library;
+        title = tr("В этой категории пусто", "Nothing in this category");
+        subtitle = (ru() ? "Среди «" : "There are no ") + filterName(config_.filter) +
+                   (ru() ? "» пока нет объектов. Сбросьте фильтр или обновите библиотеку."
+                         : " items yet. Reset the filter or refresh the library.");
+        button = tr("Сбросить фильтры", "Reset filters");
+        buttonAction = "lib:empty:reset";
+    } else if (scan_.active) {
+        spinner = true;
+        title = tr("Идёт сканирование…", "Scanning…");
+        subtitle = scan_.total > 0 ? (std::to_string(scan_.done) + " " + tr("из", "of") + " " + std::to_string(scan_.total))
+                                   : tr("Объекты появятся по мере проверки.", "Items will appear as they are verified.");
+    } else {
+        icon = Icon::Library;
+        title = tr("Библиотека пуста", "Library is empty");
+        subtitle = tr("Установите игры или добавьте Homebrew-программы в папку /switch на SD-карте, затем обновите библиотеку.",
+                      "Install games or put homebrew apps into the /switch folder on the SD card, then refresh the library.");
+        button = tr("Обновить библиотеку", "Refresh library");
+        buttonAction = "lib:rescan";
+    }
+
+    float topY = py + 46.0f;
+    if (spinner) {
+        drawSpinner(c, cx, topY + 30.0f, 28.0f, 6.0f, animTime_ * 5.2f, pal_.accent);
+    } else {
+        c.fillCircle(cx, topY + 30.0f, 34.0f, alphaOf(pal_.accent, 36));
+        c.strokeCircle(cx, topY + 30.0f, 34.0f, 1.4f, alphaOf(pal_.accent, 96));
+        drawIcon(c, icon, cx, topY + 30.0f, 30.0f, pal_.accent);
+    }
+    TextStyle ts{FontWeight::SemiBold, 21.0f, pal_.text};
+    textVC(c, cx, topY + 78.0f, 30.0f, ts, title);
+    TextStyle sub{FontWeight::Regular, 14.0f, pal_.textDim};
+    auto lines = text_.wrap(pw - 96.0f, sub, subtitle, 4);
+    float ly = topY + 114.0f;
+    for (const auto &l : lines) {
+        textVC(c, cx, ly, 21.0f, sub, l);
+        ly += 22.0f;
+    }
+    if (!button.empty()) {
+        const float bw = 236.0f, bh = 44.0f, bx = cx - bw * 0.5f, by = py + ph - 24.0f - bh;
+        ui::roundVGrad(c, bx, by, bw, bh, 22.0f, pal_.accent, pal_.accent2);
+        c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 21.5f, 1.0f, rgba255(255, 255, 255, 80));
+        TextStyle bs{FontWeight::SemiBold, 14.5f, pal_.onAccent};
+        textVC(c, cx, by, bh, bs, button);
+        addHit(buttonAction, bx, by, bw, bh);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Library grid (drawn into an off-screen canvas so scrolling clips cleanly)
+// ---------------------------------------------------------------------------
+
+void App::drawLibraryGrid(Canvas &c, const RectF &area) {
+    const int n = static_cast<int>(visible_.size());
+    if (n <= 0) return;
+
+    Canvas tmp(static_cast<int>(kGridW), static_cast<int>(kGridH));
+    tmp.clear(RGBA{0, 0, 0, 0});
+    const int gridFocused = (libFocus_ == LibFocus::Grid) ? 1 : 0;
+    const float scrollRows = libScrollRow_;
+
+    for (int i = 0; i < n; ++i) {
+        int row = i / 3, col = i % 3;
+        float x = static_cast<float>(col) * kPitchX;
+        float y = static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
+        if (y + kCardH <= 0.0f || y >= kGridH) continue;
+
+        const std::string &id = visible_[static_cast<size_t>(i)];
+        LibraryItem *itp = item(id);
+        if (!itp) continue;
+        const LibraryItem &it = *itp;
+        const bool selected = (id == libSelectedId_);
+        const bool pending = it.pending;
+        const bool unavailable = !pending && !it.available;
+        const float radius = 18.0f;
+
+        // Shadow + glow, clipped by the off-screen canvas.
+        if (selected) {
+            tmp.softShadow(x - 1.0f, y - 1.0f, kCardW + 2.0f, kCardH + 2.0f, radius + 1.0f, 14.0f, 3.0f,
+                           alphaOf(pal_.accent, gridFocused ? 135 : 85));
+        } else {
+            tmp.softShadow(x, y + 4.0f, kCardW, kCardH, radius, 10.0f, 1.0f, pal_.shadow);
+        }
+
+        // Card base.
+        RGBA top = selected ? rgba255(30, 36, 66, 248) : rgba255(23, 28, 52, 244);
+        RGBA bot = selected ? rgba255(12, 16, 32, 250) : rgba255(11, 14, 28, 248);
+        tmp.fillRoundRect(x, y, kCardW, kCardH, radius, rgba255(bot.r, bot.g, bot.b, 255));
+        ui::roundVGrad(tmp, x, y, kCardW, kCardH, radius, top, bot);
+        tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, radius - 0.5f, 1.0f,
+                            selected ? alphaOf(pal_.accent, 150) : rgba255(255, 255, 255, 36));
+
+        // Cover strip.
+        const float cx0 = x + 6.0f, cy0 = y + 6.0f, cw = kCardW - 12.0f, ch = 74.0f, cr = 13.0f;
+        if (it.type == ObjType::Widget) {
+            RGBA wt = mixc(rgb(22, 29, 60), pal_.accent, 0.26f);
+            RGBA wb = mixc(rgb(8, 11, 24), pal_.accent2, 0.22f);
+            wt.a = wb.a = 255;
+            tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(wb.r, wb.g, wb.b, 255));
+            ui::roundVGrad(tmp, cx0, cy0, cw, ch, cr, wt, wb);
+            ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.80f, cy0 + ch * 0.15f, cw * 0.5f, alphaMul(pal_.accent, 0.34f));
+            tmp.fillCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f, rgba255(255, 255, 255, 28));
+            tmp.strokeCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f, 1.2f, rgba255(255, 255, 255, 60));
+            drawWidgetGlyph(tmp, it.widget, cx0 + cw * 0.5f, cy0 + ch * 0.5f, 24.0f, rgb(255, 255, 255, 240));
+            if (unavailable) tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(6, 8, 15, 150));
+        } else {
+            bool showIcon = false;
+            {
+                auto st = config_.items.find(id);
+                std::string style = (st != config_.items.end() && isValidCoverStyle(st->second.cover)) ? st->second.cover : "auto";
+                showIcon = (style == "auto" && it.icon.valid() && it.iconState == 2);
+            }
+            if (showIcon) {
+                tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(10, 13, 26, 255));
+                tmp.drawImageCover(it.icon, cx0, cy0, cw, ch, cr, 1.0f);
+            } else {
+                uint32_t hsh = hashId(id);
+                float m = 0.20f + 0.22f * static_cast<float>(hsh & 0xFF) / 255.0f;
+                RGBA cA = (hsh & 0x100) ? pal_.accent : pal_.accent2;
+                RGBA cB = (hsh & 0x100) ? pal_.accent2 : pal_.accent;
+                RGBA ct = mixc(rgb(17, 23, 48), cA, m);
+                RGBA cb = mixc(rgb(7, 10, 22), cB, m * 0.8f);
+                ct.a = cb.a = 255;
+                tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(cb.r, cb.g, cb.b, 255));
+                ui::roundVGrad(tmp, cx0, cy0, cw, ch, cr, ct, cb);
+                ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.82f, cy0 + ch * 0.12f, cw * 0.5f, alphaMul(cA, 0.36f));
+                ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.10f, cy0 + ch * 0.95f, cw * 0.45f, alphaMul(cB, 0.30f));
+                float gcx = cx0 + cw * 0.5f, gcy = cy0 + ch * 0.5f;
+                if (it.type == ObjType::Homebrew) {
+                    TextStyle nts{FontWeight::Bold, 17.0f, rgb(255, 255, 255)};
+                    tmp.fillCircle(gcx, gcy, 25.0f, rgba255(255, 255, 255, 32));
+                    tmp.strokeCircle(gcx, gcy, 25.0f, 1.2f, rgba255(255, 255, 255, 64));
+                    textVC(tmp, gcx, gcy - 11.0f, 22.0f, nts, "NRO");
+                } else {
+                    tmp.fillCircle(gcx, gcy, 25.0f, rgba255(255, 255, 255, 32));
+                    tmp.strokeCircle(gcx, gcy, 25.0f, 1.2f, rgba255(255, 255, 255, 64));
+                    drawIcon(tmp, Icon::Gamepad, gcx, gcy, 22.0f, rgb(255, 255, 255, 240));
+                }
+            }
+            if (unavailable) tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(6, 8, 15, 150));
+        }
+
+        // Type chip on the cover.
+        {
+            std::string tl = (it.type == ObjType::Game) ? typeName(ObjType::Game)
+                             : (it.type == ObjType::Homebrew) ? "Homebrew"
+                                                              : typeName(ObjType::Widget);
+            TextStyle cts{FontWeight::SemiBold, 11.0f, rgb(255, 255, 255)};
+            float tw = text_.width(cts, tl);
+            float chipW = 10.0f + 6.0f + 5.0f + tw + 10.0f, chipH = 22.0f;
+            float bx = x + 14.0f, by = y + 13.0f;
+            tmp.fillRoundRect(bx, by, chipW, chipH, 11.0f, rgba255(6, 9, 18, 178));
+            tmp.strokeRoundRect(bx + 0.5f, by + 0.5f, chipW - 1.0f, chipH - 1.0f, 10.5f, 1.0f, rgba255(255, 255, 255, 48));
+            RGBA dot = it.type == ObjType::Homebrew ? pal_.warning : (it.type == ObjType::Widget ? pal_.success : pal_.accent);
+            tmp.fillCircle(bx + 13.0f, by + chipH * 0.5f, 3.0f, dot);
+            textVL(tmp, bx + 21.0f, by, chipH, cts, tl);
+        }
+
+        // Favorite + more buttons on the cover right side.
+        auto st = config_.items.find(id);
+        bool fav = st != config_.items.end() && st->second.favorite;
+        float moreX = x + kCardW - 26.0f, moreY = y + 26.0f;
+        if (fav) {
+            float starX = moreX - 30.0f;
+            tmp.fillCircle(starX, moreY, 13.0f, rgba255(6, 9, 18, 178));
+            tmp.strokeCircle(starX, moreY, 13.0f, 1.0f, rgba255(255, 255, 255, 48));
+            drawIcon(tmp, Icon::StarFilled, starX, moreY, 14.0f, pal_.warning);
+        }
+        tmp.fillCircle(moreX, moreY, 13.0f, rgba255(6, 9, 18, 178));
+        tmp.strokeCircle(moreX, moreY, 13.0f, 1.0f, rgba255(255, 255, 255, 48));
+        drawIcon(tmp, Icon::More, moreX, moreY, 14.0f, rgb(255, 255, 255, 235));
+
+        // Title, subtitle, size.
+        TextStyle ts{FontWeight::SemiBold, 15.0f, unavailable ? rgba255(255, 255, 255, 175) : rgb(255, 255, 255)};
+        text_.drawEllipsized(tmp, x + 14.0f, y + 87.0f, kCardW - 28.0f, ts, displayTitle(it));
+        TextStyle ss{FontWeight::Regular, 12.0f, unavailable ? pal_.warning : pal_.textDim};
+        std::string sub;
+        if (unavailable) sub = tr("Недоступно", "Unavailable");
+        else if (pending) sub = tr("Проверка…", "Checking…");
+        else if (it.type == ObjType::Widget) sub = tr("Виджет рабочего стола", "Desktop widget");
+        else if (!it.author.empty()) sub = it.author + (it.version.empty() ? "" : " · " + versionStr(it.version));
+        else if (!it.version.empty()) sub = versionStr(it.version);
+        else sub = typeName(it.type);
+        std::string sizeText = (it.sizeKnown && !unavailable) ? formatSize(it.sizeBytes) : "";
+        TextStyle szs{FontWeight::Medium, 12.0f, pal_.textDim};
+        float sizeW = sizeText.empty() ? 0.0f : text_.width(szs, sizeText);
+        if (!sizeText.empty()) text_.drawRight(tmp, x + kCardW - 14.0f, y + 111.0f, szs, sizeText);
+        text_.drawEllipsized(tmp, x + 14.0f, y + 111.0f, kCardW - 28.0f - (sizeText.empty() ? 0.0f : sizeW + 10.0f), ss, sub);
+
+        // Unavailable banner.
+        if (unavailable && !pending) {
+            std::string lbl = tr("Файл не найден", "File not found");
+            if (it.type == ObjType::Homebrew) lbl = tr("Файл не найден", "File not found");
+            else lbl = tr("Недоступно", "Unavailable");
+            TextStyle wts{FontWeight::SemiBold, 11.5f, rgb(255, 255, 255)};
+            float tw = text_.width(wts, lbl);
+            float bw = 30.0f + tw + 12.0f, bh = 24.0f;
+            float bx = cx0 + (cw - bw) * 0.5f, by = cy0 + (ch - bh) * 0.5f;
+            tmp.fillRoundRect(bx, by, bw, bh, 12.0f, rgba255(10, 13, 24, 225));
+            tmp.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 11.5f, 1.2f, alphaOf(pal_.warning, 140));
+            drawIcon(tmp, Icon::Warning, bx + 15.0f, by + bh * 0.5f, 13.0f, pal_.warning);
+            textVL(tmp, bx + 25.0f, by, bh, wts, lbl);
+        }
+
+        // Selection ring.
+        if (selected) {
+            tmp.strokeRoundRect(x + 1.5f, y + 1.5f, kCardW - 3.0f, kCardH - 3.0f, radius - 1.5f,
+                                gridFocused ? 2.6f : 2.0f, pal_.accent);
+        }
+    }
+
+    c.blit(tmp, area.x, area.y, 1.0f);
+
+    // Hit regions (screen coordinates, clamped to the grid area).
+    for (int i = 0; i < n; ++i) {
+        int row = i / 3, col = i % 3;
+        float x = area.x + static_cast<float>(col) * kPitchX;
+        float y = area.y + static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
+        float x0 = std::max(x, area.x), y0 = std::max(y, area.y);
+        float x1 = std::min(x + kCardW, area.x + area.w), y1 = std::min(y + kCardH, area.y + area.h);
+        if (x1 - x0 < 8.0f || y1 - y0 < 8.0f) continue;
+        const std::string &id = visible_[static_cast<size_t>(i)];
+        addHit("lib:item:" + id, x0, y0, x1 - x0, y1 - y0);
+        float mx0 = std::max(x + kCardW - 44.0f, area.x), my0 = std::max(y + 4.0f, area.y);
+        float mx1 = std::min(x + kCardW, area.x + area.w), my1 = std::min(y + 48.0f, area.y + area.h);
+        if (mx1 > mx0 && my1 > my0) addHit("lib:more:" + id, mx0, my0, mx1 - mx0, my1 - my0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Details pane
+// ---------------------------------------------------------------------------
+
+void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
+    drawGlass(c, panel.x, panel.y, panel.w, panel.h, 20.0f, false, true);
+    if (libFocus_ == LibFocus::Details) {
+        c.strokeRoundRect(panel.x + 1.0f, panel.y + 1.0f, panel.w - 2.0f, panel.h - 2.0f, 19.0f, 1.8f,
+                          alphaOf(pal_.accent, 165));
+    }
+    const float pad = 16.0f;
+    const float ix = panel.x + pad, iy = panel.y + pad, iw = panel.w - pad * 2.0f;
+
+    const LibraryItem *sel = selectedLibraryItem();
+    if (!sel) {
+        float cx = panel.x + panel.w * 0.5f, cy = panel.y + panel.h * 0.5f;
+        c.fillCircle(cx, cy - 34.0f, 33.0f, rgba255(255, 255, 255, 16));
+        c.strokeCircle(cx, cy - 34.0f, 33.0f, 1.4f, rgba255(255, 255, 255, 42));
+        drawIcon(c, Icon::Library, cx, cy - 34.0f, 28.0f, pal_.textFaint);
+        TextStyle ts{FontWeight::SemiBold, 17.0f, pal_.textDim};
+        textVC(c, cx, cy + 12.0f, 26.0f, ts, tr("Ничего не выбрано", "Nothing selected"));
+        TextStyle sub{FontWeight::Regular, 13.0f, pal_.textFaint};
+        auto lines = text_.wrap(iw - 60.0f, sub,
+                                tr("Выберите объект в списке слева, чтобы увидеть подробности.", "Select an item on the left to see details."), 2);
+        float ly = cy + 42.0f;
+        for (const auto &l : lines) {
+            textVC(c, cx, ly, 20.0f, sub, l);
+            ly += 20.0f;
+        }
+        return;
+    }
+
+    auto st = config_.items.find(sel->id);
+    const bool fav = st != config_.items.end() && st->second.favorite;
+    const bool pending = sel->pending;
+    const bool unavailable = !pending && !sel->available;
+    const bool isWidget = sel->type == ObjType::Widget;
+
+    // Preview.
+    RectF prev{ix, iy, iw, 160.0f};
+    if (isWidget) {
+        Card tmpCard;
+        tmpCard.itemId = sel->id;
+        tmpCard.snapshotType = ObjType::Widget;
+        drawWidget(c, sel, tmpCard, prev, 1.0f);
+        c.strokeRoundRect(prev.x + 0.5f, prev.y + 0.5f, prev.w - 1.0f, prev.h - 1.0f, 19.5f, 1.0f, rgba255(255, 255, 255, 50));
+        if (fav) {
+            float fx = prev.x + prev.w - 28.0f, fy = prev.y + prev.h - 28.0f;
+            c.fillCircle(fx, fy, 13.0f, rgba255(8, 11, 22, 170));
+            c.strokeCircle(fx, fy, 13.0f, 1.0f, rgba255(255, 255, 255, 60));
+            drawIcon(c, Icon::StarFilled, fx, fy, 14.0f, pal_.warning);
+        }
+    } else {
+        Card tmpCard;
+        tmpCard.itemId = sel->id;
+        tmpCard.snapshotType = sel->type;
+        tmpCard.snapshotTitle = sel->title;
+        drawCardCover(c, tmpCard, sel, prev, 14.0f, 1.0f, false);
+        c.strokeRoundRect(prev.x + 0.5f, prev.y + 0.5f, prev.w - 1.0f, prev.h - 1.0f, 13.5f, 1.0f, rgba255(255, 255, 255, 54));
+        // Type chip bottom-left.
+        std::string tl = typeName(sel->type);
+        TextStyle cts{FontWeight::SemiBold, 11.5f, rgb(255, 255, 255)};
+        float tw = text_.width(cts, tl);
+        float bw = 12.0f + 6.0f + 5.0f + tw + 12.0f, bh = 24.0f;
+        float bx = prev.x + 12.0f, by = prev.y + prev.h - 12.0f - bh;
+        c.fillRoundRect(bx, by, bw, bh, 12.0f, rgba255(6, 9, 18, 190));
+        c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 54));
+        RGBA dot = sel->type == ObjType::Homebrew ? pal_.warning : pal_.accent;
+        c.fillCircle(bx + 14.0f, by + bh * 0.5f, 3.0f, dot);
+        textVL(c, bx + 23.0f, by, bh, cts, tl);
+        if (fav) {
+            float fx = prev.x + prev.w - 26.0f, fy = prev.y + 26.0f;
+            c.fillCircle(fx, fy, 13.0f, rgba255(6, 9, 18, 190));
+            c.strokeCircle(fx, fy, 13.0f, 1.0f, rgba255(255, 255, 255, 54));
+            drawIcon(c, Icon::StarFilled, fx, fy, 14.0f, pal_.warning);
+        }
+        if (unavailable || pending) {
+            c.fillRoundRect(prev.x, prev.y, prev.w, prev.h, 14.0f, rgba255(6, 8, 15, pending ? 110 : 130));
+            std::string lbl = pending ? tr("Проверка…", "Checking…") : tr("Недоступно", "Unavailable");
+            TextStyle wts{FontWeight::SemiBold, 13.0f, rgb(255, 255, 255)};
+            float twL = text_.width(wts, lbl);
+            float cw = 42.0f + twL + 16.0f, ch = 34.0f;
+            float cx0 = prev.x + (prev.w - cw) * 0.5f, cy0 = prev.y + (prev.h - ch) * 0.5f;
+            c.fillRoundRect(cx0, cy0, cw, ch, 17.0f, rgba255(10, 13, 24, 228));
+            c.strokeRoundRect(cx0 + 0.5f, cy0 + 0.5f, cw - 1.0f, ch - 1.0f, 16.5f, 1.2f, alphaOf(pal_.warning, 140));
+            if (pending) drawSpinner(c, cx0 + 19.0f, cy0 + ch * 0.5f, 6.0f, 3.2f, animTime_ * 5.0f, pal_.textDim);
+            else drawIcon(c, Icon::Warning, cx0 + 19.0f, cy0 + ch * 0.5f, 16.0f, pal_.warning);
+            textVL(c, cx0 + 34.0f, cy0, ch, wts, lbl);
+        }
+    }
+
+    // Title + meta.
+    const float titleY = iy + 160.0f + 12.0f; // local ~188
+    TextStyle ts{FontWeight::SemiBold, 19.0f, pal_.text};
+    float tlh = text_.lineHeight(ts.weight, ts.size);
+    auto titleLines = text_.wrap(iw, ts, displayTitle(*sel), 2);
+    if (titleLines.empty()) titleLines.push_back("");
+    for (size_t i = 0; i < titleLines.size(); ++i)
+        text_.draw(c, ix, titleY + static_cast<float>(i) * tlh, ts, titleLines[i]);
+    float metaY = titleY + static_cast<float>(titleLines.size()) * tlh + 2.0f;
+    TextStyle ms{FontWeight::Medium, 13.0f, pal_.textDim};
+    std::string meta;
+    if (isWidget) {
+        meta = typeName(ObjType::Widget) + tr(" · всегда доступен", " · always available");
+    } else {
+        std::string a = sel->author;
+        std::string v = versionStr(sel->version);
+        if (!a.empty() && !v.empty()) meta = a + " · " + v;
+        else if (!a.empty()) meta = a;
+        else if (!v.empty()) meta = v;
+        else meta = typeName(sel->type);
+    }
+    text_.drawEllipsized(c, ix, metaY, iw, ms, meta);
+
+    // Info rows.
+    float ry = std::max(metaY + 22.0f, titleY + 74.0f);
+    TextStyle ls{FontWeight::Regular, 12.5f, pal_.textFaint};
+    TextStyle vs{FontWeight::Medium, 13.0f, pal_.text};
+    const float lx = ix, vx = ix + 88.0f, vw = iw - 88.0f;
+    auto infoRow = [&](float y, const std::string &label, const std::string &value, RGBA valueCol) {
+        textVL(c, lx, y, 21.0f, ls, label);
+        TextStyle s = vs;
+        s.color = valueCol;
+        text_.drawEllipsized(c, vx, y + 1.5f, vw, s, value);
+    };
+    infoRow(ry, tr("Тип", "Type"), typeName(sel->type), pal_.text);
+    ry += 21.0f;
+    if (!isWidget) {
+        std::string sizeStr = sel->sizeKnown ? formatSize(sel->sizeBytes) : tr("Нет данных", "No data");
+        infoRow(ry, tr("Размер", "Size"), sizeStr, sel->sizeKnown ? pal_.text : pal_.textDim);
+        ry += 21.0f;
+    }
+    {
+        std::string stateStr;
+        RGBA stateCol = pal_.text;
+        if (pending) {
+            stateStr = tr("Проверка…", "Checking…");
+            stateCol = pal_.textDim;
+        } else if (!sel->available) {
+            stateStr = sel->unavailableReason.empty() ? std::string(tr("Недоступно", "Unavailable")) : sel->unavailableReason;
+            stateCol = pal_.warning;
+        } else {
+            stateStr = tr("Доступно", "Available");
+            stateCol = pal_.success;
+        }
+        infoRow(ry, tr("Состояние", "State"), stateStr, stateCol);
+        ry += 21.0f;
+    }
+    if (isWidget) {
+        textVL(c, lx, ry, 21.0f, ls, tr("Описание", "About"));
+        TextStyle ds{FontWeight::Regular, 12.5f, pal_.textDim};
+        auto dlines = text_.wrap(vw, ds, widgetDescription(sel->widget), 2);
+        float dy = ry + 18.0f;
+        for (const auto &l : dlines) {
+            text_.draw(c, ix, dy, ds, l);
+            dy += 17.0f;
+        }
+    } else if (sel->type == ObjType::Homebrew) {
+        infoRow(ry, tr("Путь", "Path"), sel->path.empty() ? "—" : sel->path, pal_.text);
+        ry += 21.0f;
+    }
+
+    // Actions (2-column grid, pinned to the bottom of the panel).
+    struct Action {
+        Icon icon;
+        bool enabled;
+        std::string label;
+    };
+    std::vector<Action> acts;
+    const std::string favLabel = fav ? tr("Убрать из избранного", "Remove favorite") : tr("В избранное", "Add to favorites");
+    if (!isWidget) {
+        acts.push_back({Icon::Play, sel->available && !sel->pending, tr("Запустить", "Launch")});
+        acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
+        acts.push_back({Icon::Home, true, tr("На рабочий стол…", "Add to desktop…")});
+        acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
+    } else {
+        acts.push_back({Icon::Home, true, tr("На рабочий стол…", "Add to desktop…")});
+        acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
+        acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
+    }
+    const float btnW = (iw - 8.0f) * 0.5f, btnH = 42.0f, gap = 8.0f;
+    const int actionRows = 2;
+    const float actionsTop = panel.y + panel.h - pad - (actionRows * btnH + (actionRows - 1) * gap);
+    for (int i = 0; i < static_cast<int>(acts.size()); ++i) {
+        const Action &act = acts[static_cast<size_t>(i)];
+        float bx = ix + static_cast<float>(i % 2) * (btnW + gap);
+        float by = actionsTop + static_cast<float>(i / 2) * (btnH + gap);
+        const bool focused = (libFocus_ == LibFocus::Details && libDetailAction_ == i);
+        const bool en = act.enabled;
+        if (focused && en) {
+            c.softShadow(bx, by, btnW, btnH, 13.0f, 10.0f, 1.0f, alphaOf(pal_.accent, 95));
+            ui::roundVGrad(c, bx, by, btnW, btnH, 13.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, 84));
+        } else if (focused) {
+            c.fillRoundRect(bx, by, btnW, btnH, 13.0f, rgba255(255, 255, 255, 30));
+            c.strokeRoundRect(bx + 1.0f, by + 1.0f, btnW - 2.0f, btnH - 2.0f, 12.0f, 1.8f, pal_.warning);
+        } else {
+            c.fillRoundRect(bx, by, btnW, btnH, 13.0f, rgba255(255, 255, 255, en ? 20 : 10));
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, en ? 40 : 22));
+        }
+        RGBA ink = (focused && en) ? pal_.onAccent : (en ? pal_.text : pal_.textFaint);
+        drawIcon(c, act.icon, bx + 20.0f, by + btnH * 0.5f, 15.0f, ink);
+        TextStyle bts{FontWeight::SemiBold, 13.0f, ink};
+        text_.drawEllipsized(c, bx + 35.0f, by + (btnH - text_.lineHeight(bts.weight, bts.size)) * 0.5f, btnW - 46.0f, bts,
+                             act.label);
+        addHit("lib:detail:" + std::to_string(i), bx, by, btnW, btnH);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Library screen
+// ---------------------------------------------------------------------------
+
+void App::renderLibrary(Canvas &c) {
+    // ----- toolbar -----
+    const float tbY = 96.0f, tbH = 46.0f, tbMid = tbY + tbH * 0.5f;
+    // Search.
+    const float sx = 65.0f, sw = 300.0f;
+    bool searchFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 0);
+    if (searchFocused) c.softShadow(sx - 1.0f, tbY - 1.0f, sw + 2.0f, tbH + 2.0f, 24.0f, 12.0f, 2.0f, alphaOf(pal_.accent, 90));
+    drawGlass(c, sx, tbY, sw, tbH, 23.0f, searchFocused, true);
+    if (searchFocused) c.strokeRoundRect(sx + 0.5f, tbY + 0.5f, sw - 1.0f, tbH - 1.0f, 22.5f, 2.0f, pal_.accent);
+    drawIcon(c, Icon::Search, sx + 24.0f, tbMid, 18.0f, searchFocused ? pal_.accent : pal_.textDim);
+    TextStyle ps{FontWeight::Regular, 14.0f, libSearch_.empty() ? pal_.textFaint : pal_.text};
+    std::string searchShown = libSearch_.empty() ? tr("Поиск по названию…", "Search by name…") : libSearch_;
+    searchShown = text_.ellipsize(sw - 44.0f - (libSearch_.empty() ? 16.0f : 44.0f), ps, searchShown);
+    textVL(c, sx + 44.0f, tbY, tbH, ps, searchShown);
+    addHit("lib:search", sx, tbY, sw, tbH);
+    if (!libSearch_.empty()) {
+        c.fillCircle(sx + sw - 24.0f, tbMid, 11.0f, rgba255(255, 255, 255, 34));
+        drawIcon(c, Icon::Close, sx + sw - 24.0f, tbMid, 10.0f, pal_.textDim);
+        addHit("lib:search:clear", sx + sw - 42.0f, tbY + 4.0f, 36.0f, tbH - 8.0f);
+    }
+
+    // Filter chips with counts.
+    const char *fkeys[4] = {"all", "game", "homebrew", "widget"};
+    float fx = sx + sw + 14.0f;
+    const float chipH = 40.0f, chipY = tbMid - chipH * 0.5f;
+    for (int i = 0; i < 4; ++i) {
+        bool active = config_.filter == fkeys[i];
+        std::string lbl = filterName(fkeys[i]);
+        int cnt = 0;
+        if (i == 0) cnt = static_cast<int>(items_.size());
+        else if (i == 1) cnt = libraryCount(ObjType::Game);
+        else if (i == 2) cnt = libraryCount(ObjType::Homebrew);
+        else cnt = libraryCount(ObjType::Widget);
+        std::string cs = std::to_string(cnt);
+        TextStyle ls{active ? FontWeight::SemiBold : FontWeight::Medium, 14.0f, active ? pal_.onAccent : pal_.textDim};
+        TextStyle cst{FontWeight::Medium, 12.0f, active ? alphaOf(pal_.onAccent, 180) : pal_.textFaint};
+        float tw = text_.width(ls, lbl), cw = text_.width(cst, cs);
+        float w = 16.0f + tw + 7.0f + cw + 16.0f;
+        if (active) {
+            ui::roundVGrad(c, fx, chipY, w, chipH, 20.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 19.5f, 1.0f, rgba255(255, 255, 255, 80));
+        } else {
+            c.fillRoundRect(fx, chipY, w, chipH, 20.0f, rgba255(255, 255, 255, 20));
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 19.5f, 1.0f, pal_.stroke);
+        }
+        textVL(c, fx + 16.0f, chipY, chipH, ls, lbl);
+        textVR(c, fx + w - 16.0f, chipY, chipH, cst, cs);
+        addHit(std::string("lib:filter:") + fkeys[i], fx, chipY, w, chipH);
+        fx += w + 8.0f;
+    }
+
+    // Sort pill.
+    const float rescanW = 152.0f, rescanX = kW - 24.0f - rescanW;
+    const float sortW = 190.0f, sortX = rescanX - 10.0f - sortW;
+    const float ctrlH = 40.0f, ctrlY = tbMid - ctrlH * 0.5f;
+    {
+        bool sortFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 1);
+        if (sortFocused) c.softShadow(sortX - 1.0f, ctrlY - 1.0f, sortW + 2.0f, ctrlH + 2.0f, 21.0f, 10.0f, 2.0f, alphaOf(pal_.accent, 85));
+        drawGlass(c, sortX, ctrlY, sortW, ctrlH, 20.0f, sortFocused, true);
+        if (sortFocused) c.strokeRoundRect(sortX + 0.5f, ctrlY + 0.5f, sortW - 1.0f, ctrlH - 1.0f, 19.5f, 2.0f, pal_.accent);
+        drawIcon(c, Icon::ChevronDown, sortX + 22.0f, tbMid, 13.0f, sortFocused ? pal_.accent : pal_.textDim);
+        TextStyle sts{FontWeight::Medium, 14.0f, pal_.text};
+        std::string sl = sortName(config_.sort);
+        text_.drawEllipsized(c, sortX + 38.0f, ctrlY + (ctrlH - text_.lineHeight(sts.weight, sts.size)) * 0.5f, sortW - 54.0f, sts,
+                             sl);
+        addHit("lib:sort", sortX, ctrlY, sortW, ctrlH);
+    }
+    {
+        bool rescanFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 2);
+        if (rescanFocused) c.softShadow(rescanX - 1.0f, ctrlY - 1.0f, rescanW + 2.0f, ctrlH + 2.0f, 21.0f, 10.0f, 2.0f, alphaOf(pal_.accent, 85));
+        drawGlass(c, rescanX, ctrlY, rescanW, ctrlH, 20.0f, rescanFocused, true);
+        if (rescanFocused) c.strokeRoundRect(rescanX + 0.5f, ctrlY + 0.5f, rescanW - 1.0f, ctrlH - 1.0f, 19.5f, 2.0f, pal_.accent);
+        if (scan_.active) {
+            drawSpinner(c, rescanX + 24.0f, tbMid, 7.0f, 3.2f, animTime_ * 5.4f, pal_.accent);
+        } else {
+            drawIcon(c, Icon::Refresh, rescanX + 24.0f, tbMid, 16.0f, rescanFocused ? pal_.accent : pal_.text);
+        }
+        TextStyle rts{FontWeight::Medium, 14.0f, pal_.text};
+        textVL(c, rescanX + 40.0f, ctrlY, ctrlH, rts, scan_.active ? tr("Сканирование", "Scanning") : tr("Обновить", "Refresh"));
+        addHit("lib:rescan", rescanX, ctrlY, rescanW, ctrlH);
+    }
+
+    // Scan progress bar under the toolbar.
+    if (scan_.active) {
+        float barX = 65.0f, barY = 146.0f, barW = kGridW;
+        c.fillRoundRect(barX, barY, barW, 3.5f, 1.75f, rgba255(255, 255, 255, 30));
+        float t = scan_.total > 0 ? static_cast<float>(scan_.done) / static_cast<float>(scan_.total)
+                                  : (0.25f + 0.15f * std::sin(animTime_ * 3.0f));
+        t = std::clamp(t, 0.02f, 1.0f);
+        ui::roundVGrad(c, barX, barY, std::max(6.0f, barW * t), 3.5f, 1.75f, pal_.accent, pal_.accent2);
+    }
+
+    // ----- grid / empty state -----
+    RectF gridArea{kGridX, kGridY, kGridW, kGridH};
+    if (visible_.empty()) {
+        drawEmptyState(c, gridArea);
+    } else {
+        drawLibraryGrid(c, gridArea);
+        // Scrollbar.
+        int rows = (static_cast<int>(visible_.size()) + 2) / 3;
+        if (rows > 3) {
+            float trackX = kGridX + kGridW - 6.0f, trackY = kGridY, trackH = kGridH;
+            c.fillRoundRect(trackX, trackY, 4.0f, trackH, 2.0f, rgba255(255, 255, 255, 26));
+            float thumbH = std::max(40.0f, trackH * 3.0f / static_cast<float>(rows));
+            float maxScroll = static_cast<float>(rows - 3);
+            float t = maxScroll > 0.0f ? std::clamp(libScrollRow_ / maxScroll, 0.0f, 1.0f) : 0.0f;
+            float thumbY = trackY + (trackH - thumbH) * t;
+            ui::roundVGrad(c, trackX, thumbY, 4.0f, thumbH, 2.0f, pal_.accent, pal_.accent2);
+        }
+    }
+
+    // ----- details pane -----
+    drawLibraryDetails(c, RectF{kDetX, kDetY, kDetW, kDetH});
+
+    // ----- hints -----
+    std::vector<HintItem> left, right;
+    if (libFocus_ == LibFocus::Toolbar) {
+        left.push_back({"A", tr("Выбрать", "Select")});
+        left.push_back({"←→", tr("Поле", "Field")});
+        right.push_back({"↓", tr("К списку", "To items")});
+        right.push_back({"B", tr("К списку", "To items")});
+    } else if (libFocus_ == LibFocus::Details) {
+        left.push_back({"A", tr("Действие", "Action")});
+        left.push_back({"↑↓", tr("Выбор", "Choose")});
+        right.push_back({"L/R", tr("Фильтр", "Filter")});
+        right.push_back({"B", tr("К списку", "To items")});
+    } else {
+        const LibraryItem *sel = selectedLibraryItem();
+        bool widgetSel = sel && sel->type == ObjType::Widget;
+        left.push_back({"A", widgetSel ? tr("На стол", "Add") : tr("Запуск", "Launch")});
+        left.push_back({"X", tr("Меню", "Menu")});
+        left.push_back({"Y", tr("Избранное", "Favorite")});
+        left.push_back({"L/R", tr("Фильтр", "Filter")});
+        right.push_back({"ZR", tr("Обновить", "Refresh")});
+        right.push_back({"−", tr("Настройки", "Settings")});
+    }
+    drawHints(c, left, right);
+}

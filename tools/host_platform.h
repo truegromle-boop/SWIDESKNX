@@ -1,0 +1,63 @@
+#pragma once
+
+// Host (PC) implementation of Platform used only by the developer preview
+// harness. All library entries and system values here are simulated fixtures.
+
+#include "../source/platform.h"
+
+#include <deque>
+#include <string>
+#include <vector>
+
+class HostPlatform : public Platform {
+public:
+    HostPlatform(std::string resourceDir, std::string cfgDir);
+
+    bool init() override;
+    void shutdown() override {}
+
+    bool loadResource(const std::string &path, std::vector<uint8_t> &out) override;
+    std::string defaultLanguage() override { return "ru"; }
+    bool getDateTime(DateTime &out) override;
+    uint64_t unixTime() override { return 1797435727ULL; } // 2026-12-16 15:42:07 UTC
+    void setLanguage(const std::string &lang) override { lang_ = lang; }
+    SystemInfo querySystemInfo(bool full) override;
+    RawInput pollInput() override { return RawInput{}; }
+
+    bool loadConfigFile(std::string &out, bool backup) override;
+    bool saveConfigFile(const std::string &data, bool rotateBackup) override;
+    void quarantineCorruptConfig() override;
+
+    bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) override;
+    bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) override;
+    bool loadGameIcon(const std::string &gameId, Image &out) override;
+    bool loadHomebrewIcon(const std::string &path, Image &out) override;
+
+    std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,
+                             bool &canceled) override;
+
+    LaunchOutcome launchGame(const std::string &gameId) override;
+    LaunchOutcome launchHomebrew(const std::string &path) override;
+
+    bool isSimulated() const override { return true; }
+    void logLine(const std::string &line) override;
+
+    // Test hooks.
+    void setUnknownInfo(bool u) { unknownInfo_ = u; }
+    void queueKeyboard(const std::string &s) { kbQueue_.push_back(s); }
+    bool scanGamesOk = true;
+    bool scanHomebrewOk = true;
+    std::vector<DiscoveredGame> fakeGames;
+    std::vector<DiscoveredHomebrew> fakeHb;
+    std::vector<std::string> launchLog;
+
+private:
+    std::string cfgPath(const char *file) const;
+    bool makeCover(Image &out, const std::string &seed, bool homebrew) const;
+
+    std::string resourceDir_;
+    std::string cfgDir_;
+    std::string lang_ = "ru";
+    bool unknownInfo_ = false;
+    std::deque<std::string> kbQueue_;
+};

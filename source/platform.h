@@ -1,0 +1,132 @@
+#pragma once
+
+#include "gfx.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Btn {
+constexpr uint32_t Up = 1u << 0;
+constexpr uint32_t Down = 1u << 1;
+constexpr uint32_t Left = 1u << 2;
+constexpr uint32_t Right = 1u << 3;
+constexpr uint32_t Confirm = 1u << 4;  // A
+constexpr uint32_t Back = 1u << 5;     // B
+constexpr uint32_t Context = 1u << 6;  // X
+constexpr uint32_t Favorite = 1u << 7; // Y
+constexpr uint32_t Prev = 1u << 8;     // L
+constexpr uint32_t Next = 1u << 9;     // R
+constexpr uint32_t Edit = 1u << 10;    // ZL
+constexpr uint32_t Rescan = 1u << 11;  // ZR
+constexpr uint32_t Plus = 1u << 12;    // +
+constexpr uint32_t Minus = 1u << 13;   // -
+constexpr uint32_t NavMask = Up | Down | Left | Right;
+} // namespace Btn
+
+struct DateTime {
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, wday = 0;
+    bool valid = false;
+};
+
+struct RawInput {
+    uint32_t held = 0; // bits from namespace Btn
+    bool touchDown = false;
+    bool touchUp = false;
+    float touchX = 0.0f, touchY = 0.0f;
+};
+
+// NRO asset metadata read directly from the file header (name/author/version/icon).
+struct DiscoveredGame {
+    std::string id;      // game:<16 hex>
+    std::string title;
+    std::string author;
+    std::string version;
+    uint64_t size = 0;
+    bool sizeKnown = false;
+};
+
+struct DiscoveredHomebrew {
+    std::string path; // sdmc:/switch/...nro
+    std::string title;
+    std::string author;
+    std::string version;
+    uint64_t size = 0;
+    bool sizeKnown = false;
+    bool hasIcon = false;
+};
+
+struct SystemInfo {
+    bool batteryKnown = false;
+    int batteryPercent = 0;
+    bool charging = false;
+
+    bool netKnown = false;
+    bool netConnected = false;
+    bool wirelessEnabled = false;
+    int wifiStrength = 0; // 0..3 when known
+    std::string ip;
+
+    bool memoryKnown = false;
+    uint64_t memUsed = 0, memTotal = 0;
+
+    bool storageKnown = false;
+    uint64_t sdFree = 0, sdTotal = 0;
+
+    bool controllersKnown = false;
+    int controllerCount = 0;
+    std::string controllerNames;
+
+    bool firmwareKnown = false;
+    std::string firmware;
+    bool nicknameKnown = false;
+    std::string nickname;
+
+    bool atmosphere = false;
+    bool fullApplication = false; // false in applet (album) mode
+};
+
+struct LaunchOutcome {
+    bool ok = false;
+    std::string error;
+};
+
+class Platform {
+public:
+    virtual ~Platform() = default;
+
+    virtual bool init() = 0;
+    virtual void shutdown() = 0;
+
+    virtual bool loadResource(const std::string &path, std::vector<uint8_t> &out) = 0;
+    virtual std::string defaultLanguage() = 0; // "ru" or "en"
+
+    virtual bool getDateTime(DateTime &out) = 0;
+    virtual uint64_t unixTime() = 0;
+    virtual void setLanguage(const std::string &lang) { (void)lang; }
+    virtual SystemInfo querySystemInfo(bool full) = 0;
+    virtual RawInput pollInput() = 0;
+
+    // Persistent config primitives. saveConfigFile must be atomic (tmp + fsync + rename) and rotate .bak.
+    virtual bool loadConfigFile(std::string &out, bool backup) = 0;
+    virtual bool saveConfigFile(const std::string &data, bool rotateBackup) = 0;
+    virtual void quarantineCorruptConfig() = 0;
+
+    // Library discovery.
+    virtual bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) = 0;
+    virtual bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) = 0;
+    virtual bool loadGameIcon(const std::string &gameId, Image &out) = 0;
+    virtual bool loadHomebrewIcon(const std::string &path, Image &out) = 0;
+
+    // Modal keyboard. Returns edited text; canceled=true when the user backed out.
+    virtual std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,
+                                     bool &canceled) = 0;
+
+    // Launching. Both must be called after the launching frame has been presented.
+    virtual LaunchOutcome launchGame(const std::string &gameId) = 0;
+    virtual LaunchOutcome launchHomebrew(const std::string &path) = 0;
+
+    virtual bool isSimulated() const { return false; }
+    virtual bool exitRequested() const { return false; } // e.g. a successful game launch on Switch
+    virtual void logLine(const std::string &) {}
+};

@@ -1,0 +1,405 @@
+#pragma once
+
+#include "gfx.h"
+#include "icons.h"
+#include "model.h"
+#include "platform.h"
+#include "text.h"
+#include "theme.h"
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+struct RectF {
+    float x = 0, y = 0, w = 0, h = 0;
+    bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
+    float cx() const { return x + w * 0.5f; }
+    float cy() const { return y + h * 0.5f; }
+};
+
+enum class Screen { Desktop, Library, Settings };
+enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching };
+enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
+enum class ConfirmAction { None, DeleteDesktop, ResetAppearance };
+
+struct LibraryItem {
+    std::string id;
+    ObjType type = ObjType::Game;
+    WidgetKind widget = WidgetKind::Clock;
+    std::string title;
+    std::string author;
+    std::string version;
+    std::string path;     // homebrew path
+    uint64_t sizeBytes = 0;
+    bool sizeKnown = false;
+    bool available = false;
+    bool pending = true;  // not yet verified by scan
+    std::string unavailableReason;
+    Image icon;
+    int iconState = 0;    // 0 none, 1/2 reserved, 3 failed
+};
+
+struct MenuItem {
+    std::string label;
+    std::string hint;
+    bool enabled = true;
+    bool danger = false;
+    bool current = false;
+    Icon icon = Icon::Info;
+    bool hasIcon = false;
+};
+
+struct MenuState {
+    MenuPurpose purpose = MenuPurpose::CardContext;
+    std::string title;
+    std::string subjectId;
+    std::vector<MenuItem> items;
+    int index = 0;
+    float ax = 0, ay = 0;
+    bool anchored = false;
+};
+
+struct ConfirmState {
+    std::string title;
+    std::string message;
+    std::string confirmLabel;
+    std::string cancelLabel;
+    ConfirmAction action = ConfirmAction::None;
+    int payload = -1;
+    std::string payloadId;
+    bool destructive = false;
+    bool showCancel = true;
+    int focus = 1; // 0 = confirm, 1 = cancel
+    Overlay returnTo = Overlay::None;
+};
+
+struct Toast {
+    std::string text;
+    int kind = 0; // 0 info, 1 success, 2 warning/error
+    float age = 0.0f;
+    float ttl = 2.6f;
+    bool active = false;
+};
+
+struct ScanState {
+    bool active = false;
+    bool manual = false;
+    int stage = 0; // 1 = settle frame, 3 = merging
+    float timer = 0.0f;
+    std::vector<DiscoveredGame> games;
+    std::vector<DiscoveredHomebrew> hb;
+    size_t gameIdx = 0, hbIdx = 0;
+    bool gameTurn = true;
+    int total = 0;
+    int done = 0;
+    bool gamesOk = false, hbOk = false;
+    // Localized error strings supplied by the platform.
+    std::string gameErr, hbErr;
+    std::set<std::string> seen;
+};
+
+struct HitRegion {
+    RectF rect;
+    std::string action;
+};
+
+struct HintItem {
+    std::string key;
+    std::string label;
+};
+
+struct SettingRow {
+    enum Kind { Action, Info, Choice, Toggle, Danger } kind = Info;
+    std::string label;
+    std::string value;
+    bool enabled = true;
+};
+
+class App {
+public:
+    explicit App(Platform &platform);
+    ~App();
+
+    bool init();
+    // Processes one frame. Returns true when the canvas was redrawn.
+    bool frame(Canvas &canvas, const RawInput &input, float dt);
+    void shutdown();
+
+    bool quitRequested() const { return quitRequested_; }
+
+    // Layout constants.
+    static constexpr float kW = 1280.0f;
+    static constexpr float kH = 720.0f;
+
+private:
+    // ----- core state -----
+    Platform &platform_;
+    TextRenderer text_;
+    Palette pal_;
+    Config config_;
+    SystemInfo sysInfo_;
+    DateTime now_;
+    float sysTimer_ = 0.0f;
+    float dateTimer_ = 0.0f;
+    bool dirty_ = true;
+    bool quitRequested_ = false;
+    bool skipRotateOnce_ = false;
+    float saveErrorCooldown_ = 0.0f;
+    float animTime_ = 0.0f;
+    std::string pendingToastText_;
+    int pendingToastKind_ = 0;
+
+    Screen screen_ = Screen::Desktop;
+    Screen settingsReturn_ = Screen::Desktop;
+    Overlay overlay_ = Overlay::None;
+
+    // ----- library -----
+    std::map<std::string, LibraryItem> items_;
+    std::vector<std::string> visible_;
+    ScanState scan_;
+    float scanRetryTimer_ = 0.0f;
+    int iconCooldown_ = 0;
+
+    // library UI state
+    enum class LibFocus { Grid, Toolbar, Details };
+    LibFocus libFocus_ = LibFocus::Grid;
+    std::string libSelectedId_;
+    std::string libSearch_;
+    int libToolbarIndex_ = 0;
+    int libDetailAction_ = 0;
+    int libScrollTargetRow_ = 0;
+    float libScrollRow_ = 0.0f;
+
+    // ----- desktop -----
+    int deskFocusIndex_ = -1;
+    bool editMode_ = false;
+    int editCursorCol_ = 0, editCursorRow_ = 0;
+    int heldCard_ = -1;
+    int heldOrigCol_ = 0, heldOrigRow_ = 0;
+    float focusAnim_ = 1.0f;
+    bool focusAnimActive_ = false;
+    std::string wpFrom_ = "aurora";
+    std::string wpTo_ = "aurora";
+    float wpFade_ = 1.0f;
+
+    // ----- overlays -----
+    MenuState menu_;
+    ConfirmState confirm_;
+    std::string inspectId_;
+    std::string errorTitle_, errorMessage_;
+    Overlay errorReturn_ = Overlay::None;
+    int dmFocus_ = 0;
+    Toast toast_;
+
+    // launch
+    bool launching_ = false;
+    bool launchPending_ = false;
+    float launchElapsed_ = 0.0f;
+    std::string launchId_;
+    std::string launchTitle_;
+    ObjType launchType_ = ObjType::Game;
+
+    // settings
+    int settingsSection_ = 0;
+    int settingsRow_ = 0;
+
+    // input
+    uint32_t prevHeld_ = 0;
+    float holdTime_[4] = {0, 0, 0, 0};
+    float nextRepeat_[4] = {0.38f, 0.38f, 0.38f, 0.38f};
+
+    // hit regions from the last rendered frame
+    std::vector<HitRegion> hits_;
+
+    // ----- helpers: core -----
+    const char *tr(const char *ru, const char *en) const;
+    bool ru() const { return config_.language == "ru"; }
+    void showToast(const std::string &text, int kind = 0);
+    void showError(const std::string &title, const std::string &message, Overlay returnTo = Overlay::None);
+    bool saveConfig();
+    bool loadInitialConfig();
+    void applyPalette();
+    void refreshDate();
+    void refreshSystem(bool full);
+    void handleInput(const RawInput &input, float dt);
+    bool handleTap(float x, float y);
+    void handleAction(const std::string &action);
+    void addNav(uint32_t held, float dt, uint32_t &pressed);
+    void navigate(uint32_t pressed);
+    bool overlayOpen() const { return overlay_ != Overlay::None; }
+
+    // ----- core: scanning & icons -----
+    void startScan(bool manual);
+    void updateScan(float dt);
+    void updateIcons(float dt);
+    void finishScan();
+    void rebuildVisible(bool resetSelectionIfMissing = true);
+    void ensureSelectionVisible();
+    LibraryItem *item(const std::string &id);
+    LibraryItem *ensurePlaceholder(const std::string &id, ObjType type, const std::string &title);
+    void buildCatalog();
+    void buildPlaceholders();
+    void ensureFirstRunWidgets();
+    void autoPopulateFirstRun();
+    std::string displayTitle(const LibraryItem &it) const;
+    std::string typeName(ObjType t) const;
+    std::string widgetName(WidgetKind k) const;
+    std::string widgetDescription(WidgetKind k) const;
+    std::string cardTitle(const Card &c) const;
+    bool itemMatchesQuery(const LibraryItem &it, const std::string &query) const;
+    int libraryCount(ObjType t) const;
+    std::string desktopName(int index) const;
+
+    // ----- input actions: desktop -----
+    void switchDesktop(int delta, bool wrap);
+    void onEnterDesktop();
+    void moveDesktopFocus(int dx, int dy);
+    int cardAtCell(int col, int row) const;
+    void enterEditMode();
+    void exitEditMode();
+    void toggleEditMode();
+    void editPickOrDrop();
+    void editCancelHeld();
+    void editMoveHeld(int dx, int dy);
+    void navigateDesktop(uint32_t pressed);
+    void activateDesktop();
+    void removeFocusedCard();
+    void dropHeldIfNeeded();
+
+    // ----- input actions: library -----
+    void navigateLibrary(uint32_t pressed);
+    void activateLibrary();
+    void switchFilter(int delta);
+    void cycleSort();
+    void openSearch();
+    void setFilterDirect(const std::string &filter);
+    void setSortDirect(const std::string &sort);
+    const LibraryItem *selectedLibraryItem() const;
+    int selectedLibraryIndex() const;
+    int detailActionCount(const LibraryItem &it) const;
+    void performDetailAction(int index);
+    void moveGridCursor(int delta);
+    void moveGridVertical(int dir);
+    void ensureGridVisible();
+    void toggleFavorite(const std::string &id);
+
+    // ----- input actions: settings -----
+    int settingsRowCount() const;
+    std::vector<SettingRow> settingRows(int section) const;
+    void navigateSettings(uint32_t pressed);
+    void changeSetting(int delta);
+    void activateSetting();
+    void changeTheme(int delta);
+    void changeWallpaper(int delta);
+    void changeAccent(int delta);
+    void changeLanguage(int delta);
+    void toggleAnimations();
+    void toggleClock24();
+    void applyWallpaperNow(bool animate);
+
+    // ----- overlays: menus & actions -----
+    template <class F> void buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool anchored, float ax, float ay);
+    void openCardContext(int cardIndex, float ax, float ay);
+    void applyCardSize(const std::string &itemId, int w, int h);
+    void openCardSizeMenu(const std::string &itemId, float ax, float ay, bool anchored);
+    void openCardCoverMenu(const std::string &itemId, float ax, float ay, bool anchored);
+    void openCardMoveMenu(const std::string &itemId, float ax, float ay, bool anchored);
+    void openLibItemMenu(const std::string &itemId);
+    void openAddToDesktopMenu(const std::string &itemId);
+    bool addItemToDesktop(const std::string &itemId, int desktopIndex);
+    void rebuildMenuForReturn(MenuPurpose p, const std::string &subjectId);
+    void closeMenuOrBack();
+    void activateMenuItem(int index);
+    void navigateMenu(uint32_t pressed);
+    void moveCardToDesktop(int cardIndex, int targetDesktop);
+    void openCardDetails(const std::string &itemId);
+    void openDesktopManager();
+    void navigateDesktopManager(uint32_t pressed);
+    void activateDesktopManager();
+    void dmAddDesktop();
+    void dmRequestDelete();
+    void dmRequestRename();
+    void requestResetAppearance();
+    void openConfirm(const ConfirmState &cs);
+    void activateConfirm();
+    void cancelConfirm();
+    void performConfirm();
+    // keyboard wrappers
+    void requestRenameCard(const std::string &itemId);
+    void requestRenameDesktop(int index);
+    // launching
+    void requestLaunch(const std::string &itemId);
+    void updateLaunch(float dt);
+    void executeLaunch();
+
+    // ----- hit regions -----
+    void addHit(const std::string &action, float x, float y, float w, float h);
+
+    // ----- rendering (render_*.cpp) -----
+    void render(Canvas &canvas);
+    void drawBackground(Canvas &c);
+    void drawTopBar(Canvas &c);
+    void drawDock(Canvas &c);
+    void drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right);
+    void drawToast(Canvas &c);
+    void drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool strong = false, bool shadow = true);
+    void drawChip(Canvas &c, float x, float y, float w, float h, const std::string &label, const TextStyle &st, RGBA fill, RGBA stroke, RGBA textColor);
+    float drawChipAuto(Canvas &c, float x, float y, float h, const std::string &label, bool active, bool focused);
+    float keyHintWidth(const std::string &key, const std::string &label) const;
+    void drawKeyHint(Canvas &c, float x, float y, const std::string &key, const std::string &label);
+    RGBA keyColor(const std::string &key) const;
+    void textVC(Canvas &c, float cx, float y, float h, const TextStyle &st, const std::string &t) const;
+    void textVL(Canvas &c, float x, float y, float h, const TextStyle &st, const std::string &t) const;
+    void textVR(Canvas &c, float right, float y, float h, const TextStyle &st, const std::string &t) const;
+    void drawSpinner(Canvas &c, float cx, float cy, float r, float thickness, float phase, RGBA color);
+    void drawBatteryGlyph(Canvas &c, float x, float cy, float scale, bool known, int percent, bool charging);
+
+    void renderDesktop(Canvas &c);
+    RectF cellRect(int col, int row, int w, int h) const;
+    RectF cardScreenRect(const Card &card, float grow = 0.0f) const;
+    void drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r, float opacity, bool focused, bool held, bool invalid);
+    void drawCardCover(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float radius, float opacity, bool compact);
+    void drawFallbackCover(Canvas &c, const Card &card, const RectF &r, float radius, float opacity, bool compact);
+    void drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const RectF &r, float opacity);
+    void drawEditGuide(Canvas &c);
+    void renderLibrary(Canvas &c);
+    void drawLibraryGrid(Canvas &c, const RectF &area);
+    void drawLibraryDetails(Canvas &c, const RectF &panel);
+    void drawItemBadge(Canvas &c, const LibraryItem &it, float x, float y, float h);
+    void drawEmptyState(Canvas &c, const RectF &area);
+    void renderSettings(Canvas &c);
+    void drawSettingRows(Canvas &c, float x, float y, float w, int section);
+    void drawSettingsSidebar(Canvas &c, float x, float y, float w, float h);
+    void drawAppearanceSection(Canvas &c, float x, float y, float w, float h);
+    void drawDesktopsSection(Canvas &c, float x, float y, float w, float h);
+    void drawSystemSection(Canvas &c, float x, float y, float w, float h);
+    void drawControlsSection(Canvas &c, float x, float y, float w, float h);
+    void drawAboutSection(Canvas &c, float x, float y, float w, float h);
+    void renderOverlays(Canvas &c);
+    void drawMenuOverlay(Canvas &c);
+    void drawDetailsOverlay(Canvas &c);
+    void drawDesktopManager(Canvas &c);
+    void drawConfirmOverlay(Canvas &c);
+    void drawErrorOverlay(Canvas &c);
+    void drawLaunchingOverlay(Canvas &c);
+
+    // shared drawing helpers
+    void drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color);
+    void drawSparkline(Canvas &c, float x, float y, float w, float h, const std::vector<float> &vals, RGBA color);
+    void drawBar(Canvas &c, float x, float y, float w, float h, float t, RGBA track, RGBA fill);
+    void drawRing(Canvas &c, float cx, float cy, float r, float t, float thickness, RGBA track, RGBA fill);
+    std::string formatTime(const DateTime &dt, bool withSeconds) const;
+    std::string formatDateShort(const DateTime &dt) const;
+    std::string formatDateLong(const DateTime &dt) const;
+    std::string formatSize(uint64_t bytes) const;
+    std::string statusText(bool known, const std::string &value) const;
+    std::string themeName(const std::string &id) const;
+    std::string wallpaperName(const std::string &id) const;
+    std::string accentName(const std::string &id) const;
+    std::string coverStyleName(const std::string &style) const;
+    std::string sortName(const std::string &sort) const;
+    std::string filterName(const std::string &filter) const;
+    std::string moveDirection(int dx, int dy) const;
+};

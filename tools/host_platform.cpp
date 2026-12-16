@@ -1,0 +1,291 @@
+#include "host_platform.h"
+
+#include "../source/gfx.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace {
+
+bool readFile(const std::string &path, std::string &out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return f.good() || f.eof();
+}
+
+bool writeFile(const std::string &path, const std::string &data) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f.write(data.data(), static_cast<std::streamsize>(data.size()));
+    f.flush();
+    return static_cast<bool>(f);
+}
+
+uint32_t hashText(const std::string &s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+Image toImage(const Canvas &c) {
+    Image im;
+    im.reset(c.w, c.h);
+    im.px = c.px;
+    return im;
+}
+
+} // namespace
+
+HostPlatform::HostPlatform(std::string resourceDir, std::string cfgDir)
+    : resourceDir_(std::move(resourceDir)), cfgDir_(std::move(cfgDir)) {
+    fakeGames = {
+        {"game:0100a1b2c3d4e501", "Zelda: Echoes of the Wild", "Nintendo", "1.2.0", 9019431322ULL, true},
+        {"game:0100a1b2c3d4e502", "Mario Kart 10", "Nintendo", "3.0.1", 6657199309ULL, true},
+        {"game:0100a1b2c3d4e503", "Hollow Knight: Silksong", "Team Cherry", "1.0.5", 2254857830ULL, true},
+        {"game:0100a1b2c3d4e504", "Celeste 64", "Maddy Makes Games", "1.0.0", 1503238554ULL, true},
+        {"game:0100a1b2c3d4e505", "Hades II", "Supergiant Games", "1.0.2", 5046586573ULL, true},
+        {"game:0100a1b2c3d4e506", "Stardew Valley", "ConcernedApe", "1.6.15", 536870912ULL, true},
+        {"game:0100a1b2c3d4e507", "A Short Hike", "adamgryu", "1.1", 0, false},
+    };
+    fakeHb = {
+        {"sdmc:/switch/daybreak.nro", "Daybreak", "Atmosphere-NX", "1.6.2", 1258291ULL, true, true},
+        {"sdmc:/switch/goldleaf.nro", "Goldleaf", "XorTroll", "0.10.0", 5033165ULL, true, true},
+        {"sdmc:/switch/hb-appstore.nro", "Homebrew App Store", "fortheusers", "2.4", 3250586ULL, true, true},
+        {"sdmc:/switch/awoo-installer.nro", "Awoo Installer", "Hookehh", "1.3.4", 1677722ULL, true, false},
+        {"sdmc:/switch/nekofetch.nro", "nekofetch", "v1nc", "0.3.0", 0, false, true},
+    };
+}
+
+bool HostPlatform::init() {
+    std::error_code ec;
+    std::filesystem::create_directories(cfgDir_, ec);
+    return true;
+}
+
+bool HostPlatform::loadResource(const std::string &path, std::vector<uint8_t> &out) {
+    std::ifstream f(resourceDir_ + "/" + path, std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return !out.empty();
+}
+
+bool HostPlatform::getDateTime(DateTime &out) {
+    out.year = 2026;
+    out.month = 12;
+    out.day = 16;
+    out.hour = 18;
+    out.minute = 42;
+    out.second = 7;
+    out.wday = 3; // Wednesday
+    out.valid = true;
+    return true;
+}
+
+SystemInfo HostPlatform::querySystemInfo(bool full) {
+    (void)full;
+    SystemInfo si;
+    si.fullApplication = true;
+    si.atmosphere = true;
+    if (unknownInfo_) {
+        // Every optional sensor is unknown on purpose to verify honest UI states.
+        return si;
+    }
+    si.batteryKnown = true;
+    si.batteryPercent = 78;
+    si.charging = false;
+
+    si.netKnown = true;
+    si.netConnected = true;
+    si.wirelessEnabled = true;
+    si.wifiStrength = 3;
+    si.ip = "192.168.1.42";
+
+    si.memoryKnown = true;
+    si.memUsed = 134217728ULL;
+    si.memTotal = 415236096ULL;
+
+    si.storageKnown = true;
+    si.sdTotal = 128026296320ULL;
+    si.sdFree = 30500000000ULL;
+
+    si.controllersKnown = true;
+    si.controllerCount = 2;
+    si.controllerNames = "Joy-Con (L) + Joy-Con (R)";
+
+    si.firmwareKnown = true;
+    si.firmware = "1.8.0";
+    si.nicknameKnown = true;
+    si.nickname = "Switch";
+    return si;
+}
+
+std::string HostPlatform::cfgPath(const char *file) const { return cfgDir_ + "/" + file; }
+
+bool HostPlatform::loadConfigFile(std::string &out, bool backup) {
+    return readFile(cfgPath(backup ? "config.json.bak" : "config.json"), out);
+}
+
+bool HostPlatform::saveConfigFile(const std::string &data, bool rotateBackup) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(cfgDir_, ec);
+    const std::string mainPath = cfgPath("config.json");
+    const std::string tmpPath = cfgPath("config.json.tmp");
+    const std::string bakPath = cfgPath("config.json.bak");
+    const std::string bakTmp = cfgPath("config.json.bak.tmp");
+    if (!writeFile(tmpPath, data)) return false;
+    if (rotateBackup && fs::exists(mainPath, ec)) {
+        fs::copy_file(mainPath, bakTmp, fs::copy_options::overwrite_existing, ec);
+        if (!ec) fs::rename(bakTmp, bakPath, ec);
+    }
+    fs::rename(tmpPath, mainPath, ec);
+    if (ec) {
+        fs::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
+}
+
+void HostPlatform::quarantineCorruptConfig() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::rename(cfgPath("config.json"), cfgPath("config.json.corrupt"), ec);
+}
+
+bool HostPlatform::scanGames(std::vector<DiscoveredGame> &out, std::string &error) {
+    error.clear();
+    if (!scanGamesOk) {
+        error = "Сервис приложений недоступен (симуляция)";
+        return false;
+    }
+    out = fakeGames;
+    return true;
+}
+
+bool HostPlatform::scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) {
+    error.clear();
+    if (!scanHomebrewOk) {
+        error = "SD-карта недоступна (симуляция)";
+        return false;
+    }
+    out = fakeHb;
+    return true;
+}
+
+bool HostPlatform::makeCover(Image &out, const std::string &seed, bool homebrew) const {
+    const uint32_t h = hashText(seed);
+    struct Pair {
+        RGBA a, b;
+    };
+    static const Pair pal[] = {
+        {rgb(79, 70, 229), rgb(147, 51, 234)},  {rgb(249, 115, 22), rgb(219, 39, 119)},
+        {rgb(13, 148, 136), rgb(2, 132, 199)},  {rgb(56, 189, 248), rgb(99, 102, 241)},
+        {rgb(225, 29, 72), rgb(126, 34, 206)},  {rgb(22, 163, 74), rgb(13, 148, 136)},
+        {rgb(14, 165, 233), rgb(30, 41, 59)},   {rgb(139, 92, 246), rgb(236, 72, 153)},
+        {rgb(245, 158, 11), rgb(190, 24, 93)},  {rgb(16, 185, 129), rgb(30, 64, 175)},
+    };
+    const Pair &p = pal[(h + (homebrew ? 6u : 0u)) % (sizeof(pal) / sizeof(pal[0]))];
+    const int W = 480, H = 270;
+    Canvas c(W, H);
+    c.fillRoundRectGradV(0, 0, static_cast<float>(W), static_cast<float>(H), 0.0f, p.a, p.b);
+
+    // Soft light blobs.
+    const float x1 = static_cast<float>(W) * (0.20f + 0.45f * static_cast<float>((h >> 8) & 0xFF) / 255.0f);
+    const float y1 = static_cast<float>(H) * (0.16f + 0.25f * static_cast<float>((h >> 16) & 0xFF) / 255.0f);
+    c.fillCircle(x1, y1, 130.0f, rgba255(255, 255, 255, 27));
+    c.fillCircle(W * 0.86f, H * 0.90f, 170.0f, rgba255(0, 0, 0, 46));
+    c.fillCircle(W * 0.12f, H * 0.92f, 90.0f, rgba255(255, 255, 255, 16));
+
+    // Pattern geometry.
+    const int variant = static_cast<int>((h >> 4) % 3u);
+    if (variant == 0) {
+        for (int i = 0; i < 4; ++i) {
+            float r = 44.0f + static_cast<float>(i) * 30.0f;
+            c.strokeCircle(W * 0.62f, H * 0.46f, r, 10.0f - static_cast<float>(i), rgba255(255, 255, 255, 56 - i * 10));
+        }
+        c.fillCircle(W * 0.62f, H * 0.46f, 24.0f, rgba255(255, 255, 255, 220));
+    } else if (variant == 1) {
+        for (int i = 0; i < 5; ++i) {
+            float x = -60.0f + static_cast<float>(i) * 112.0f;
+            c.line(x, H + 10.0f, x + 210.0f, -10.0f, 26.0f, rgba255(255, 255, 255, 28 + i * 4));
+        }
+        c.fillRoundRect(W * 0.36f, H * 0.34f, 170.0f, 70.0f, 26.0f, rgba255(255, 255, 255, 204));
+        c.fillCircle(W * 0.36f + 44.0f, H * 0.34f + 35.0f, 16.0f, p.a);
+    } else {
+        for (int gy = 0; gy < 4; ++gy) {
+            for (int gx = 0; gx < 6; ++gx) {
+                float r = 7.0f + static_cast<float>((gx + gy * 2 + static_cast<int>(h % 5)) % 3) * 5.0f;
+                c.fillCircle(70.0f + static_cast<float>(gx) * 68.0f, 48.0f + static_cast<float>(gy) * 56.0f, r,
+                             rgba255(255, 255, 255, 46));
+            }
+        }
+        c.strokeCircle(W * 0.50f, H * 0.50f, 86.0f, 12.0f, rgba255(255, 255, 255, 200));
+    }
+
+    if (homebrew) {
+        // Small NRO badge mark in the top-left: rounded outline with a dot.
+        c.fillRoundRect(22.0f, 22.0f, 96.0f, 40.0f, 14.0f, rgba255(8, 11, 24, 148));
+        c.strokeRoundRect(22.5f, 22.5f, 95.0f, 39.0f, 13.5f, 2.0f, rgba255(255, 255, 255, 160));
+        c.fillCircle(44.0f, 42.0f, 8.0f, rgb(255, 255, 255));
+        c.fillRoundRect(60.0f, 36.0f, 40.0f, 12.0f, 6.0f, rgba255(255, 255, 255, 190));
+    }
+    // Vignette strips top/bottom for a polished cover look.
+    c.fillVGradient(0, 0, static_cast<float>(W), 46.0f, rgba255(255, 255, 255, 22), rgba255(255, 255, 255, 0));
+    c.fillVGradient(0, H - 80.0f, static_cast<float>(W), 80.0f, rgba255(0, 0, 0, 0), rgba255(0, 0, 0, 86));
+    out = toImage(c);
+    return out.valid();
+}
+
+bool HostPlatform::loadGameIcon(const std::string &gameId, Image &out) {
+    if (gameId == "game:0100a1b2c3d4e507") return false; // A Short Hike: no icon on purpose
+    for (const auto &g : fakeGames) {
+        if (g.id == gameId) return makeCover(out, gameId, false);
+    }
+    return false;
+}
+
+bool HostPlatform::loadHomebrewIcon(const std::string &path, Image &out) {
+    if (path.find("awoo") != std::string::npos) return false; // broken icon on purpose
+    for (const auto &h : fakeHb) {
+        if (h.path == path) return h.hasIcon ? makeCover(out, path, true) : false;
+    }
+    return false;
+}
+
+std::string HostPlatform::openKeyboard(const std::string &title, const std::string &initial, int maxLen,
+                                       bool &canceled) {
+    (void)title;
+    if (kbQueue_.empty()) {
+        canceled = true;
+        return initial;
+    }
+    canceled = false;
+    std::string s = kbQueue_.front();
+    kbQueue_.pop_front();
+    if (maxLen > 0 && s.size() > static_cast<size_t>(maxLen)) s.resize(static_cast<size_t>(maxLen));
+    return s;
+}
+
+LaunchOutcome HostPlatform::launchGame(const std::string &gameId) {
+    launchLog.push_back("launchGame " + gameId);
+    LaunchOutcome o;
+    o.ok = true;
+    return o;
+}
+
+LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {
+    launchLog.push_back("launchHomebrew " + path);
+    LaunchOutcome o;
+    o.ok = true;
+    return o;
+}
+
+void HostPlatform::logLine(const std::string &line) { launchLog.push_back(line); }

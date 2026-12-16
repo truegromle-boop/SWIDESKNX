@@ -1,5 +1,7 @@
 build/
+hostbuild/
 *.nro
 *.nacp
 *.elf
 *.map
+*.log

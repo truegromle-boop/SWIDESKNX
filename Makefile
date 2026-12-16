@@ -48,6 +48,10 @@ LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 
 LIBS	:= -lnx
 
+# Embed the NACP and the romfs (fonts) into the NRO. Without these flags
+# elf2nro produces a bare executable with no romfs and no metadata.
+NROFLAGS	:= --nacp=$(OUTPUT).nacp --icon=$(TOPDIR)/assets/icon.jpg --romfsdir=$(TOPDIR)/romfs
+
 LIBDIRS	:= $(PORTLIBS) $(LIBNX)
 
 #---------------------------------------------------------------------------------

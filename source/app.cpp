@@ -1,0 +1,1455 @@
+#include "app.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+constexpr float kPi = 3.14159265358979323846f;
+
+bool stripInt(const std::string &s, const char *prefix, int &out) {
+    size_t n = std::strlen(prefix);
+    if (s.size() <= n || s.compare(0, n, prefix) != 0) return false;
+    return parseIntStrict(s.substr(n), out);
+}
+
+bool splitPair(const std::string &s, const char *prefix, int &a, int &b) {
+    size_t n = std::strlen(prefix);
+    if (s.size() <= n || s.compare(0, n, prefix) != 0) return false;
+    std::string rest = s.substr(n);
+    size_t colon = rest.find(':');
+    if (colon == std::string::npos) return false;
+    return parseIntStrict(rest.substr(0, colon), a) && parseIntStrict(rest.substr(colon + 1), b);
+}
+
+} // namespace
+
+App::App(Platform &platform) : platform_(platform) {}
+
+App::~App() = default;
+
+const char *App::tr(const char *ruText, const char *enText) const {
+    return config_.language == "ru" ? ruText : enText;
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+bool App::init() {
+    if (!platform_.init()) return false;
+    text_.init([this](const std::string &path, std::vector<uint8_t> &out) {
+        return platform_.loadResource(path, out);
+    });
+
+    loadInitialConfig();
+    platform_.setLanguage(config_.language);
+    applyPalette();
+
+    buildCatalog();
+    buildPlaceholders();
+    if (config_.firstRun) ensureFirstRunWidgets();
+    rebuildVisible();
+    libSelectedId_ = visible_.empty() ? std::string() : visible_.front();
+    rebuildVisible();
+    ensureGridVisible();
+    libScrollRow_ = static_cast<float>(libScrollTargetRow_);
+
+    refreshSystem(true);
+    refreshDate();
+    dateTimer_ = 1.0f;
+    sysTimer_ = 4.0f;
+
+    int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+    wpFrom_ = wpTo_ = config_.desktops[static_cast<size_t>(di)].wallpaper;
+    wpFade_ = 1.0f;
+
+    screen_ = Screen::Desktop;
+    settingsReturn_ = Screen::Desktop;
+    overlay_ = Overlay::None;
+    deskFocusIndex_ = config_.desktops[static_cast<size_t>(di)].cards.empty() ? -1 : 0;
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
+
+    if (!pendingToastText_.empty()) {
+        showToast(pendingToastText_, pendingToastKind_);
+        pendingToastText_.clear();
+    }
+    saveConfig();
+    startScan(false);
+    dirty_ = true;
+    return true;
+}
+
+void App::shutdown() { platform_.shutdown(); }
+
+bool App::loadInitialConfig() {
+    std::string text, err;
+    bool loaded = false;
+    bool backupUsed = false;
+    bool mainParsed = false;
+
+    if (platform_.loadConfigFile(text, false)) {
+        if (parseConfig(text, config_, err)) {
+            loaded = true;
+            mainParsed = true;
+        } else {
+            platform_.quarantineCorruptConfig();
+        }
+    }
+    if (!loaded) {
+        std::string backup;
+        if (platform_.loadConfigFile(backup, true) && parseConfig(backup, config_, err)) {
+            loaded = true;
+            backupUsed = true;
+        }
+    }
+    if (!loaded) {
+        Lang lang = platform_.defaultLanguage() == "en" ? Lang::En : Lang::Ru;
+        config_ = defaultConfig(lang);
+        pendingToastText_ = tr("Добро пожаловать в DeskNX! Базовые виджеты уже на столе.",
+                               "Welcome to DeskNX! Base widgets are already on your desktop.");
+        pendingToastKind_ = 0;
+    } else if (backupUsed) {
+        pendingToastText_ = tr("Настройки восстановлены из резервной копии",
+                               "Settings restored from backup");
+        pendingToastKind_ = 0;
+    }
+    if (!mainParsed) {
+        // Fresh, quarantined or backup-restored config: the next save must not rotate bad data into .bak.
+        skipRotateOnce_ = true;
+    }
+    sanitizeConfig(config_);
+    return loaded;
+}
+
+void App::applyPalette() { pal_ = makePalette(config_.theme, config_.accent); }
+
+bool App::saveConfig() {
+    cleanupItemState(config_);
+    std::string data = serializeConfig(config_);
+    bool ok = platform_.saveConfigFile(data, !skipRotateOnce_);
+    skipRotateOnce_ = false;
+    if (!ok) {
+        if (saveErrorCooldown_ <= 0.0f) {
+            showToast(tr("Не удалось сохранить настройки", "Could not save settings"), 2);
+            saveErrorCooldown_ = 5.0f;
+        }
+        return false;
+    }
+    return true;
+}
+
+void App::showToast(const std::string &text, int kind) {
+    toast_.text = sanitizeUtf8(text, 140, true);
+    toast_.kind = kind;
+    toast_.age = 0.0f;
+    toast_.ttl = kind == 2 ? 4.0f : 2.6f;
+    toast_.active = true;
+    dirty_ = true;
+}
+
+void App::showError(const std::string &title, const std::string &message, Overlay returnTo) {
+    errorTitle_ = sanitizeUtf8(title, 64, true);
+    errorMessage_ = sanitizeUtf8(message, 360, true);
+    errorReturn_ = returnTo;
+    overlay_ = Overlay::Error;
+    launching_ = false;
+    launchPending_ = false;
+    toast_.active = false;
+    dirty_ = true;
+}
+
+void App::refreshDate() { now_ = DateTime{}; platform_.getDateTime(now_); }
+
+void App::refreshSystem(bool full) {
+    sysInfo_ = platform_.querySystemInfo(full);
+    dirty_ = true;
+}
+
+// ---------------------------------------------------------------------------
+// Strings
+// ---------------------------------------------------------------------------
+
+std::string App::widgetName(WidgetKind k) const {
+    switch (k) {
+    case WidgetKind::Clock: return tr("Часы", "Clock");
+    case WidgetKind::Battery: return tr("Батарея", "Battery");
+    case WidgetKind::Memory: return tr("Память", "Memory");
+    case WidgetKind::Storage: return tr("Хранилище", "Storage");
+    case WidgetKind::Network: return tr("Сеть", "Network");
+    case WidgetKind::Controllers: return tr("Контроллеры", "Controllers");
+    default: return tr("Виджет", "Widget");
+    }
+}
+
+std::string App::widgetDescription(WidgetKind k) const {
+    switch (k) {
+    case WidgetKind::Clock:
+        return tr("Текущее время и дата консоли.", "Current console time and date.");
+    case WidgetKind::Battery:
+        return tr("Заряд аккумулятора и состояние зарядки.", "Battery level and charging state.");
+    case WidgetKind::Memory:
+        return tr("Сколько памяти использует процесс DeskNX.", "Memory used by the DeskNX process.");
+    case WidgetKind::Storage:
+        return tr("Свободное место на SD-карте консоли.", "Free space on the console SD card.");
+    case WidgetKind::Network:
+        return tr("Состояние подключения к сети и IP-адрес.", "Network connection state and IP address.");
+    case WidgetKind::Controllers:
+        return tr("Подключённые контроллеры и режим ввода.", "Connected controllers and input mode.");
+    default:
+        return "";
+    }
+}
+
+std::string App::typeName(ObjType t) const {
+    switch (t) {
+    case ObjType::Game: return tr("Игра", "Game");
+    case ObjType::Homebrew: return "Homebrew";
+    case ObjType::Widget: return tr("Виджет", "Widget");
+    }
+    return "";
+}
+
+std::string App::displayTitle(const LibraryItem &it) const {
+    auto sit = config_.items.find(it.id);
+    if (sit != config_.items.end() && !sit->second.customTitle.empty()) return sit->second.customTitle;
+    if (it.type == ObjType::Widget) return widgetName(it.widget);
+    return it.title;
+}
+
+std::string App::cardTitle(const Card &c) const {
+    auto it = items_.find(c.itemId);
+    if (it != items_.end()) {
+        std::string t = displayTitle(it->second);
+        if (!t.empty()) return t;
+    }
+    if (c.snapshotType == ObjType::Widget) {
+        WidgetKind k;
+        if (startsWith(c.itemId, "widget:") && widgetFromKey(c.itemId.substr(7), k)) return widgetName(k);
+    }
+    std::string snap = sanitizeUtf8(c.snapshotTitle, 80, true);
+    if (!snap.empty()) return snap;
+    return typeName(typeFromItemId(c.itemId));
+}
+
+std::string App::themeName(const std::string &id) const {
+    for (const auto &t : themeDefs())
+        if (id == t.id) return t.name;
+    return "Aurora";
+}
+
+std::string App::wallpaperName(const std::string &id) const {
+    for (const auto &w : wallpaperDefs())
+        if (id == w.id) return ru() ? w.nameRu : w.nameEn;
+    return wallpaperName("aurora");
+}
+
+std::string App::accentName(const std::string &id) const {
+    for (const auto &a : accentDefs())
+        if (id == a.id) return ru() ? a.nameRu : a.nameEn;
+    return ru() ? "Авто" : "Auto";
+}
+
+std::string App::coverStyleName(const std::string &style) const {
+    if (style == "accent") return tr("Акцент", "Accent");
+    if (style == "dark") return tr("Тёмная", "Dark");
+    if (style == "light") return tr("Светлая", "Light");
+    return tr("Авто", "Auto");
+}
+
+std::string App::sortName(const std::string &sort) const {
+    if (sort == "recent") return tr("Недавние", "Recent");
+    if (sort == "size") return tr("По размеру", "By size");
+    return tr("По имени", "By name");
+}
+
+std::string App::filterName(const std::string &filter) const {
+    if (filter == "game") return tr("Игры", "Games");
+    if (filter == "homebrew") return "Homebrew";
+    if (filter == "widget") return tr("Виджеты", "Widgets");
+    return tr("Все", "All");
+}
+
+std::string App::formatTime(const DateTime &dt, bool withSeconds) const {
+    if (!dt.valid) return "--:--";
+    char buf[32];
+    if (config_.clock24) {
+        if (withSeconds) std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", dt.hour % 24, dt.minute % 60, dt.second % 60);
+        else std::snprintf(buf, sizeof(buf), "%02d:%02d", dt.hour % 24, dt.minute % 60);
+    } else {
+        int h = dt.hour % 24;
+        const char *ampm = h >= 12 ? "PM" : "AM";
+        int h12 = h % 12;
+        if (h12 == 0) h12 = 12;
+        if (withSeconds) std::snprintf(buf, sizeof(buf), "%d:%02d:%02d %s", h12, dt.minute % 60, dt.second % 60, ampm);
+        else std::snprintf(buf, sizeof(buf), "%d:%02d %s", h12, dt.minute % 60, ampm);
+    }
+    return buf;
+}
+
+std::string App::formatDateShort(const DateTime &dt) const {
+    if (!dt.valid) return "--";
+    static const char *ruMon[] = {"янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"};
+    static const char *enMon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    int m = std::clamp(dt.month, 1, 12);
+    return std::to_string(dt.day) + " " + (ru() ? ruMon[m - 1] : enMon[m - 1]);
+}
+
+std::string App::formatDateLong(const DateTime &dt) const {
+    if (!dt.valid) return tr("Дата недоступна", "Date unavailable");
+    static const char *ruWd[] = {"Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"};
+    static const char *enWd[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *ruMon[] = {"января", "февраля", "марта", "апреля", "мая", "июня",
+                                  "июля", "августа", "сентября", "октября", "ноября", "декабря"};
+    static const char *enMon[] = {"January", "February", "March", "April", "May", "June",
+                                  "July", "August", "September", "October", "November", "December"};
+    int w = std::clamp(dt.wday, 0, 6);
+    int m = std::clamp(dt.month, 1, 12);
+    if (ru()) return std::string(ruWd[w]) + ", " + std::to_string(dt.day) + " " + ruMon[m - 1];
+    return std::string(enWd[w]) + ", " + enMon[m - 1] + " " + std::to_string(dt.day);
+}
+
+std::string App::formatSize(uint64_t bytes) const {
+    std::string s = formatBytes(bytes);
+    if (ru()) {
+        for (char &ch : s)
+            if (ch == '.') ch = ',';
+    }
+    return s;
+}
+
+std::string App::statusText(bool known, const std::string &value) const {
+    return known ? value : tr("Недоступно", "Unavailable");
+}
+
+// ---------------------------------------------------------------------------
+// Catalog / placeholders / scan
+// ---------------------------------------------------------------------------
+
+LibraryItem *App::item(const std::string &id) {
+    auto it = items_.find(id);
+    return it == items_.end() ? nullptr : &it->second;
+}
+
+LibraryItem *App::ensurePlaceholder(const std::string &id, ObjType type, const std::string &title) {
+    auto it = items_.find(id);
+    if (it != items_.end()) return &it->second;
+    LibraryItem li;
+    li.id = id;
+    li.type = type;
+    li.title = sanitizeUtf8(title, 80, true);
+    if (li.title.empty()) li.title = id;
+    li.available = false;
+    li.pending = true;
+    li.unavailableReason = tr("Проверка…", "Checking…");
+    if (type == ObjType::Widget && startsWith(id, "widget:")) {
+        WidgetKind k;
+        if (widgetFromKey(id.substr(7), k)) li.widget = k;
+    }
+    auto res = items_.emplace(id, std::move(li));
+    return &res.first->second;
+}
+
+void App::buildCatalog() {
+    for (int i = 0; i < static_cast<int>(WidgetKind::Count); ++i) {
+        WidgetKind k = static_cast<WidgetKind>(i);
+        LibraryItem li;
+        li.id = widgetItemId(k);
+        li.type = ObjType::Widget;
+        li.widget = k;
+        li.available = true;
+        li.pending = false;
+        li.iconState = 3;
+        items_[li.id] = std::move(li);
+    }
+}
+
+void App::buildPlaceholders() {
+    for (const Desktop &d : config_.desktops) {
+        for (const Card &c : d.cards) ensurePlaceholder(c.itemId, c.snapshotType, c.snapshotTitle);
+    }
+}
+
+void App::ensureFirstRunWidgets() {
+    if (config_.desktops.empty()) return;
+    Desktop &d = config_.desktops[static_cast<size_t>(
+        std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1))];
+    auto place = [&](WidgetKind k, int w, int h, int pc, int pr) {
+        std::string id = widgetItemId(k);
+        if (findCardIndex(d, id) >= 0) return;
+        if (!placeCard(d, id, ObjType::Widget, widgetName(k), w, h, pc, pr)) {
+            placeCard(d, id, ObjType::Widget, widgetName(k), w, h);
+        }
+    };
+    place(WidgetKind::Clock, 2, 2, 4, 0);
+    place(WidgetKind::Battery, 2, 1, 4, 2);
+}
+
+void App::autoPopulateFirstRun() {
+    if (config_.desktops.empty()) return;
+    Desktop &d = config_.desktops[static_cast<size_t>(
+        std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1))];
+    struct Slot { int c, r, w, h; };
+    static const Slot slots[4] = {{0, 0, 2, 2}, {2, 0, 2, 2}, {0, 2, 2, 1}, {2, 2, 2, 1}};
+
+    std::vector<LibraryItem *> games;
+    for (auto &kv : items_) {
+        LibraryItem &li = kv.second;
+        if (li.type == ObjType::Game && li.available && !li.pending) games.push_back(&li);
+    }
+    std::sort(games.begin(), games.end(), [&](const LibraryItem *a, const LibraryItem *b) {
+        std::string na = lowerAsciiRu(displayTitle(*a)), nb = lowerAsciiRu(displayTitle(*b));
+        if (na != nb) return na < nb;
+        return a->id < b->id;
+    });
+
+    size_t gi = 0;
+    for (const Slot &s : slots) {
+        while (gi < games.size() && (findCardIndex(d, games[gi]->id) >= 0 || !games[gi]->available)) ++gi;
+        if (gi >= games.size()) break;
+        if (!cardFits(d, s.c, s.r, s.w, s.h)) continue;
+        placeCard(d, games[gi]->id, ObjType::Game, displayTitle(*games[gi]), s.w, s.h, s.c, s.r);
+        ++gi;
+    }
+    config_.firstRun = false;
+    saveConfig();
+    rebuildVisible();
+    if (deskFocusIndex_ < 0 && !d.cards.empty()) deskFocusIndex_ = 0;
+    dirty_ = true;
+}
+
+void App::startScan(bool manual) {
+    if (scan_.active) {
+        if (manual) showToast(tr("Сканирование уже выполняется", "Scan is already running"), 0);
+        return;
+    }
+    scan_ = ScanState{};
+    scan_.active = true;
+    scan_.manual = manual;
+    scan_.stage = 1;
+    scan_.timer = 0.0f;
+    dirty_ = true;
+    if (manual) showToast(tr("Обновление библиотеки…", "Refreshing library…"), 0);
+}
+
+void App::updateScan(float dt) {
+    if (!scan_.active) return;
+    dirty_ = true; // scanning indicator / spinner
+
+    if (scan_.stage == 1) {
+        scan_.timer += dt;
+        if (scan_.timer >= 0.06f) scan_.stage = 2;
+        return;
+    }
+    if (scan_.stage == 2) {
+        std::vector<DiscoveredGame> games;
+        std::string gerr;
+        bool gok = platform_.scanGames(games, gerr);
+        std::vector<DiscoveredHomebrew> hb;
+        std::string herr;
+        bool hok = platform_.scanHomebrew(hb, herr);
+
+        scan_.gamesOk = gok;
+        scan_.hbOk = hok;
+        scan_.gameErr = gerr.empty() ? std::string(tr("Сервис приложений недоступен", "Application service unavailable"))
+                                     : sanitizeUtf8(gerr, 160, true);
+        scan_.hbErr = herr.empty() ? std::string(tr("Не удалось прочитать SD-карту", "Could not read the SD card"))
+                                   : sanitizeUtf8(herr, 160, true);
+        scan_.games = gok ? std::move(games) : std::vector<DiscoveredGame>{};
+        scan_.hb = hok ? std::move(hb) : std::vector<DiscoveredHomebrew>{};
+        scan_.total = static_cast<int>(scan_.games.size() + scan_.hb.size());
+        scan_.done = 0;
+        scan_.gameIdx = 0;
+        scan_.hbIdx = 0;
+        scan_.gameTurn = true;
+        scan_.stage = 3;
+        if (scan_.total == 0) finishScan();
+        return;
+    }
+    if (scan_.stage == 3) {
+        auto mergeGame = [&](DiscoveredGame &g) {
+            if (!isValidItemId(g.id) || !startsWith(g.id, "game:")) return;
+            if (!scan_.seen.insert(g.id).second) return;
+            LibraryItem *li = item(g.id);
+            bool created = false;
+            if (!li) {
+                LibraryItem n;
+                n.id = g.id;
+                n.type = ObjType::Game;
+                li = &items_.emplace(g.id, std::move(n)).first->second;
+                created = true;
+            }
+            li->type = ObjType::Game;
+            std::string title = sanitizeUtf8(g.title, 80, true);
+            if (title.empty()) title = std::string(tr("Игра", "Game")) + " " + g.id.substr(5, 4);
+            li->title = title;
+            li->author = sanitizeUtf8(g.author, 48, true);
+            li->version = sanitizeUtf8(g.version, 24, true);
+            li->sizeBytes = g.size;
+            li->sizeKnown = g.sizeKnown;
+            li->available = true;
+            li->pending = false;
+            li->unavailableReason.clear();
+            if (created) li->iconState = 0;
+        };
+        auto mergeHomebrew = [&](DiscoveredHomebrew &h) {
+            if (!isValidHomebrewPath(h.path)) return;
+            std::string id = "hb:" + h.path;
+            if (!scan_.seen.insert(id).second) return;
+            LibraryItem *li = item(id);
+            bool created = false;
+            if (!li) {
+                LibraryItem n;
+                n.id = id;
+                n.type = ObjType::Homebrew;
+                li = &items_.emplace(id, std::move(n)).first->second;
+                created = true;
+            }
+            li->type = ObjType::Homebrew;
+            li->path = h.path;
+            std::string title = sanitizeUtf8(h.title, 80, true);
+            if (title.empty()) title = "Homebrew";
+            li->title = title;
+            li->author = sanitizeUtf8(h.author, 48, true);
+            li->version = sanitizeUtf8(h.version, 24, true);
+            li->sizeBytes = h.size;
+            li->sizeKnown = h.sizeKnown;
+            li->available = true;
+            li->pending = false;
+            li->unavailableReason.clear();
+            if (created) li->iconState = h.hasIcon ? 0 : 3;
+        };
+
+        int budget = 3;
+        bool changed = false;
+        while (budget-- > 0) {
+            bool hasG = scan_.gameIdx < scan_.games.size();
+            bool hasH = scan_.hbIdx < scan_.hb.size();
+            if (!hasG && !hasH) break;
+            bool pickGame = (scan_.gameTurn && hasG) || !hasH;
+            if (pickGame) {
+                mergeGame(scan_.games[scan_.gameIdx++]);
+            } else {
+                mergeHomebrew(scan_.hb[scan_.hbIdx++]);
+            }
+            scan_.gameTurn = !scan_.gameTurn;
+            scan_.done++;
+            changed = true;
+        }
+        if (changed) {
+            rebuildVisible();
+            dirty_ = true;
+        }
+        if (scan_.gameIdx >= scan_.games.size() && scan_.hbIdx >= scan_.hb.size()) finishScan();
+    }
+}
+
+void App::finishScan() {
+    const bool manual = scan_.manual;
+    const bool gok = scan_.gamesOk;
+    const bool hok = scan_.hbOk;
+    const int discovered = static_cast<int>(scan_.seen.size());
+
+    for (auto &kv : items_) {
+        LibraryItem &li = kv.second;
+        if (li.type == ObjType::Widget) continue;
+        if (scan_.seen.find(li.id) != scan_.seen.end()) continue;
+        if (li.type == ObjType::Game && gok) {
+            li.available = false;
+            li.pending = false;
+            li.unavailableReason = tr("Приложение не найдено на консоли", "Application not found on this console");
+        } else if (li.type == ObjType::Homebrew && hok) {
+            li.available = false;
+            li.pending = false;
+            li.unavailableReason = tr("Файл Homebrew не найден на SD-карте", "Homebrew file not found on the SD card");
+        } else if (li.pending) {
+            li.pending = false;
+            li.available = false;
+            li.unavailableReason = li.type == ObjType::Game ? scan_.gameErr : scan_.hbErr;
+        }
+    }
+
+    // Drop stale missing entries that are neither pinned on a desktop nor favorited.
+    for (auto it = items_.begin(); it != items_.end();) {
+        LibraryItem &li = it->second;
+        bool missing = li.type != ObjType::Widget && !li.available && !li.pending;
+        if (missing) {
+            auto st = config_.items.find(li.id);
+            bool pinned = (st != config_.items.end() && st->second.favorite) || itemOnAnyDesktop(config_, li.id);
+            if (!pinned) {
+                it = items_.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+
+    rebuildVisible();
+    ensureSelectionVisible();
+
+    if (config_.firstRun && gok) autoPopulateFirstRun();
+
+    if (manual) {
+        if (!gok && !hok) {
+            showToast(tr("Не удалось обновить библиотеку", "Could not refresh library"), 2);
+        } else if (!gok) {
+            showToast(tr("Homebrew обновлён · список игр недоступен", "Homebrew refreshed · games unavailable"), 2);
+        } else if (!hok) {
+            showToast(tr("Игры обновлены · SD-карта недоступна", "Games refreshed · SD card unavailable"), 2);
+        } else {
+            std::string msg = ru() ? "Библиотека обновлена · найдено " : "Library refreshed · found ";
+            msg += std::to_string(discovered);
+            showToast(msg, 1);
+        }
+    } else if (!gok && !hok) {
+        showToast(tr("Библиотека: источники недоступны", "Library: sources unavailable"), 2);
+    } else if (!gok) {
+        showToast(tr("Библиотека: список игр недоступен", "Library: games list unavailable"), 2);
+    } else if (!hok) {
+        showToast(tr("Библиотека: SD-карта недоступна", "Library: SD card unavailable"), 2);
+    }
+
+    scan_.active = false;
+    scan_.stage = 0;
+    scan_.seen.clear();
+    scan_.games.clear();
+    scan_.games.shrink_to_fit();
+    scan_.hb.clear();
+    scan_.hb.shrink_to_fit();
+    dirty_ = true;
+}
+
+void App::updateIcons(float dt) {
+    (void)dt;
+    if (iconCooldown_ > 0) {
+        --iconCooldown_;
+        return;
+    }
+    for (auto &kv : items_) {
+        LibraryItem &li = kv.second;
+        if (li.type == ObjType::Widget || !li.available || li.iconState != 0) continue;
+        Image icon;
+        bool ok = false;
+        if (li.type == ObjType::Game) {
+            ok = platform_.loadGameIcon(li.id, icon);
+        } else if (li.type == ObjType::Homebrew) {
+            ok = platform_.loadHomebrewIcon(li.path, icon);
+        }
+        if (ok && icon.valid()) {
+            li.icon = std::move(icon);
+            li.iconState = 2;
+        } else {
+            li.iconState = 3;
+        }
+        iconCooldown_ = 2;
+        dirty_ = true;
+        return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Library helpers
+// ---------------------------------------------------------------------------
+
+bool App::itemMatchesQuery(const LibraryItem &it, const std::string &query) const {
+    std::string q = trimCopy(lowerAsciiRu(query));
+    if (q.empty()) return true;
+    std::string hay = displayTitle(it) + " " + it.title + " " + it.author + " " + it.path + " " + it.version;
+    if (it.type == ObjType::Game) {
+        hay += " игра game игры games приложение app";
+    } else if (it.type == ObjType::Homebrew) {
+        hay += " homebrew программа program nro";
+    } else if (it.type == ObjType::Widget) {
+        hay += " виджет widget виджеты widgets";
+        switch (it.widget) {
+        case WidgetKind::Clock: hay += ru() ? " clock часы" : " часы"; break;
+        case WidgetKind::Battery: hay += ru() ? " battery батарея" : " батарея"; break;
+        case WidgetKind::Memory: hay += ru() ? " memory память" : " память"; break;
+        case WidgetKind::Storage: hay += ru() ? " storage хранилище" : " хранилище"; break;
+        case WidgetKind::Network: hay += ru() ? " network сеть" : " сеть"; break;
+        case WidgetKind::Controllers: hay += ru() ? " controllers контроллеры" : " контроллеры"; break;
+        default: break;
+        }
+    }
+    hay = lowerAsciiRu(hay);
+    size_t pos = 0;
+    while (pos < q.size()) {
+        while (pos < q.size() && q[pos] == ' ') ++pos;
+        if (pos >= q.size()) break;
+        size_t end = q.find(' ', pos);
+        if (end == std::string::npos) end = q.size();
+        std::string token = q.substr(pos, end - pos);
+        if (!token.empty() && hay.find(token) == std::string::npos) return false;
+        pos = end;
+    }
+    return true;
+}
+
+void App::rebuildVisible(bool resetSelectionIfMissing) {
+    (void)resetSelectionIfMissing;
+    auto passesFilter = [&](const LibraryItem &it) {
+        if (config_.filter == "game") return it.type == ObjType::Game;
+        if (config_.filter == "homebrew") return it.type == ObjType::Homebrew;
+        if (config_.filter == "widget") return it.type == ObjType::Widget;
+        return true;
+    };
+    auto alphaKey = [&](const LibraryItem &it) { return lowerAsciiRu(displayTitle(it) + "\n" + it.id); };
+    auto lastPlayed = [&](const std::string &id) -> uint64_t {
+        auto st = config_.items.find(id);
+        return st == config_.items.end() ? 0 : st->second.lastPlayed;
+    };
+
+    std::vector<LibraryItem *> list;
+    for (auto &kv : items_) {
+        LibraryItem &it = kv.second;
+        if (!passesFilter(it)) continue;
+        if (!itemMatchesQuery(it, libSearch_)) continue;
+        list.push_back(&it);
+    }
+    const std::string sort = config_.sort;
+    std::sort(list.begin(), list.end(), [&](const LibraryItem *a, const LibraryItem *b) {
+        if (sort == "recent") {
+            uint64_t ra = lastPlayed(a->id), rb = lastPlayed(b->id);
+            if ((ra > 0) != (rb > 0)) return ra > 0;
+            if (ra != rb) return ra > rb;
+        } else if (sort == "size") {
+            if (a->sizeKnown != b->sizeKnown) return a->sizeKnown;
+            if (a->sizeKnown && a->sizeBytes != b->sizeBytes) return a->sizeBytes > b->sizeBytes;
+        }
+        return alphaKey(*a) < alphaKey(*b);
+    });
+
+    visible_.clear();
+    visible_.reserve(list.size());
+    for (const LibraryItem *it : list) visible_.push_back(it->id);
+
+    if (std::find(visible_.begin(), visible_.end(), libSelectedId_) == visible_.end()) {
+        libSelectedId_ = visible_.empty() ? std::string() : visible_.front();
+        libDetailAction_ = 0;
+    }
+    if (visible_.empty()) {
+        if (libFocus_ == LibFocus::Details) libFocus_ = LibFocus::Grid;
+        libDetailAction_ = 0;
+        libScrollTargetRow_ = 0;
+    } else {
+        const LibraryItem *sel = selectedLibraryItem();
+        if (sel) {
+            int cnt = detailActionCount(*sel);
+            if (libDetailAction_ >= cnt) libDetailAction_ = std::max(0, cnt - 1);
+        }
+        ensureGridVisible();
+    }
+}
+
+void App::ensureGridVisible() {
+    if (visible_.empty()) {
+        libScrollTargetRow_ = 0;
+        return;
+    }
+    int idx = selectedLibraryIndex();
+    if (idx < 0) idx = 0;
+    int row = idx / 3;
+    int top = libScrollTargetRow_;
+    if (row < top) top = row;
+    if (row > top + 2) top = row - 2;
+    int rows = (static_cast<int>(visible_.size()) + 2) / 3;
+    int maxTop = std::max(0, rows - 3);
+    libScrollTargetRow_ = std::clamp(top, 0, maxTop);
+}
+
+void App::ensureSelectionVisible() {
+    if (visible_.empty()) return;
+    if (std::find(visible_.begin(), visible_.end(), libSelectedId_) == visible_.end()) {
+        libSelectedId_ = visible_.front();
+        libDetailAction_ = 0;
+    }
+    ensureGridVisible();
+}
+
+const LibraryItem *App::selectedLibraryItem() const {
+    auto it = items_.find(libSelectedId_);
+    return it == items_.end() ? nullptr : &it->second;
+}
+
+int App::selectedLibraryIndex() const {
+    for (int i = 0; i < static_cast<int>(visible_.size()); ++i)
+        if (visible_[static_cast<size_t>(i)] == libSelectedId_) return i;
+    return -1;
+}
+
+int App::libraryCount(ObjType t) const {
+    int n = 0;
+    for (const auto &kv : items_)
+        if (kv.second.type == t) ++n;
+    return n;
+}
+
+std::string App::desktopName(int index) const {
+    if (index < 0 || index >= static_cast<int>(config_.desktops.size())) return "";
+    return config_.desktops[static_cast<size_t>(index)].name;
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+void App::addNav(uint32_t held, float dt, uint32_t &pressed) {
+    const uint32_t dirs[4] = {Btn::Up, Btn::Down, Btn::Left, Btn::Right};
+    uint32_t newly = held & ~prevHeld_;
+    pressed = 0;
+    // Non-direction buttons are strictly edge-triggered.
+    pressed |= newly & ~Btn::NavMask;
+    for (int i = 0; i < 4; ++i) {
+        uint32_t bit = dirs[i];
+        if (newly & bit) {
+            pressed |= bit;
+            holdTime_[i] = 0.0f;
+            nextRepeat_[i] = 0.38f;
+        } else if ((held & bit) && (prevHeld_ & bit)) {
+            holdTime_[i] += dt;
+            if (holdTime_[i] >= nextRepeat_[i]) {
+                pressed |= bit;
+                nextRepeat_[i] += 0.09f;
+                if (nextRepeat_[i] < holdTime_[i]) nextRepeat_[i] = holdTime_[i] + 0.09f;
+            }
+        } else {
+            holdTime_[i] = 0.0f;
+            nextRepeat_[i] = 0.38f;
+        }
+    }
+    prevHeld_ = held;
+}
+
+void App::handleInput(const RawInput &input, float dt) {
+    uint32_t pressed = 0;
+    addNav(input.held, dt, pressed);
+    if (input.touchDown) {
+        if (handleTap(input.touchX, input.touchY)) return;
+    }
+    if (pressed) navigate(pressed);
+}
+
+bool App::handleTap(float x, float y) {
+    for (int i = static_cast<int>(hits_.size()) - 1; i >= 0; --i) {
+        const HitRegion &h = hits_[static_cast<size_t>(i)];
+        if (h.rect.contains(x, y)) {
+            handleAction(h.action);
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::navigate(uint32_t p) {
+    switch (overlay_) {
+    case Overlay::Launching:
+        return;
+    case Overlay::Menu:
+        navigateMenu(p);
+        return;
+    case Overlay::DesktopManager:
+        navigateDesktopManager(p);
+        return;
+    case Overlay::Confirm:
+        if (p & Btn::Back) {
+            cancelConfirm();
+        } else if (p & Btn::Confirm) {
+            activateConfirm();
+        } else if (p & (Btn::Left | Btn::Right | Btn::Up | Btn::Down)) {
+            if (confirm_.showCancel) {
+                confirm_.focus = confirm_.focus == 0 ? 1 : 0;
+                dirty_ = true;
+            }
+        }
+        return;
+    case Overlay::Error:
+        if (p & (Btn::Confirm | Btn::Back | Btn::Context)) {
+            overlay_ = errorReturn_;
+            errorReturn_ = Overlay::None;
+            dirty_ = true;
+        }
+        return;
+    case Overlay::Details:
+        if (p & (Btn::Confirm | Btn::Back | Btn::Context)) {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        }
+        return;
+    case Overlay::None:
+        break;
+    }
+    if (screen_ == Screen::Desktop) navigateDesktop(p);
+    else if (screen_ == Screen::Library) navigateLibrary(p);
+    else navigateSettings(p);
+}
+
+// ---------------------------------------------------------------------------
+// Touch action dispatcher
+// ---------------------------------------------------------------------------
+
+void App::handleAction(const std::string &action) {
+    if (action.empty() || action == "swallow" || action == "noop" || action == "menu:disabled") return;
+
+    auto openLibraryScreen = [&]() {
+        overlay_ = Overlay::None;
+        editMode_ = false;
+        heldCard_ = -1;
+        if (screen_ != Screen::Library) {
+            screen_ = Screen::Library;
+            libFocus_ = LibFocus::Grid;
+        }
+        dirty_ = true;
+    };
+    auto openSettingsScreen = [&]() {
+        if (screen_ != Screen::Settings) {
+            settingsReturn_ = screen_ == Screen::Library ? Screen::Library : Screen::Desktop;
+            settingsSection_ = 0;
+            settingsRow_ = 0;
+        }
+        overlay_ = Overlay::None;
+        editMode_ = false;
+        heldCard_ = -1;
+        screen_ = Screen::Settings;
+        dirty_ = true;
+    };
+    auto openDesktopScreen = [&]() {
+        overlay_ = Overlay::None;
+        editMode_ = false;
+        heldCard_ = -1;
+        screen_ = Screen::Desktop;
+        dirty_ = true;
+    };
+
+    if (action == "dock:desktop") {
+        openDesktopScreen();
+        return;
+    }
+    if (action == "dock:library") {
+        openLibraryScreen();
+        return;
+    }
+    if (action == "dock:desktops") {
+        openDesktopScreen();
+        openDesktopManager();
+        return;
+    }
+    if (action == "dock:settings") {
+        openSettingsScreen();
+        return;
+    }
+    if (action == "top:prevdesk") {
+        if (screen_ == Screen::Desktop && overlay_ == Overlay::None && !editMode_) switchDesktop(-1, true);
+        return;
+    }
+    if (action == "top:nextdesk") {
+        if (screen_ == Screen::Desktop && overlay_ == Overlay::None && !editMode_) switchDesktop(1, true);
+        return;
+    }
+    if (action == "top:deskpill") {
+        if (screen_ == Screen::Desktop && overlay_ == Overlay::None) openDesktopManager();
+        return;
+    }
+
+    // ----- overlays -----
+    if (startsWith(action, "menu:")) {
+        int idx = 0;
+        if (stripInt(action, "menu:", idx)) {
+            activateMenuItem(idx);
+        } else if (action == "menu:outside") {
+            closeMenuOrBack();
+        }
+        return;
+    }
+    if (action == "confirm:ok") {
+        confirm_.focus = 0;
+        activateConfirm();
+        return;
+    }
+    if (action == "confirm:cancel") {
+        confirm_.focus = 1;
+        cancelConfirm();
+        return;
+    }
+    if (action == "error:ok") {
+        overlay_ = errorReturn_;
+        errorReturn_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    if (action == "details:close") {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    if (action == "overlay:outside") {
+        if (overlay_ == Overlay::Confirm) {
+            cancelConfirm();
+        } else if (overlay_ == Overlay::Menu) {
+            closeMenuOrBack();
+        } else if (overlay_ == Overlay::Details) {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (overlay_ == Overlay::Error) {
+            overlay_ = errorReturn_;
+            errorReturn_ = Overlay::None;
+            dirty_ = true;
+        } else if (overlay_ == Overlay::DesktopManager) {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        }
+        return;
+    }
+    if (startsWith(action, "dm:")) {
+        if (action == "dm:add") {
+            dmAddDesktop();
+            return;
+        }
+        if (action == "dm:delete") {
+            dmRequestDelete();
+            return;
+        }
+        if (action == "dm:rename") {
+            dmRequestRename();
+            return;
+        }
+        if (action == "dm:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+            return;
+        }
+        int idx = 0;
+        if (stripInt(action, "dm:", idx)) {
+            if (idx >= 0 && idx < static_cast<int>(config_.desktops.size())) {
+                if (dmFocus_ == idx) {
+                    activateDesktopManager();
+                } else {
+                    dmFocus_ = idx;
+                    dirty_ = true;
+                }
+            }
+            return;
+        }
+        return;
+    }
+
+    // ----- settings -----
+    if (startsWith(action, "set:")) {
+        int v = 0;
+        if (stripInt(action, "set:section:", v)) {
+            settingsSection_ = std::clamp(v, 0, 4);
+            settingsRow_ = 0;
+            dirty_ = true;
+            return;
+        }
+        if (stripInt(action, "set:row:", v)) {
+            int cnt = settingsRowCount();
+            if (cnt > 0) settingsRow_ = std::clamp(v, 0, cnt - 1);
+            dirty_ = true;
+            return;
+        }
+        if (stripInt(action, "set:inc:", v) || stripInt(action, "set:dec:", v)) {
+            int cnt = settingsRowCount();
+            if (cnt > 0 && v >= 0 && v < cnt) {
+                bool inc = action.find(":inc:") != std::string::npos;
+                settingsRow_ = v;
+                changeSetting(inc ? 1 : -1);
+            }
+            return;
+        }
+        if (stripInt(action, "set:toggle:", v)) {
+            int cnt = settingsRowCount();
+            if (cnt > 0 && v >= 0 && v < cnt) {
+                settingsRow_ = v;
+                auto rows = settingRows(settingsSection_);
+                if (v < static_cast<int>(rows.size()) && rows[static_cast<size_t>(v)].kind == SettingRow::Toggle)
+                    changeSetting(1);
+            }
+            return;
+        }
+        if (stripInt(action, "set:activate:", v)) {
+            int cnt = settingsRowCount();
+            if (cnt > 0 && v >= 0 && v < cnt) {
+                settingsRow_ = v;
+                activateSetting();
+            }
+            return;
+        }
+        if (stripInt(action, "set:theme:", v)) {
+            if (v >= 0 && v < static_cast<int>(themeDefs().size())) {
+                config_.theme = themeDefs()[static_cast<size_t>(v)].id;
+                applyPalette();
+                saveConfig();
+                dirty_ = true;
+            }
+            return;
+        }
+        if (stripInt(action, "set:wallpaper:", v)) {
+            if (v >= 0 && v < static_cast<int>(wallpaperDefs().size()) && !config_.desktops.empty()) {
+                config_.desktops[static_cast<size_t>(config_.activeDesktop)].wallpaper =
+                    wallpaperDefs()[static_cast<size_t>(v)].id;
+                applyWallpaperNow(true);
+                saveConfig();
+                dirty_ = true;
+            }
+            return;
+        }
+        if (stripInt(action, "set:accent:", v)) {
+            if (v >= 0 && v < static_cast<int>(accentDefs().size())) {
+                config_.accent = accentDefs()[static_cast<size_t>(v)].id;
+                applyPalette();
+                saveConfig();
+                dirty_ = true;
+            }
+            return;
+        }
+        if (action == "set:anim") {
+            toggleAnimations();
+            return;
+        }
+        if (action == "set:clock24") {
+            toggleClock24();
+            return;
+        }
+        if (action == "set:reset") {
+            requestResetAppearance();
+            return;
+        }
+        return;
+    }
+
+    // ----- library -----
+    if (startsWith(action, "lib:")) {
+        if (action == "lib:search") {
+            libFocus_ = LibFocus::Toolbar;
+            libToolbarIndex_ = 0;
+            openSearch();
+            return;
+        }
+        if (action == "lib:search:clear") {
+            if (!libSearch_.empty()) {
+                libSearch_.clear();
+                rebuildVisible();
+                dirty_ = true;
+            }
+            return;
+        }
+        if (action == "lib:sort") {
+            libFocus_ = LibFocus::Toolbar;
+            libToolbarIndex_ = 1;
+            cycleSort();
+            return;
+        }
+        if (action == "lib:rescan") {
+            libFocus_ = LibFocus::Toolbar;
+            libToolbarIndex_ = 2;
+            startScan(true);
+            return;
+        }
+        if (action == "lib:empty:reset") {
+            libSearch_.clear();
+            config_.filter = "all";
+            config_.sort = "name";
+            rebuildVisible();
+            libScrollRow_ = static_cast<float>(libScrollTargetRow_);
+            saveConfig();
+            dirty_ = true;
+            return;
+        }
+        std::string rest = action.substr(4);
+        if (startsWith(rest, "filter:")) {
+            std::string f = rest.substr(7);
+            if (f == "all" || f == "game" || f == "homebrew" || f == "widget") {
+                libFocus_ = LibFocus::Grid;
+                setFilterDirect(f);
+            }
+            return;
+        }
+        if (startsWith(rest, "more:")) {
+            std::string id = rest.substr(5);
+            if (items_.count(id)) {
+                libSelectedId_ = id;
+                libFocus_ = LibFocus::Grid;
+                ensureGridVisible();
+                openLibItemMenu(id);
+            }
+            return;
+        }
+        if (startsWith(rest, "item:")) {
+            std::string id = rest.substr(5);
+            if (!items_.count(id)) return;
+            bool was = (libSelectedId_ == id && libFocus_ == LibFocus::Grid);
+            libSelectedId_ = id;
+            libFocus_ = LibFocus::Grid;
+            libDetailAction_ = 0;
+            ensureGridVisible();
+            dirty_ = true;
+            if (was) {
+                const LibraryItem *sel = selectedLibraryItem();
+                if (sel) performDetailAction(0);
+            }
+            return;
+        }
+        if (startsWith(rest, "detail:")) {
+            int idx = -1;
+            if (parseIntStrict(rest.substr(7), idx)) {
+                const LibraryItem *sel = selectedLibraryItem();
+                if (sel) {
+                    int cnt = detailActionCount(*sel);
+                    if (idx >= 0 && idx < cnt) {
+                        libFocus_ = LibFocus::Details;
+                        libDetailAction_ = idx;
+                        performDetailAction(idx);
+                    }
+                }
+            }
+            return;
+        }
+        return;
+    }
+
+    // ----- desktop cards and edit cells -----
+    if (startsWith(action, "card:")) {
+        int idx = 0;
+        if (stripInt(action, "card:more:", idx)) {
+            if (config_.desktops.empty()) return;
+            Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+            if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
+                deskFocusIndex_ = idx;
+                focusAnim_ = 1.0f;
+                focusAnimActive_ = false;
+                RectF r = cardScreenRect(d.cards[static_cast<size_t>(idx)]);
+                openCardContext(idx, r.x + r.w * 0.55f, r.y + 40.0f);
+            }
+            return;
+        }
+        if (stripInt(action, "card:", idx)) {
+            if (editMode_ || config_.desktops.empty() || overlay_ != Overlay::None) return;
+            Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+            if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
+                bool was = (deskFocusIndex_ == idx);
+                deskFocusIndex_ = idx;
+                focusAnim_ = 0.0f;
+                focusAnimActive_ = config_.animations;
+                dirty_ = true;
+                if (was) activateDesktop();
+            }
+            return;
+        }
+        return;
+    }
+    int ec = 0, er = 0;
+    if (splitPair(action, "edit:cell:", ec, er)) {
+        if (!editMode_ || config_.desktops.empty()) return;
+        Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+        if (ec < 0 || ec >= kGridCols || er < 0 || er >= kGridRows) return;
+        if (heldCard_ >= 0 && heldCard_ < static_cast<int>(d.cards.size())) {
+            const Card &c = d.cards[static_cast<size_t>(heldCard_)];
+            editCursorCol_ = std::clamp(ec, 0, kGridCols - c.w);
+            editCursorRow_ = std::clamp(er, 0, kGridRows - c.h);
+            if (cardFits(d, editCursorCol_, editCursorRow_, c.w, c.h, heldCard_)) {
+                editPickOrDrop();
+            } else {
+                showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
+                dirty_ = true;
+            }
+        } else {
+            editCursorCol_ = ec;
+            editCursorRow_ = er;
+            int idx = cardAtCell(ec, er);
+            if (idx >= 0) {
+                deskFocusIndex_ = idx;
+                const Card &c = d.cards[static_cast<size_t>(idx)];
+                editCursorCol_ = c.col;
+                editCursorRow_ = c.row;
+                heldCard_ = idx;
+                heldOrigCol_ = c.col;
+                heldOrigRow_ = c.row;
+            }
+            dirty_ = true;
+        }
+        return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-frame update
+// ---------------------------------------------------------------------------
+
+bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
+    dt = std::clamp(dt, 0.001f, 0.05f);
+    animTime_ += dt;
+    if (saveErrorCooldown_ > 0.0f) saveErrorCooldown_ -= dt;
+
+    // Clock update every second.
+    dateTimer_ -= dt;
+    DateTime oldDate = now_;
+    bool dateChanged = false;
+    if (dateTimer_ <= 0.0f) {
+        refreshDate();
+        dateTimer_ = 1.0f;
+        dateChanged = oldDate.valid != now_.valid || oldDate.hour != now_.hour || oldDate.minute != now_.minute ||
+                      oldDate.day != now_.day || oldDate.month != now_.month || oldDate.wday != now_.wday ||
+                      oldDate.year != now_.year;
+        if (dateChanged) dirty_ = true;
+    }
+
+    // System info refresh (battery, network, memory, storage, controllers).
+    sysTimer_ -= dt;
+    if (sysTimer_ <= 0.0f) {
+        sysTimer_ = 4.0f;
+        refreshSystem(false);
+    }
+
+    updateScan(dt);
+    updateIcons(dt);
+
+    if (toast_.active) {
+        toast_.age += dt;
+        if (toast_.age >= toast_.ttl) {
+            toast_.active = false;
+            dirty_ = true;
+        } else if (toast_.age < 0.18f || toast_.age > toast_.ttl - 0.25f) {
+            dirty_ = true;
+        }
+    }
+
+    if (wpFade_ < 1.0f) {
+        float dur = config_.animations ? 0.34f : 0.02f;
+        wpFade_ += dt / dur;
+        if (wpFade_ >= 1.0f) {
+            wpFade_ = 1.0f;
+            wpFrom_ = wpTo_;
+        }
+        dirty_ = true;
+    }
+    if (focusAnimActive_) {
+        float dur = config_.animations ? 0.13f : 0.02f;
+        focusAnim_ += dt / dur;
+        if (focusAnim_ >= 1.0f) {
+            focusAnim_ = 1.0f;
+            focusAnimActive_ = false;
+        }
+        dirty_ = true;
+    }
+    if (libScrollRow_ != static_cast<float>(libScrollTargetRow_)) {
+        float speed = config_.animations ? 12.0f : 1000.0f;
+        float diff = static_cast<float>(libScrollTargetRow_) - libScrollRow_;
+        if (std::fabs(diff) < 0.02f) libScrollRow_ = static_cast<float>(libScrollTargetRow_);
+        else libScrollRow_ += diff * std::min(1.0f, dt * speed);
+        dirty_ = true;
+    }
+
+    if (launching_) {
+        launchElapsed_ += dt;
+        dirty_ = true;
+        prevHeld_ = input.held;
+    } else {
+        handleInput(input, dt);
+    }
+
+    bool redrawn = false;
+    if (dirty_) {
+        hits_.clear();
+        render(canvas);
+        dirty_ = false;
+        redrawn = true;
+    }
+
+    if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();
+    return redrawn;
+}
+
+// ---------------------------------------------------------------------------
+// Launching
+// ---------------------------------------------------------------------------
+
+void App::requestLaunch(const std::string &itemId) {
+    LibraryItem *it = item(itemId);
+    if (!it) {
+        showError(tr("Не удалось запустить", "Could not launch"),
+                  tr("Объект не найден в библиотеке. Обновите библиотеку.",
+                     "The item is missing from the library. Refresh the library."));
+        return;
+    }
+    if (it->pending) {
+        showError(tr("Подождите", "Please wait"),
+                  tr("Идёт проверка библиотеки. Попробуйте запустить чуть позже.",
+                     "The library is still being checked. Try again in a moment."));
+        return;
+    }
+    if (!it->available) {
+        std::string reason = it->unavailableReason.empty()
+                                 ? std::string(tr("Объект недоступен.", "The item is unavailable."))
+                                 : it->unavailableReason;
+        showError(tr("Не удалось запустить", "Could not launch"), reason);
+        return;
+    }
+    if (it->type == ObjType::Widget) return;
+    if (it->type == ObjType::Homebrew) {
+        std::string path = startsWith(it->id, "hb:") ? it->id.substr(3) : std::string();
+        if (!isValidHomebrewPath(path)) {
+            showError(tr("Не удалось запустить", "Could not launch"),
+                      tr("Некорректный путь к Homebrew. Запуск разрешён только из sdmc:/switch.",
+                         "Invalid homebrew path. Only files inside sdmc:/switch can be launched."));
+            return;
+        }
+    }
+    launchId_ = it->id;
+    launchTitle_ = displayTitle(*it);
+    launchType_ = it->type;
+    launching_ = true;
+    launchPending_ = true;
+    launchElapsed_ = 0.0f;
+    overlay_ = Overlay::Launching;
+    toast_.active = false;
+    dirty_ = true;
+}
+
+void App::updateLaunch(float dt) { (void)dt; }
+
+void App::executeLaunch() {
+    if (!launching_) return;
+    LaunchOutcome out;
+    if (launchType_ == ObjType::Homebrew) {
+        std::string path = startsWith(launchId_, "hb:") ? launchId_.substr(3) : std::string();
+        if (!isValidHomebrewPath(path)) {
+            out.ok = false;
+            out.error = tr("Некорректный путь к Homebrew.", "Invalid homebrew path.");
+        } else {
+            out = platform_.launchHomebrew(path);
+        }
+    } else {
+        out = platform_.launchGame(launchId_);
+    }
+
+    if (!out.ok) {
+        launching_ = false;
+        launchPending_ = false;
+        overlay_ = Overlay::None;
+        std::string msg = out.error.empty() ? std::string(tr("Система отклонила запуск.", "The system rejected the launch."))
+                                            : out.error;
+        showError(tr("Не удалось запустить", "Could not launch"), msg);
+        return;
+    }
+
+    uint64_t ts = platform_.unixTime();
+    if (ts > 0) config_.items[launchId_].lastPlayed = ts;
+    launching_ = false;
+    launchPending_ = false;
+    overlay_ = Overlay::None;
+    saveConfig();
+    rebuildVisible();
+    ensureSelectionVisible();
+    dirty_ = true;
+    if (launchType_ == ObjType::Homebrew) {
+        // envSetNextLoad() is armed; main returns so the loader can chain-load the NRO.
+        quitRequested_ = true;
+    } else if (platform_.exitRequested()) {
+        // System launch request accepted: exit so the requested title can start.
+        quitRequested_ = true;
+    } else if (platform_.isSimulated()) {
+        showToast((ru() ? "Запуск (симуляция): " : "Launch (simulated): ") + launchTitle_, 0);
+    }
+}

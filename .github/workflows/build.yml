@@ -22,7 +22,7 @@ jobs:
       DEVKITPRO: /opt/devkitpro
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build NRO
         run: make -j"$(nproc)"
@@ -33,7 +33,7 @@ jobs:
           test -s desknx.nro
 
       - name: Upload NRO artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desknx-nro
           path: |

@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "log.h"
 #include "platform.h"
+#include "version.h"
 
 #include <switch.h>
 
@@ -55,7 +56,7 @@ int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
 
-    logInit("DeskNX", "1.0.0");
+    logInit("DeskNX", DESKNX_VERSION);
     logInstallCrashHandlers();
     LOG_INFO("main: start");
 

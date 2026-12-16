@@ -1,4 +1,5 @@
 #include "app.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -789,7 +790,7 @@ std::vector<SettingRow> App::settingRows(int section) const {
     } else if (section == 2) {
         rows.push_back({SettingRow::Action, tr("Обновить сведения", "Refresh information"),
                         tr("Обновить", "Refresh"), true});
-        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), "1.0.0", true});
+        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true});
         std::string fw = tr("Недоступно", "Unavailable");
         if (sysInfo_.firmwareKnown) {
             fw = "Atmosphère " + sysInfo_.firmware;
@@ -811,7 +812,7 @@ std::vector<SettingRow> App::settingRows(int section) const {
                                               : tr("Недоступно", "Unavailable"),
                         true});
     } else if (section == 4) {
-        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), "1.0.0", true});
+        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true});
         rows.push_back({SettingRow::Info, tr("Репозиторий", "Repository"), "truegromle-boop/SWIDESKNX", true});
         rows.push_back({SettingRow::Info, tr("Сторонние компоненты", "Third-party components"),
                         "Inter · stb · nlohmann/json", true});

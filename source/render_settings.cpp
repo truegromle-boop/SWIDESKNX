@@ -2,6 +2,7 @@
 #include "icons.h"
 #include "theme.h"
 #include "ui_draw.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -164,7 +165,7 @@ void App::drawSettingsSidebar(Canvas &c, float x, float y, float w, float h) {
     vs.weight = FontWeight::SemiBold;
     vs.size = 12.5f;
     vs.color = pal_.textDim;
-    textVL(c, x + 24.0f, footY + 10.0f, 20.0f, vs, "DeskNX 1.0.0");
+    textVL(c, x + 24.0f, footY + 10.0f, 20.0f, vs, "DeskNX " DESKNX_VERSION);
     TextStyle ns;
     ns.weight = FontWeight::Regular;
     ns.size = 11.5f;

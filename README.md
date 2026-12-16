@@ -144,10 +144,11 @@ Runtime paths and notes:
 - Config: `sdmc:/switch/DeskNX/config.json` (backup `config.json.bak`;
   quarantined damaged file `config.json.corrupt`).
 - Log: `sdmc:/switch/DeskNX/desknx.log` (startup stages, libnx service
-  results, config/font/scan/launch events and fatal-signal markers; every line
-  is flushed immediately and also mirrored to stdout, so `nxlink -s` shows the
-  same output live). At 512 KB the previous log is kept as
-  `sdmc:/switch/DeskNX/desknx-prev.log`.
+  results, config/font/scan/launch events, first-frame render stages and
+  fatal-signal markers; every line is flushed immediately and also mirrored to
+  stdout, so `nxlink -s` shows the same output live). Failed assertions and
+  library diagnostics written to stderr are captured in the same file. At
+  512 KB the previous log is kept as `sdmc:/switch/DeskNX/desknx-prev.log`.
 - If DeskNX closes because of an error, copy `desknx.log` from the SD card
   together with the Atmosphère crash report (`sdmc:/atmosphere/crash_reports/`
   or `fatal_errors/`). If the log has no new `log start` line, the failure

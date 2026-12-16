@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -92,6 +93,11 @@ void logInit(const char *appName, const char *appVersion) {
     ensureLogDir();
     rotateIfNeeded();
     gFd = ::open(kLogPath, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (gFd >= 0) {
+        // Route libc/library diagnostics (assert failures, pure-virtual calls,
+        // allocation errors) into the same log file on the SD card.
+        std::freopen(kLogPath, "ab", stderr);
+    }
     gReady = true;
 
     LOG_INFO("=== %s %s log start (tick_freq=%llu) ===", appName ? appName : "app",
@@ -138,6 +144,16 @@ void logWrite(LogLevel level, const char *fmt, ...) {
 
 void logWriteResult(LogLevel level, const char *what, uint32_t rc) {
     logWrite(level, "%s rc=0x%08X", what ? what : "result", rc);
+}
+
+// Replace newlib's assert reporter so a failed assertion names the expression,
+// file and line in desknx.log before aborting (the crash signal handler logs
+// the SIGABRT that follows).
+extern "C" void __assert_func(const char *file, int line, const char *func, const char *expr) __attribute__((noreturn));
+extern "C" void __assert_func(const char *file, int line, const char *func, const char *expr) {
+    LOG_ERROR("assertion failed: %s at %s:%d (%s)", expr ? expr : "?", file ? file : "?", line, func ? func : "?");
+    if (gFd >= 0) fsync(gFd);
+    std::abort();
 }
 
 void logInstallCrashHandlers() {

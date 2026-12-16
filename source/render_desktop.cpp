@@ -1,5 +1,6 @@
 #include "app.h"
 #include "icons.h"
+#include "log.h"
 #include "ui_draw.h"
 
 #include <algorithm>
@@ -226,6 +227,7 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
     std::string style = "auto";
     auto st = config_.items.find(card.itemId);
     if (st != config_.items.end() && isValidCoverStyle(st->second.cover)) style = st->second.cover;
+    if (renderTrace_) LOG_INFO("render: widget kind=%d style=%s", static_cast<int>(kind), style.c_str());
     const bool light = style == "light", accent = style == "accent", dark = style == "dark";
 
     RGBA ink, dim, track, fillCol, accentCol, chipFill, chipStroke;
@@ -769,11 +771,16 @@ void App::renderDesktop(Canvas &c) {
         for (int i = 0; i < static_cast<int>(d.cards.size()); ++i) {
             if (editMode_ && i == heldCard_) continue;
             const Card &card = d.cards[static_cast<size_t>(i)];
+            if (renderTrace_) {
+                LOG_INFO("render: desktop card %d begin id=%s type=%d col=%d row=%d %dx%d", i, card.itemId.c_str(),
+                         static_cast<int>(card.snapshotType), card.col, card.row, card.w, card.h);
+            }
             bool focused = (i == focus) && !editMode_;
             float grow = 0.0f;
             if (focused) grow = 3.2f * (config_.animations ? ui::easeOutCubic(ui::clamp01(focusAnim_)) : 1.0f);
             RectF r = cardScreenRect(card, grow);
             drawDesktopCard(c, i, card, r, 1.0f, focused, false, false);
+            if (renderTrace_) LOG_INFO("render: desktop card %d done", i);
         }
         if (editMode_) drawEditGuide(c);
     }

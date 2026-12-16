@@ -1,5 +1,6 @@
 #include "app.h"
 #include "icons.h"
+#include "log.h"
 #include "ui_draw.h"
 
 #include <algorithm>
@@ -494,18 +495,29 @@ void App::drawToast(Canvas &c) {
 // ---------------------------------------------------------------------------
 
 void App::render(Canvas &canvas) {
+    const bool trace = renderTrace_;
     hits_.clear();
     drawBackground(canvas);
+    if (trace) LOG_INFO("render: background done");
     switch (screen_) {
     case Screen::Desktop: renderDesktop(canvas); break;
     case Screen::Library: renderLibrary(canvas); break;
     case Screen::Settings: renderSettings(canvas); break;
     }
+    if (trace) LOG_INFO("render: screen done");
     drawTopBar(canvas);
+    if (trace) LOG_INFO("render: top bar done");
     drawDock(canvas);
+    if (trace) LOG_INFO("render: dock done");
     renderOverlays(canvas);
+    if (trace) LOG_INFO("render: overlays done");
     // Toasts stay visible over the desktop manager (e.g. "Desktop added"), but modal dialogs,
     // menus and the launching screen should stay clean.
     if (overlay_ == Overlay::None || overlay_ == Overlay::DesktopManager) drawToast(canvas);
+    if (trace) LOG_INFO("render: toast done");
     if (launching_ || overlay_ == Overlay::Launching) drawLaunchingOverlay(canvas);
+    if (trace) {
+        LOG_INFO("render: first frame complete hits=%zu", hits_.size());
+        renderTrace_ = false;
+    }
 }

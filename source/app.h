@@ -144,6 +144,7 @@ private:
     float sysTimer_ = 0.0f;
     float dateTimer_ = 0.0f;
     bool dirty_ = true;
+    bool renderTrace_ = true;
     bool quitRequested_ = false;
     bool skipRotateOnce_ = false;
     float saveErrorCooldown_ = 0.0f;

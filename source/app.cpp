@@ -466,118 +466,153 @@ void App::startScan(bool manual) {
 
 void App::updateScan(float dt) {
     if (!scan_.active) return;
-    dirty_ = true; // scanning indicator / spinner
 
     if (scan_.stage == 1) {
         scan_.timer += dt;
-        if (scan_.timer >= 0.06f) scan_.stage = 2;
-        return;
-    }
-    if (scan_.stage == 2) {
+        if (scan_.timer < 0.06f) return;
+        scan_.stage = 2;
+        scan_.timer = 0.0f;
         LOG_INFO("scan: gathering sources");
-        std::vector<DiscoveredGame> games;
-        std::string gerr;
-        bool gok = platform_.scanGames(games, gerr);
-        LOG_INFO("scan: games done ok=%d count=%zu", gok ? 1 : 0, games.size());
-        std::vector<DiscoveredHomebrew> hb;
-        std::string herr;
-        bool hok = platform_.scanHomebrew(hb, herr);
-        LOG_INFO("scan: homebrew done ok=%d count=%zu", hok ? 1 : 0, hb.size());
-
-        scan_.gamesOk = gok;
-        scan_.hbOk = hok;
+        std::string gerr, herr;
+        scan_.gamesOk = platform_.scanGamesBegin(scan_.manual, gerr);
         scan_.gameErr = gerr.empty() ? std::string(tr("Сервис приложений недоступен", "Application service unavailable"))
                                      : sanitizeUtf8(gerr, 160, true);
+        scan_.gamesBegun = true;
+        scan_.gamesDone = !scan_.gamesOk;
+        scan_.hbOk = platform_.scanHomebrewBegin(scan_.manual, herr);
         scan_.hbErr = herr.empty() ? std::string(tr("Не удалось прочитать SD-карту", "Could not read the SD card"))
                                    : sanitizeUtf8(herr, 160, true);
-        scan_.games = gok ? std::move(games) : std::vector<DiscoveredGame>{};
-        scan_.hb = hok ? std::move(hb) : std::vector<DiscoveredHomebrew>{};
-        scan_.total = static_cast<int>(scan_.games.size() + scan_.hb.size());
-        scan_.done = 0;
-        scan_.gameIdx = 0;
-        scan_.hbIdx = 0;
-        scan_.gameTurn = true;
-        scan_.stage = 3;
-        LOG_INFO("scan: merging total=%d", scan_.total);
-        if (scan_.total == 0) finishScan();
+        scan_.hbBegun = true;
+        scan_.hbDone = !scan_.hbOk;
+        LOG_INFO("scan: begins gamesOk=%d hbOk=%d force=%d", scan_.gamesOk ? 1 : 0, scan_.hbOk ? 1 : 0,
+                 scan_.manual ? 1 : 0);
+        if (scan_.gamesDone && scan_.hbDone) finishScan();
         return;
     }
-    if (scan_.stage == 3) {
-        auto mergeGame = [&](DiscoveredGame &g) {
-            if (!isValidItemId(g.id) || !startsWith(g.id, "game:")) return;
-            if (!scan_.seen.insert(g.id).second) return;
-            LibraryItem *li = item(g.id);
-            bool created = false;
-            if (!li) {
-                LibraryItem n;
-                n.id = g.id;
-                n.type = ObjType::Game;
-                li = &items_.emplace(g.id, std::move(n)).first->second;
-                created = true;
-            }
-            li->type = ObjType::Game;
-            std::string title = sanitizeUtf8(g.title, 80, true);
-            if (title.empty()) title = std::string(tr("Игра", "Game")) + " " + g.id.substr(5, 4);
-            li->title = title;
-            li->author = sanitizeUtf8(g.author, 48, true);
-            li->version = sanitizeUtf8(g.version, 24, true);
-            li->sizeBytes = g.size;
-            li->sizeKnown = g.sizeKnown;
-            li->available = true;
-            li->pending = false;
-            li->unavailableReason.clear();
-            if (created) li->iconState = 0;
-        };
-        auto mergeHomebrew = [&](DiscoveredHomebrew &h) {
-            if (!isValidHomebrewPath(h.path)) return;
-            std::string id = "hb:" + h.path;
-            if (!scan_.seen.insert(id).second) return;
-            LibraryItem *li = item(id);
-            bool created = false;
-            if (!li) {
-                LibraryItem n;
-                n.id = id;
-                n.type = ObjType::Homebrew;
-                li = &items_.emplace(id, std::move(n)).first->second;
-                created = true;
-            }
-            li->type = ObjType::Homebrew;
-            li->path = h.path;
-            std::string title = sanitizeUtf8(h.title, 80, true);
-            if (title.empty()) title = "Homebrew";
-            li->title = title;
-            li->author = sanitizeUtf8(h.author, 48, true);
-            li->version = sanitizeUtf8(h.version, 24, true);
-            li->sizeBytes = h.size;
-            li->sizeKnown = h.sizeKnown;
-            li->available = true;
-            li->pending = false;
-            li->unavailableReason.clear();
-            if (created) li->iconState = h.hasIcon ? 0 : 3;
-        };
+    if (scan_.stage != 2) return;
 
-        int budget = 3;
-        bool changed = false;
-        while (budget-- > 0) {
-            bool hasG = scan_.gameIdx < scan_.games.size();
-            bool hasH = scan_.hbIdx < scan_.hb.size();
-            if (!hasG && !hasH) break;
-            bool pickGame = (scan_.gameTurn && hasG) || !hasH;
-            if (pickGame) {
-                mergeGame(scan_.games[scan_.gameIdx++]);
-            } else {
-                mergeHomebrew(scan_.hb[scan_.hbIdx++]);
+    auto mergeGame = [&](const DiscoveredGame &g) -> bool {
+        if (!isValidItemId(g.id) || !startsWith(g.id, "game:")) return false;
+        if (!scan_.seen.insert(g.id).second) return false;
+        LibraryItem *li = item(g.id);
+        bool created = false;
+        if (!li) {
+            LibraryItem n;
+            n.id = g.id;
+            n.type = ObjType::Game;
+            li = &items_.emplace(g.id, std::move(n)).first->second;
+            created = true;
+        }
+        li->type = ObjType::Game;
+        std::string title = sanitizeUtf8(g.title, 80, true);
+        if (title.empty()) title = std::string(tr("Игра", "Game")) + " " + g.id.substr(5, 4);
+        li->title = title;
+        li->author = sanitizeUtf8(g.author, 48, true);
+        li->version = sanitizeUtf8(g.version, 24, true);
+        li->sizeBytes = g.size;
+        li->sizeKnown = g.sizeKnown;
+        li->available = true;
+        li->pending = false;
+        li->unavailableReason.clear();
+        if (created) li->iconState = 0;
+        return true;
+    };
+    auto mergeHomebrew = [&](const DiscoveredHomebrew &h) -> bool {
+        if (!isValidHomebrewPath(h.path)) return false;
+        std::string id = "hb:" + h.path;
+        if (!scan_.seen.insert(id).second) return false;
+        LibraryItem *li = item(id);
+        bool created = false;
+        if (!li) {
+            LibraryItem n;
+            n.id = id;
+            n.type = ObjType::Homebrew;
+            li = &items_.emplace(id, std::move(n)).first->second;
+            created = true;
+        }
+        li->type = ObjType::Homebrew;
+        li->path = h.path;
+        std::string title = sanitizeUtf8(h.title, 80, true);
+        if (title.empty()) title = "Homebrew";
+        li->title = title;
+        li->author = sanitizeUtf8(h.author, 48, true);
+        li->version = sanitizeUtf8(h.version, 24, true);
+        li->sizeBytes = h.size;
+        li->sizeKnown = h.sizeKnown;
+        li->available = true;
+        li->pending = false;
+        li->unavailableReason.clear();
+        if (created) li->iconState = h.hasIcon ? 0 : 3;
+        return true;
+    };
+
+    bool changed = false;
+    if (!scan_.gamesDone) {
+        DiscoveredGame g;
+        std::string gerr;
+        ScanStepStatus st = platform_.scanGamesNext(g, gerr);
+        if (st == ScanStepStatus::Item) {
+            if (mergeGame(g)) {
+                ++scan_.gamesFound;
+                changed = true;
             }
-            scan_.gameTurn = !scan_.gameTurn;
-            scan_.done++;
+            ++scan_.done;
+        } else if (st == ScanStepStatus::Done) {
+            scan_.gamesDone = true;
             changed = true;
+            LOG_INFO("scan: games done ok=%d found=%d", scan_.gamesOk ? 1 : 0, scan_.gamesFound);
+        } else if (st == ScanStepStatus::Error) {
+            scan_.gamesDone = true;
+            scan_.gamesOk = false;
+            if (!gerr.empty()) scan_.gameErr = sanitizeUtf8(gerr, 160, true);
+            changed = true;
+            LOG_WARN("scan: games error: %s", scan_.gameErr.c_str());
         }
-        if (changed) {
-            rebuildVisible();
-            dirty_ = true;
-        }
-        if (scan_.gameIdx >= scan_.games.size() && scan_.hbIdx >= scan_.hb.size()) finishScan();
     }
+    if (!scan_.hbDone) {
+        for (int i = 0; i < 12 && !scan_.hbDone; ++i) {
+            DiscoveredHomebrew h;
+            std::string herr;
+            ScanStepStatus st = platform_.scanHomebrewNext(h, herr);
+            if (st == ScanStepStatus::Item) {
+                if (mergeHomebrew(h)) {
+                    ++scan_.hbFound;
+                    changed = true;
+                }
+                ++scan_.done;
+            } else if (st == ScanStepStatus::Done) {
+                scan_.hbDone = true;
+                changed = true;
+                LOG_INFO("scan: homebrew done ok=%d found=%d", scan_.hbOk ? 1 : 0, scan_.hbFound);
+                break;
+            } else if (st == ScanStepStatus::Error) {
+                scan_.hbDone = true;
+                scan_.hbOk = false;
+                if (!herr.empty()) scan_.hbErr = sanitizeUtf8(herr, 160, true);
+                changed = true;
+                LOG_WARN("scan: homebrew error: %s", scan_.hbErr.c_str());
+                break;
+            } else {
+                // Working: small chunk processed without an item. Yield after
+                // one chunk so input and rendering stay responsive.
+                if (i >= 1) break;
+            }
+        }
+    }
+
+    scan_.timer += dt;
+    if (changed) {
+        rebuildVisible();
+        if (scan_.done <= 2 || (scan_.done % 8) == 0 || (scan_.gamesDone && scan_.hbDone)) {
+            dirty_ = true;
+            scan_.timer = 0.0f;
+        }
+    }
+    if (scan_.timer >= 1.0f) {
+        scan_.timer = 0.0f;
+        dirty_ = true; // keep the scanning indicator alive during long steps
+    }
+    if (scan_.gamesDone && scan_.hbDone) finishScan();
 }
 
 void App::finishScan() {
@@ -650,36 +685,55 @@ void App::finishScan() {
     scan_.active = false;
     scan_.stage = 0;
     scan_.seen.clear();
-    scan_.games.clear();
-    scan_.games.shrink_to_fit();
-    scan_.hb.clear();
-    scan_.hb.shrink_to_fit();
     dirty_ = true;
 }
 
 void App::updateIcons(float dt) {
     (void)dt;
+    if (scan_.active) return; // keep the scan cooperative; decode afterwards
     if (iconCooldown_ > 0) {
         --iconCooldown_;
         return;
     }
-    for (auto &kv : items_) {
-        LibraryItem &li = kv.second;
-        if (li.type == ObjType::Widget || !li.available || li.iconState != 0) continue;
+    std::vector<std::string> needed;
+    auto add = [&](const std::string &id) {
+        if (id.empty()) return;
+        if (std::find(needed.begin(), needed.end(), id) == needed.end()) needed.push_back(id);
+    };
+    if (!config_.desktops.empty()) {
+        const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+        const Desktop &d = config_.desktops[static_cast<size_t>(di)];
+        for (const Card &card : d.cards) add(card.itemId);
+    }
+    if (screen_ == Screen::Library) {
+        // The grid is 3 columns; only nearby rows are visible in the viewport.
+        const int firstRow = std::max(0, static_cast<int>(std::floor(libScrollRow_)));
+        const int lastRow = firstRow + 4;
+        for (int row = firstRow; row <= lastRow; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                const size_t idx = static_cast<size_t>(row * 3 + col);
+                if (idx < visible_.size()) add(visible_[idx]);
+            }
+        }
+        add(libSelectedId_);
+    }
+    for (const std::string &id : needed) {
+        LibraryItem *li = item(id);
+        if (!li || li->type == ObjType::Widget || !li->available || li->iconState != 0) continue;
         Image icon;
         bool ok = false;
-        if (li.type == ObjType::Game) {
-            ok = platform_.loadGameIcon(li.id, icon);
-        } else if (li.type == ObjType::Homebrew) {
-            ok = platform_.loadHomebrewIcon(li.path, icon);
+        if (li->type == ObjType::Game) {
+            ok = platform_.loadGameIcon(li->id, icon);
+        } else if (li->type == ObjType::Homebrew) {
+            ok = platform_.loadHomebrewIcon(li->path, icon);
         }
         if (ok && icon.valid()) {
-            li.icon = std::move(icon);
-            li.iconState = 2;
+            li->icon = std::move(icon);
+            li->iconState = 2;
         } else {
-            li.iconState = 3;
+            li->iconState = 3;
         }
-        iconCooldown_ = 2;
+        iconCooldown_ = 0;
         dirty_ = true;
         return;
     }

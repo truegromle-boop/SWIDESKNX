@@ -72,6 +72,8 @@ public:
     void blendPixel(int x, int y, RGBA c);
     void blendPixelCoverage(int x, int y, RGBA c, float cov);
     void blendSpan(int x0, int x1, int y, RGBA c);
+    // Anti-aliased horizontal span [xl, xr) on row y (fast full-row fill for the interior).
+    void fillSpanAA(float xl, float xr, int y, RGBA c);
 
     void fillRect(float x, float y, float w, float h, RGBA c);
     void fillRoundRect(float x, float y, float w, float h, float r, RGBA c);
@@ -120,6 +122,25 @@ public:
     // Blits another canvas with straight-alpha source-over (keeps its alpha).
     void blit(const Canvas &other, float x, float y, float opacity = 1.0f);
 };
+
+// Horizontal extent of a rounded rectangle at vertical sample fy.
+// Returns false when the sample is outside the rectangle.
+inline bool roundedRowExtent(float x, float y, float w, float h, float r, float fy, float &xl, float &xr) {
+    if (w <= 0.0f || h <= 0.0f || fy <= y || fy >= y + h) return false;
+    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    const float cx = x + w * 0.5f;
+    float half = w * 0.5f;
+    float dy = 0.0f;
+    if (fy < y + r) dy = (y + r) - fy;
+    else if (fy > y + h - r) dy = fy - (y + h - r);
+    if (dy > 0.0f) {
+        if (dy >= r) return false;
+        half = (w * 0.5f - r) + std::sqrt(std::max(0.0f, r * r - dy * dy));
+    }
+    xl = cx - half;
+    xr = cx + half;
+    return xr > xl;
+}
 
 // Exposed SDF helpers (used by icons and custom shapes).
 inline float sdRoundBox(float px, float py, float cx, float cy, float halfW, float halfH, float r) {

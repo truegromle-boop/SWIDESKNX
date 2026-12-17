@@ -211,6 +211,8 @@ corrupt-config recovery. `hostbuild/` is git-ignored.
 - **stb_image / stb_truetype** (Sean Barrett et al.) — public domain / MIT;
   licence text is in the respective headers under `vendor/`.
 - **nlohmann/json** (Niels Lohmann) — MIT; licence text is in `vendor/json.hpp`.
+- **NroScanner** (`include/desknx/NroScanner.hpp`) — adapted from
+  [Transwitch](https://github.com/moroskinbiba-crypto/Transwitch) (MIT).
 
 ## Known limitations
 

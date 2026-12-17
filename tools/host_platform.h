@@ -28,8 +28,10 @@ public:
     bool saveConfigFile(const std::string &data, bool rotateBackup) override;
     void quarantineCorruptConfig() override;
 
-    bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) override;
-    bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) override;
+    bool scanGamesBegin(bool forceRefresh, std::string &error) override;
+    ScanStepStatus scanGamesNext(DiscoveredGame &out, std::string &error) override;
+    bool scanHomebrewBegin(bool forceRefresh, std::string &error) override;
+    ScanStepStatus scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) override;
     bool loadGameIcon(const std::string &gameId, Image &out) override;
     bool loadHomebrewIcon(const std::string &path, Image &out) override;
 
@@ -60,4 +62,10 @@ private:
     std::string lang_ = "ru";
     bool unknownInfo_ = false;
     std::deque<std::string> kbQueue_;
+    std::deque<DiscoveredGame> scanGameQueue_;
+    std::deque<DiscoveredHomebrew> scanHbQueue_;
+    std::string scanGameError_;
+    std::string scanHbError_;
+    bool scanGameErrorState_ = false;
+    bool scanHbErrorState_ = false;
 };

@@ -34,16 +34,16 @@ bool presentCanvas(Framebuffer &fb, const Canvas &canvas) {
         }
         return false;
     }
-    if (stride == 0) stride = static_cast<u32>(canvas.w);
-    const size_t copyW = std::min<size_t>(static_cast<size_t>(canvas.w), static_cast<size_t>(stride));
-    if (copyW > 0) {
-        uint8_t *dst = static_cast<uint8_t *>(base);
-        const uint8_t *src = reinterpret_cast<const uint8_t *>(canvas.px.data());
-        const size_t canvasRowBytes = static_cast<size_t>(canvas.w) * sizeof(RGBA);
-        const size_t fbRowBytes = static_cast<size_t>(stride) * 4u;
+    if (stride == 0) stride = static_cast<u32>(canvas.w) * 4u;
+    uint8_t *dst = static_cast<uint8_t *>(base);
+    const uint8_t *src = reinterpret_cast<const uint8_t *>(canvas.px.data());
+    const size_t canvasRowBytes = static_cast<size_t>(canvas.w) * sizeof(RGBA);
+    const size_t fbRowBytes = static_cast<size_t>(stride); // stride is bytes per row
+    const size_t copyBytes = std::min(canvasRowBytes, fbRowBytes);
+    if (copyBytes > 0) {
         for (int y = 0; y < canvas.h; ++y) {
             std::memcpy(dst + static_cast<size_t>(y) * fbRowBytes, src + static_cast<size_t>(y) * canvasRowBytes,
-                        copyW * 4u);
+                        copyBytes);
         }
     }
     framebufferEnd(&fb);
@@ -111,6 +111,9 @@ int main(int argc, char **argv) {
 
     LOG_INFO("main: entering loop");
     bool appletAlive = true;
+    u64 perfWindowStart = armGetSystemTick();
+    u64 perfSum = 0, perfMax = 0;
+    u32 perfFrames = 0;
     while ((appletAlive = appletMainLoop()) && !app.quitRequested()) {
         const u64 nowTick = armGetSystemTick();
         float dt = 1.0f / 60.0f;
@@ -120,12 +123,26 @@ int main(int argc, char **argv) {
         }
         haveLast = true;
         lastTick = nowTick;
+        const u64 frameStart = nowTick;
 
         RawInput input = platform->pollInput();
         const bool redrawn = app.frame(canvas, input, dt);
         if (redrawn) presentCanvas(fb, canvas);
         if (app.quitRequested()) break;
         if (!redrawn) svcSleepThread(2000000ull);
+        const u64 frameDur = armGetSystemTick() - frameStart;
+        ++perfFrames;
+        perfSum += frameDur;
+        if (frameDur > perfMax) perfMax = frameDur;
+        if (nowTick - perfWindowStart >= tickFreq * 2ull && perfFrames > 0) {
+            LOG_INFO("main: perf frames=%u avg_ms=%.1f max_ms=%.1f", static_cast<unsigned>(perfFrames),
+                     static_cast<double>(perfSum) / static_cast<double>(perfFrames) * 1000.0 / static_cast<double>(tickFreq),
+                     static_cast<double>(perfMax) * 1000.0 / static_cast<double>(tickFreq));
+            perfWindowStart = nowTick;
+            perfSum = 0;
+            perfMax = 0;
+            perfFrames = 0;
+        }
     }
 
     LOG_INFO("main: loop exited (appletAlive=%d quitRequested=%d)", appletAlive ? 1 : 0,

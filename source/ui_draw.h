@@ -31,23 +31,18 @@ inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, R
     if (w <= 0.0f || h <= 0.0f) return;
     if (top.a == 0 && bottom.a == 0) return;
     r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
-    const float cx = x + w * 0.5f, cy = y + h * 0.5f, hw = w * 0.5f, hh = h * 0.5f;
     const float y0 = y + t0 * h, y1 = y + t1 * h;
     const float span = std::max(1.0f, y1 - y0);
-    int x0 = std::max(0, static_cast<int>(std::floor(x - 1.0f)));
-    int yA = std::max(0, static_cast<int>(std::floor(y - 1.0f)));
-    int x1 = std::min(c.w, static_cast<int>(std::ceil(x + w + 1.0f)));
-    int yB = std::min(c.h, static_cast<int>(std::ceil(y + h + 1.0f)));
+    int yA = std::max(0, static_cast<int>(std::floor(y)));
+    int yB = std::min(c.h, static_cast<int>(std::ceil(y + h)));
     for (int yy = yA; yy < yB; ++yy) {
-        float fy = static_cast<float>(yy) + 0.5f;
+        const float fy = static_cast<float>(yy) + 0.5f;
+        float xl = 0.0f, xr = 0.0f;
+        if (!roundedRowExtent(x, y, w, h, r, fy, xl, xr)) continue;
         float t = clamp01((fy - y0) / span);
         RGBA col = mixc(top, bottom, t);
         if (col.a == 0) continue;
-        for (int xx = x0; xx < x1; ++xx) {
-            float fx = static_cast<float>(xx) + 0.5f;
-            float cov = 0.5f - sdRoundBox(fx, fy, cx, cy, hw, hh, r);
-            if (cov > 0.0f) c.blendPixelCoverage(xx, yy, col, cov);
-        }
+        c.fillSpanAA(xl, xr, yy, col);
     }
 }
 

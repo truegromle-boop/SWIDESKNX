@@ -115,7 +115,10 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
     const int n = static_cast<int>(visible_.size());
     if (n <= 0) return;
 
-    Canvas tmp(static_cast<int>(kGridW), static_cast<int>(kGridH));
+    Canvas &tmp = libGridScratch_;
+    if (tmp.w != static_cast<int>(kGridW) || tmp.h != static_cast<int>(kGridH)) {
+        tmp.resize(static_cast<int>(kGridW), static_cast<int>(kGridH));
+    }
     tmp.clear(RGBA{0, 0, 0, 0});
     const int gridFocused = (libFocus_ == LibFocus::Grid) ? 1 : 0;
     const float scrollRows = libScrollRow_;

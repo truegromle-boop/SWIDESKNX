@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct RectF {
@@ -86,15 +87,14 @@ struct Toast {
 struct ScanState {
     bool active = false;
     bool manual = false;
-    int stage = 0; // 1 = settle frame, 3 = merging
+    int stage = 0; // 1 = settle frame, 2 = incremental scan
     float timer = 0.0f;
-    std::vector<DiscoveredGame> games;
-    std::vector<DiscoveredHomebrew> hb;
-    size_t gameIdx = 0, hbIdx = 0;
-    bool gameTurn = true;
     int total = 0;
     int done = 0;
+    int gamesFound = 0, hbFound = 0;
     bool gamesOk = false, hbOk = false;
+    bool gamesBegun = false, hbBegun = false;
+    bool gamesDone = false, hbDone = false;
     // Localized error strings supplied by the platform.
     std::string gameErr, hbErr;
     std::set<std::string> seen;
@@ -184,6 +184,14 @@ private:
     std::string wpFrom_ = "aurora";
     std::string wpTo_ = "aurora";
     float wpFade_ = 1.0f;
+    Canvas bgCache_;
+    std::string bgCacheKey_;
+    bool bgCacheValid_ = false;
+    Canvas topbarCache_;
+    std::string topbarCacheKey_;
+    bool topbarCacheValid_ = false;
+    Canvas libGridScratch_;
+    std::unordered_map<std::string, Canvas> widgetSprites_;
 
     // ----- overlays -----
     MenuState menu_;
@@ -342,6 +350,8 @@ private:
     void render(Canvas &canvas);
     void drawBackground(Canvas &c);
     void drawTopBar(Canvas &c);
+    void drawTopBarCached(Canvas &c);
+    void addTopBarHits();
     void drawDock(Canvas &c);
     void drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right);
     void drawToast(Canvas &c);
@@ -361,6 +371,8 @@ private:
     RectF cellRect(int col, int row, int w, int h) const;
     RectF cardScreenRect(const Card &card, float grow = 0.0f) const;
     void drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r, float opacity, bool focused, bool held, bool invalid);
+    void drawWidgetCardVisual(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float opacity, bool focused, bool held, bool invalid);
+    std::string widgetSpriteKey(const Card &card, const LibraryItem *it, const RectF &r, bool focused) const;
     void drawCardCover(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float radius, float opacity, bool compact);
     void drawFallbackCover(Canvas &c, const Card &card, const RectF &r, float radius, float opacity, bool compact);
     void drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const RectF &r, float opacity);

@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "log.h"
 #include "model.h"
+#include "../include/desknx/NroScanner.hpp"
 
 #include "../vendor/stb_image.h"
 
@@ -18,10 +19,13 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <dirent.h>
@@ -32,6 +36,12 @@
 namespace {
 
 constexpr const char *kConfigDir = "sdmc:/switch/DeskNX";
+constexpr const char *kCacheDir = "sdmc:/switch/DeskNX/cache";
+constexpr const char *kCacheIconsDir = "sdmc:/switch/DeskNX/cache/icons";
+constexpr const char *kGamesCachePath = "sdmc:/switch/DeskNX/cache/games.tsv";
+constexpr const char *kGamesCacheTmp = "sdmc:/switch/DeskNX/cache/games.tmp";
+constexpr const char *kNroCachePath = "sdmc:/switch/DeskNX/cache/nro-metadata.tsv";
+constexpr const char *kNroCacheTmp = "sdmc:/switch/DeskNX/cache/nro-metadata.tmp";
 constexpr const char *kMainConfig = "config.json";
 constexpr const char *kBackupConfig = "config.json.bak";
 constexpr const char *kCorruptConfig = "config.json.corrupt";
@@ -58,6 +68,62 @@ bool ensureConfigDir() {
     if (!pathIsDirectory("sdmc:/switch")) mkdir("sdmc:/switch", 0777);
     if (mkdir(kConfigDir, 0777) == 0) return true;
     return errno == EEXIST && pathIsDirectory(kConfigDir);
+}
+
+bool readWholeFile(const std::string &path, std::string &out);
+bool decodeJpegImage(const unsigned char *data, int len, Image &out);
+
+void ensureCacheDirs() {
+    ensureConfigDir();
+    if (!pathIsDirectory(kCacheDir)) mkdir(kCacheDir, 0777);
+    if (!pathIsDirectory(kCacheIconsDir)) mkdir(kCacheIconsDir, 0777);
+}
+
+std::string tsvClean(const std::string &s) {
+    std::string r = s;
+    for (char &c : r) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    return r;
+}
+
+std::vector<std::string> splitTabs(const std::string &line) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= line.size()) {
+        size_t end = line.find('\t', start);
+        if (end == std::string::npos) end = line.size();
+        out.push_back(line.substr(start, end - start));
+        if (end == line.size()) break;
+        start = end + 1;
+    }
+    return out;
+}
+
+std::string iconCachePath(const std::string &hexId) { return std::string(kCacheIconsDir) + "/" + hexId + ".jpg"; }
+
+bool saveCachedIcon(const std::string &hexId, const unsigned char *data, size_t len) {
+    if (!data || len < 4 || len > kMaxIconBytes) return false;
+    if (data[0] != 0xFF || data[1] != 0xD8) return false; // not a JPEG
+    ensureCacheDirs();
+    FILE *f = std::fopen(iconCachePath(hexId).c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(data, 1, len, f) == len;
+    if (ok) ok = std::fflush(f) == 0;
+    if (std::fclose(f) != 0) ok = false;
+    return ok;
+}
+
+bool readCachedIcon(const std::string &hexId, Image &out) {
+    std::string bytes;
+    if (!readWholeFile(iconCachePath(hexId), bytes) || bytes.empty() || bytes.size() > kMaxIconBytes) return false;
+    return decodeJpegImage(reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()), out);
+}
+
+u64 ticksToMs(u64 ticks) {
+    const u64 freq = armGetSystemTickFreq();
+    if (freq == 0) return 0;
+    return static_cast<u64>((static_cast<unsigned long long>(ticks) * 1000ull) / freq);
 }
 
 bool readWholeFile(const std::string &path, std::string &out) {
@@ -205,6 +271,18 @@ bool decodeJpegImage(const unsigned char *data, int len, Image &out) {
     return out.valid();
 }
 
+Result fetchControlData(u64 id, NsApplicationControlData *ctl, u64 &actual) {
+    actual = 0;
+    if (hosversionAtLeast(19, 0, 0)) {
+        u32 unk = 0;
+        Result rc = nsGetApplicationControlData2(NsApplicationControlSource_Storage, id, ctl,
+                                                 sizeof(NsApplicationControlData), 0xFF, 0, &actual, &unk);
+        if (R_SUCCEEDED(rc)) return rc;
+    }
+    return nsGetApplicationControlData(NsApplicationControlSource_Storage, id, ctl, sizeof(NsApplicationControlData),
+                                       &actual);
+}
+
 struct NroMeta {
     std::string title;
     std::string author;
@@ -263,26 +341,6 @@ void readNroMeta(const std::string &path, u64 fileSize, const std::string &lang,
         out.iconSize = asset.icon.size;
     }
     std::fclose(f);
-}
-
-void scanNroDir(const std::string &dir, int depth, std::vector<std::string> &paths) {
-    DIR *d = opendir(dir.c_str());
-    if (!d) return;
-    while (dirent *e = readdir(d)) {
-        const char *name = e->d_name;
-        if (!name || name[0] == '\0' || name[0] == '.') continue;
-        std::string full = dir;
-        if (!full.empty() && full.back() != '/') full += "/";
-        full += name;
-        struct stat st {};
-        if (stat(full.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
-            if (depth > 0 && paths.size() < kMaxNroEntries * 4) scanNroDir(full, depth - 1, paths);
-        } else if (S_ISREG(st.st_mode) && endsWithNro(name) && !isOwnNroName(name)) {
-            if (paths.size() < kMaxNroEntries * 2) paths.push_back(full);
-        }
-    }
-    closedir(d);
 }
 
 // Smallest legal controller count is 0; each physical controller adds one.
@@ -470,6 +528,33 @@ public:
                 if (R_SUCCEEDED(psmGetChargerType(&ct))) si.charging = (ct != PsmChargerType_Unconnected);
             }
         }
+        // Joy-Con battery levels (Horizon reports 0..4, not an exact percent).
+        {
+            auto assignJoy = [](JoyConPower &dst, const HidPowerInfo &info) {
+                dst.connected = true;
+                dst.batteryLevel = static_cast<int>(std::min<u32>(info.battery_level, 4u));
+                dst.charging = info.is_charging;
+            };
+            auto inspectJoy = [&](HidNpadIdType id) {
+                const u32 device = hidGetNpadDeviceType(id);
+                const bool left = (device & (HidDeviceTypeBits_JoyLeft | HidDeviceTypeBits_HandheldLeft)) != 0;
+                const bool right = (device & (HidDeviceTypeBits_JoyRight | HidDeviceTypeBits_HandheldRight)) != 0;
+                if (!left && !right) return;
+                if (left && right) {
+                    HidPowerInfo li {}, ri {};
+                    hidGetNpadPowerInfoSplit(id, &li, &ri);
+                    if (!si.joyconLeft.connected) assignJoy(si.joyconLeft, li);
+                    if (!si.joyconRight.connected) assignJoy(si.joyconRight, ri);
+                    return;
+                }
+                HidPowerInfo info {};
+                hidGetNpadPowerInfoSingle(id, &info);
+                if (left && !si.joyconLeft.connected) assignJoy(si.joyconLeft, info);
+                if (right && !si.joyconRight.connected) assignJoy(si.joyconRight, info);
+            };
+            inspectJoy(HidNpadIdType_Handheld);
+            for (int i = 0; i < 8; ++i) inspectJoy(static_cast<HidNpadIdType>(i));
+        }
 
         // Network.
         if (nifmOk_) {
@@ -482,6 +567,7 @@ public:
             if (R_SUCCEEDED(nifmGetInternetConnectionStatus(&type, &strength, &status))) {
                 any = true;
                 si.netConnected = (status == NifmInternetConnectionStatus_Connected);
+                si.netType = (type == NifmInternetConnectionType_WiFi) ? 1 : (type == NifmInternetConnectionType_Ethernet ? 2 : 0);
                 si.wifiStrength = si.netConnected ? static_cast<int>(std::min<u32>(strength, 3u)) : 0;
                 if (si.netConnected) {
                     u32 ip = 0;
@@ -526,39 +612,68 @@ public:
             std::vector<std::string> names;
             int count = 0;
             bool handheldSeen = false;
+            auto addPower = [&](const std::string &name, u32 level, bool charging) {
+                ControllerPower cp;
+                cp.name = name;
+                cp.batteryLevel = level <= 4u ? static_cast<int>(level) : -1;
+                cp.charging = charging;
+                if (si.controllerPower.size() < 8) si.controllerPower.push_back(std::move(cp));
+            };
             for (int id = static_cast<int>(HidNpadIdType_No1); id <= static_cast<int>(HidNpadIdType_No8); ++id) {
                 const u32 styles = hidGetNpadStyleSet(static_cast<HidNpadIdType>(id));
                 if (!styles) continue;
                 if (styles & HidNpadStyleTag_NpadFullKey) {
                     names.push_back("Pro Controller");
                     count += 1;
+                    HidPowerInfo pi {};
+                    hidGetNpadPowerInfoSingle(static_cast<HidNpadIdType>(id), &pi);
+                    addPower("Pro Controller", pi.battery_level, pi.is_charging);
                 }
                 if (styles & HidNpadStyleTag_NpadHandheld) {
                     handheldSeen = true;
                     names.push_back("Joy-Con (L) + Joy-Con (R)");
                     count += 2;
+                    HidPowerInfo li {}, ri {};
+                    hidGetNpadPowerInfoSplit(static_cast<HidNpadIdType>(id), &li, &ri);
+                    addPower("Joy-Con (L)", li.battery_level, li.is_charging);
+                    addPower("Joy-Con (R)", ri.battery_level, ri.is_charging);
                 }
                 if (styles & HidNpadStyleTag_NpadJoyDual) {
                     names.push_back("Joy-Con (L) + Joy-Con (R)");
                     count += 2;
+                    HidPowerInfo li {}, ri {};
+                    hidGetNpadPowerInfoSplit(static_cast<HidNpadIdType>(id), &li, &ri);
+                    addPower("Joy-Con (L)", li.battery_level, li.is_charging);
+                    addPower("Joy-Con (R)", ri.battery_level, ri.is_charging);
                 }
                 if (styles & HidNpadStyleTag_NpadJoyLeft) {
                     names.push_back("Joy-Con (L)");
                     count += 1;
+                    HidPowerInfo pi {};
+                    hidGetNpadPowerInfoSingle(static_cast<HidNpadIdType>(id), &pi);
+                    addPower("Joy-Con (L)", pi.battery_level, pi.is_charging);
                 }
                 if (styles & HidNpadStyleTag_NpadJoyRight) {
                     names.push_back("Joy-Con (R)");
                     count += 1;
+                    HidPowerInfo pi {};
+                    hidGetNpadPowerInfoSingle(static_cast<HidNpadIdType>(id), &pi);
+                    addPower("Joy-Con (R)", pi.battery_level, pi.is_charging);
                 }
                 if (styles & HidNpadStyleTag_NpadGc) {
                     names.push_back("GameCube Controller");
                     count += 1;
+                    addPower("GameCube Controller", 5u, false);
                 }
             }
             const u32 hh = hidGetNpadStyleSet(HidNpadIdType_Handheld);
             if (!handheldSeen && (hh & HidNpadStyleTag_NpadHandheld)) {
                 names.push_back("Joy-Con (L) + Joy-Con (R)");
                 count += 2;
+                HidPowerInfo li {}, ri {};
+                hidGetNpadPowerInfoSplit(HidNpadIdType_Handheld, &li, &ri);
+                addPower("Joy-Con (L)", li.battery_level, li.is_charging);
+                addPower("Joy-Con (R)", ri.battery_level, ri.is_charging);
             }
             si.controllersKnown = true;
             si.controllerCount = count;
@@ -681,16 +796,32 @@ public:
         logLine("corrupt config quarantined");
     }
 
-    bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) override {
+    bool scanGamesBegin(bool forceRefresh, std::string &error) override {
         error.clear();
-        out.clear();
-        LOG_INFO("scanGames: begin");
+        gameIds_.clear();
+        gameIdx_ = 0;
+        gameForce_ = forceRefresh;
+        gameCacheDirty_ = false;
+        gameFailures_ = 0;
+        gameCacheHits_ = 0;
+        gameTicksStart_ = armGetSystemTick();
+        gameTicksCtl_ = 0;
+        gameTicksOcc_ = 0;
+        LOG_INFO("scanGames: begin force=%d", forceRefresh ? 1 : 0);
         if (!nsOk_) {
             error = tr("Служба приложений недоступна", "Application service unavailable");
             LOG_WARN("scanGames: ns service unavailable");
             return false;
         }
-        std::vector<u64> ids;
+        loadGameCache();
+        if (!gameCtl_) {
+            gameCtl_.reset(new (std::nothrow) NsApplicationControlData());
+            if (!gameCtl_) {
+                error = tr("Недостаточно памяти для списка игр", "Not enough memory for the game list");
+                LOG_ERROR("scanGames: out of memory for control data");
+                return false;
+            }
+        }
         NsApplicationRecord records[32] {};
         s32 offset = 0;
         for (int guard = 0; guard < 128; ++guard) {
@@ -702,7 +833,7 @@ public:
                     std::snprintf(code, sizeof(code), "0x%X", rc);
                     error = (language_ == "ru" ? "Не удалось получить список игр (" : "Could not read the game list (") +
                             std::string(code) + ")";
-                    logLine(std::string("scanGames list failed rc=") + code);
+                    LOG_WARN("scanGames: list failed rc=%s", code);
                     return false;
                 }
                 break;
@@ -711,62 +842,111 @@ public:
             for (s32 i = 0; i < got; ++i) {
                 const u64 id = records[i].application_id;
                 if (id == 0) continue;
-                if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+                if (std::find(gameIds_.begin(), gameIds_.end(), id) == gameIds_.end()) gameIds_.push_back(id);
             }
             offset += got;
             if (got < 32) break;
         }
-
-        std::unique_ptr<NsApplicationControlData> ctl(new (std::nothrow) NsApplicationControlData());
-        if (!ctl) {
-            error = tr("Недостаточно памяти для списка игр", "Not enough memory for the game list");
-            LOG_ERROR("scanGames: out of memory for control data");
-            return false;
-        }
-        LOG_INFO("scanGames: listed=%zu", ids.size());
-        size_t ctlFailed = 0;
-        for (u64 id : ids) {
-            DiscoveredGame g;
-            g.id = "game:" + hexTitleId(id);
-            std::memset(ctl.get(), 0, sizeof(NsApplicationControlData));
-            u64 actual = 0;
-            Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, id, ctl.get(),
-                                                    sizeof(NsApplicationControlData), &actual);
-            if (R_FAILED(rc) && ctlFailed < 3) {
-                ++ctlFailed;
-                logWriteResult(LogLevel::Warn, ("scanGames: control data " + hexTitleId(id)).c_str(), rc);
-            }
-            if (R_SUCCEEDED(rc)) {
-                std::string title, author;
-                if (pickNacpText(ctl->nacp, language_, title, author)) {
-                    g.title = title;
-                    g.author = author;
-                }
-                g.version = boundedField(ctl->nacp.display_version, sizeof(ctl->nacp.display_version));
-                NsApplicationOccupiedSize occ {};
-                if (R_SUCCEEDED(nsCalculateApplicationOccupiedSize(id, &occ))) {
-                    u64 best = 0;
-                    for (size_t off = 0; off + sizeof(u64) <= sizeof(occ.unk_x0); off += sizeof(u64)) {
-                        u64 cand = 0;
-                        std::memcpy(&cand, &occ.unk_x0[off], sizeof(cand));
-                        if (cand > best && cand < (1ull << 40)) best = cand;
-                    }
-                    if (best > 0) {
-                        g.size = best;
-                        g.sizeKnown = true;
-                    }
-                }
-            }
-            out.push_back(std::move(g));
-        }
-        LOG_INFO("scanGames: done found=%zu", out.size());
+        LOG_INFO("scanGames: listed=%zu cache=%zu", gameIds_.size(), gameCache_.size());
         return true;
     }
 
-    bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) override {
+    ScanStepStatus scanGamesNext(DiscoveredGame &out, std::string &error) override {
         error.clear();
-        out.clear();
-        LOG_INFO("scanHomebrew: begin");
+        if (!nsOk_ || !gameCtl_) return ScanStepStatus::Error;
+        if (gameIdx_ >= gameIds_.size()) {
+            if (gameCacheDirty_) {
+                writeGameCache();
+                gameCacheDirty_ = false;
+            }
+            LOG_INFO("scanGames: done listed=%zu cacheHits=%zu failed=%zu ctl_ms=%llu occ_ms=%llu total_ms=%llu",
+                     gameIds_.size(), gameCacheHits_, gameFailures_,
+                     static_cast<unsigned long long>(ticksToMs(gameTicksCtl_)),
+                     static_cast<unsigned long long>(ticksToMs(gameTicksOcc_)),
+                     static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - gameTicksStart_)));
+            return ScanStepStatus::Done;
+        }
+        const u64 id = gameIds_[gameIdx_++];
+        const std::string key = hexTitleId(id);
+        DiscoveredGame g;
+        g.id = "game:" + key;
+        auto cit = gameCache_.find(key);
+        if (!gameForce_ && cit != gameCache_.end()) {
+            g.title = cit->second.title;
+            g.author = cit->second.author;
+            g.version = cit->second.version;
+            g.size = cit->second.size;
+            g.sizeKnown = cit->second.sizeKnown;
+            ++gameCacheHits_;
+            out = std::move(g);
+            return ScanStepStatus::Item;
+        }
+        std::memset(gameCtl_.get(), 0, sizeof(NsApplicationControlData));
+        u64 actual = 0;
+        const u64 t0 = armGetSystemTick();
+        const Result rc = fetchControlData(id, gameCtl_.get(), actual);
+        gameTicksCtl_ += armGetSystemTick() - t0;
+        const bool metadataOk = R_SUCCEEDED(rc);
+        if (metadataOk) {
+            std::string title, author;
+            if (pickNacpText(gameCtl_->nacp, language_, title, author)) {
+                g.title = title;
+                g.author = author;
+            }
+            g.version = boundedField(gameCtl_->nacp.display_version, sizeof(gameCtl_->nacp.display_version));
+            const u64 iconStart = offsetof(NsApplicationControlData, icon);
+            if (actual > iconStart) {
+                u64 len = actual - iconStart;
+                if (len > sizeof(gameCtl_->icon)) len = sizeof(gameCtl_->icon);
+                if (len <= kMaxIconBytes) saveCachedIcon(key, gameCtl_->icon, static_cast<size_t>(len));
+            }
+        } else {
+            ++gameFailures_;
+            if (gameFailures_ <= 3) logWriteResult(LogLevel::Warn, ("scanGames: control data " + key).c_str(), rc);
+        }
+        NsApplicationOccupiedSize occ {};
+        const u64 t1 = armGetSystemTick();
+        const Result occRc = nsCalculateApplicationOccupiedSize(id, &occ);
+        gameTicksOcc_ += armGetSystemTick() - t1;
+        if (R_SUCCEEDED(occRc)) {
+            u64 best = 0;
+            for (size_t off = 0; off + sizeof(u64) <= sizeof(occ.unk_x0); off += sizeof(u64)) {
+                u64 cand = 0;
+                std::memcpy(&cand, &occ.unk_x0[off], sizeof(cand));
+                if (cand > best && cand < (1ull << 40)) best = cand;
+            }
+            if (best > 0) {
+                g.size = best;
+                g.sizeKnown = true;
+            }
+        }
+        if (metadataOk) {
+            GameCacheEntry ce;
+            ce.title = g.title;
+            ce.author = g.author;
+            ce.version = g.version;
+            ce.size = g.size;
+            ce.sizeKnown = g.sizeKnown;
+            gameCache_[key] = std::move(ce);
+            gameCacheDirty_ = true;
+        }
+        out = std::move(g);
+        return ScanStepStatus::Item;
+    }
+
+    bool scanHomebrewBegin(bool forceRefresh, std::string &error) override {
+        error.clear();
+        closeNroDir();
+        nroPendingDirs_.clear();
+        nroPendingFiles_.clear();
+        nroPhaseFiles_ = false;
+        nroScanForce_ = forceRefresh;
+        nroCacheDirty_ = false;
+        nroDirPos_ = 0;
+        nroOutCount_ = 0;
+        nroReport_ = {};
+        nroTicksStart_ = armGetSystemTick();
+        LOG_INFO("scanHomebrew: begin force=%d", forceRefresh ? 1 : 0);
         DIR *root = opendir("sdmc:/switch");
         if (!root) {
             error = tr("Не удалось открыть папку sdmc:/switch на SD-карте",
@@ -774,48 +954,195 @@ public:
             LOG_WARN("scanHomebrew: opendir sdmc:/switch failed (errno=%d)", errno);
             return false;
         }
-        closedir(root);
-
-        std::vector<std::string> paths;
-        scanNroDir("sdmc:/switch", 4, paths);
-        std::sort(paths.begin(), paths.end());
-        if (paths.size() > kMaxNroEntries) paths.resize(kMaxNroEntries);
-        LOG_INFO("scanHomebrew: nro paths=%zu", paths.size());
-
-        for (const std::string &path : paths) {
-            struct stat st {};
-            if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
-            const u64 fileSize = static_cast<u64>(st.st_size);
-            NroMeta meta;
-            readNroMeta(path, fileSize, language_, meta);
-            DiscoveredHomebrew h;
-            h.path = path;
-            h.title = meta.title.empty() ? fileStem(path) : meta.title;
-            h.author = meta.author;
-            h.version = meta.version;
-            h.size = fileSize;
-            h.sizeKnown = true;
-            h.hasIcon = meta.hasIcon;
-            out.push_back(std::move(h));
-        }
-        LOG_INFO("scanHomebrew: done found=%zu", out.size());
+        loadNroCache();
+        nroCurDir_ = root;
+        nroCurPath_ = "sdmc:/switch";
+        nroCurDepth_ = 0;
+        nroReport_.rootOpened = true;
+        nroReport_.directoriesVisited = 1;
         return true;
+    }
+
+    ScanStepStatus scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) override {
+        error.clear();
+        if (!nroPhaseFiles_) {
+            int processed = 0;
+            while (processed < 64) {
+                if (!nroCurDir_) {
+                    if (nroPendingDirs_.empty()) {
+                        nroPhaseFiles_ = true;
+                        std::sort(nroPendingFiles_.begin(), nroPendingFiles_.end(),
+                                  [](const NroFileEntry &a, const NroFileEntry &b) { return a.path < b.path; });
+                        LOG_INFO("scanHomebrew: dirs done dirs=%zu entries=%zu nros=%zu truncated=%d ms=%llu",
+                                 nroReport_.directoriesVisited, nroReport_.entriesVisited,
+                                 nroPendingFiles_.size(), nroReport_.complete ? 0 : 1,
+                                 static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - nroTicksStart_)));
+                        break;
+                    }
+                    PendingDir next = std::move(nroPendingDirs_.back());
+                    nroPendingDirs_.pop_back();
+                    nroCurDir_ = opendir(next.path.c_str());
+                    if (!nroCurDir_) {
+                        ++nroReport_.inaccessibleDirectories;
+                        nroReport_.complete = false;
+                        continue;
+                    }
+                    nroCurPath_ = std::move(next.path);
+                    nroCurDepth_ = next.depth;
+                    ++nroReport_.directoriesVisited;
+                    continue;
+                }
+                errno = 0;
+                dirent *e = readdir(nroCurDir_);
+                if (!e) {
+                    if (errno != 0) {
+                        nroReport_.complete = false;
+                        if (nroReport_.firstError == 0) nroReport_.firstError = errno;
+                    }
+                    closedir(nroCurDir_);
+                    nroCurDir_ = nullptr;
+                    continue;
+                }
+                ++processed;
+                if (nroReport_.entriesVisited >= desknx::nro_scan::MaxEntries) {
+                    nroReport_.complete = false;
+                    nroReport_.limitReached = true;
+                    break;
+                }
+                ++nroReport_.entriesVisited;
+                const std::string name = e->d_name;
+                if (name.empty() || name == "." || name == ".." || name[0] == '.') continue;
+                if (nroCurDepth_ == 0 && name == "DeskNX") continue;
+                const std::string full = nroCurPath_ + "/" + name;
+                auto type = desknx::nro_scan::classifyEntryType(*e);
+                struct stat st {};
+                bool haveStat = false;
+                if (type == desknx::nro_scan::EntryType::Unknown) {
+                    ++nroReport_.statChecks;
+                    ++nroReport_.fallbackStatChecks;
+                    if (stat(full.c_str(), &st) != 0) {
+                        const int err = errno;
+                        if (err == ENOENT) {
+                            ++nroReport_.changedEntries;
+                        } else {
+                            nroReport_.complete = false;
+                            if (nroReport_.firstError == 0) nroReport_.firstError = err;
+                        }
+                        continue;
+                    }
+                    haveStat = true;
+                    if (S_ISDIR(st.st_mode)) type = desknx::nro_scan::EntryType::Directory;
+                    else if (S_ISREG(st.st_mode)) type = desknx::nro_scan::EntryType::Regular;
+                    else type = desknx::nro_scan::EntryType::Other;
+                    if (type == desknx::nro_scan::EntryType::Regular && desknx::nro_scan::hasNroExtension(name))
+                        ++nroReport_.nroStatChecks;
+                } else {
+                    ++nroReport_.dTypeClassifiedEntries;
+                }
+                if (type == desknx::nro_scan::EntryType::Directory) {
+                    if (nroCurDepth_ >= desknx::nro_scan::MaxDepth) {
+                        ++nroReport_.directoriesBeyondDepth;
+                        nroReport_.complete = false;
+                        continue;
+                    }
+                    if (nroReport_.directoriesVisited + nroPendingDirs_.size() >=
+                        desknx::nro_scan::MaxDirectories) {
+                        nroReport_.complete = false;
+                        nroReport_.limitReached = true;
+                        continue;
+                    }
+                    nroPendingDirs_.push_back(PendingDir{full, nroCurDepth_ + 1});
+                    continue;
+                }
+                if (type != desknx::nro_scan::EntryType::Regular || !desknx::nro_scan::hasNroExtension(name))
+                    continue;
+                if (isOwnNroName(name)) continue;
+                if (!haveStat) {
+                    ++nroReport_.statChecks;
+                    ++nroReport_.nroStatChecks;
+                    if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+                        const int err = errno;
+                        if (err == ENOENT) ++nroReport_.changedEntries;
+                        else if (err != 0) {
+                            nroReport_.complete = false;
+                            if (nroReport_.firstError == 0) nroReport_.firstError = err;
+                        }
+                        continue;
+                    }
+                }
+                if (nroPendingFiles_.size() >= desknx::nro_scan::MaxFiles) {
+                    nroReport_.complete = false;
+                    nroReport_.limitReached = true;
+                    continue;
+                }
+                nroPendingFiles_.push_back(NroFileEntry{full, static_cast<u64>(st.st_size),
+                                                        static_cast<u64>(st.st_mtime)});
+                ++nroReport_.filesFound;
+            }
+            if (!nroPhaseFiles_) return ScanStepStatus::Working;
+        }
+
+        if (nroDirPos_ >= nroPendingFiles_.size()) {
+            if (nroCacheDirty_) {
+                writeNroCache();
+                nroCacheDirty_ = false;
+            }
+            LOG_INFO("scanHomebrew: done found=%zu dirs=%zu entries=%zu truncated=%d ms=%llu", nroOutCount_,
+                     nroReport_.directoriesVisited, nroReport_.entriesVisited, nroReport_.complete ? 0 : 1,
+                     static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - nroTicksStart_)));
+            return ScanStepStatus::Done;
+        }
+
+        const NroFileEntry &f = nroPendingFiles_[nroDirPos_++];
+        DiscoveredHomebrew h;
+        h.path = f.path;
+        h.size = f.size;
+        h.sizeKnown = true;
+        NroCacheEntry ce;
+        bool haveCe = false;
+        auto it = nroCache_.find(f.path);
+        if (!nroScanForce_ && it != nroCache_.end() && it->second.size == f.size && it->second.mtime == f.mtime) {
+            ce = it->second;
+            haveCe = true;
+        }
+        if (!haveCe) {
+            NroMeta meta;
+            readNroMeta(f.path, f.size, language_, meta);
+            ce.title = meta.title;
+            ce.author = meta.author;
+            ce.version = meta.version;
+            ce.hasIcon = meta.hasIcon;
+            ce.size = f.size;
+            ce.mtime = f.mtime;
+            nroCache_[f.path] = ce;
+            nroCacheDirty_ = true;
+        }
+        h.title = ce.title.empty() ? fileStem(f.path) : ce.title;
+        h.author = ce.author;
+        h.version = ce.version;
+        h.hasIcon = ce.hasIcon;
+        ++nroOutCount_;
+        out = std::move(h);
+        return ScanStepStatus::Item;
     }
 
     bool loadGameIcon(const std::string &gameId, Image &out) override {
         u64 id = 0;
-        if (!nsOk_ || !parseGameId(gameId, id) || id == 0) return false;
+        if (!parseGameId(gameId, id) || id == 0) return false;
+        const std::string key = hexTitleId(id);
+        if (readCachedIcon(key, out)) return true;
+        if (!nsOk_) return false;
         std::unique_ptr<NsApplicationControlData> ctl(new (std::nothrow) NsApplicationControlData());
         if (!ctl) return false;
         std::memset(ctl.get(), 0, sizeof(NsApplicationControlData));
         u64 actual = 0;
-        Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, id, ctl.get(),
-                                                sizeof(NsApplicationControlData), &actual);
+        const Result rc = fetchControlData(id, ctl.get(), actual);
         if (R_FAILED(rc)) return false;
         const u64 iconStart = offsetof(NsApplicationControlData, icon);
         if (actual <= iconStart) return false;
         u64 len = actual - iconStart;
         if (len > sizeof(ctl->icon)) len = sizeof(ctl->icon);
+        if (len <= kMaxIconBytes) saveCachedIcon(key, ctl->icon, static_cast<size_t>(len));
         const bool ok = decodeJpegImage(ctl->icon, static_cast<int>(len), out);
         if (!ok) LOG_DEBUG("platform: game icon decode failed for %s", gameId.c_str());
         return ok;
@@ -1007,6 +1334,161 @@ private:
     u32 touchFinger_ = 0;
     float lastTouchX_ = 0.0f;
     float lastTouchY_ = 0.0f;
+
+    struct GameCacheEntry {
+        std::string title, author, version;
+        u64 size = 0;
+        bool sizeKnown = false;
+    };
+    struct NroCacheEntry {
+        u64 size = 0, mtime = 0;
+        std::string title, author, version;
+        bool hasIcon = false;
+    };
+    struct PendingDir {
+        std::string path;
+        int depth = 0;
+    };
+    struct NroFileEntry {
+        std::string path;
+        u64 size = 0, mtime = 0;
+    };
+
+    void loadGameCache() {
+        if (gameCacheLoaded_) return;
+        gameCacheLoaded_ = true;
+        std::string data;
+        if (!readWholeFile(kGamesCachePath, data)) return;
+        size_t pos = 0;
+        size_t lines = 0;
+        while (pos < data.size() && lines < 4096) {
+            size_t nl = data.find('\n', pos);
+            if (nl == std::string::npos) nl = data.size();
+            std::string line = data.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            pos = nl + 1;
+            ++lines;
+            auto f = splitTabs(line);
+            if (f.size() < 6 || f[0].size() != 16) continue;
+            GameCacheEntry e;
+            e.title = f[1];
+            e.author = f[2];
+            e.version = f[3];
+            e.size = std::strtoull(f[4].c_str(), nullptr, 10);
+            e.sizeKnown = f[5] == "1";
+            gameCache_[f[0]] = std::move(e);
+        }
+        LOG_INFO("scanGames: cache loaded entries=%zu", gameCache_.size());
+    }
+
+    bool writeGameCache() {
+        ensureCacheDirs();
+        std::string out;
+        out.reserve(gameCache_.size() * 96 + 32);
+        for (const auto &kv : gameCache_) {
+            out += kv.first;
+            out += '\t';
+            out += tsvClean(kv.second.title);
+            out += '\t';
+            out += tsvClean(kv.second.author);
+            out += '\t';
+            out += tsvClean(kv.second.version);
+            out += '\t';
+            out += std::to_string(kv.second.size);
+            out += '\t';
+            out += kv.second.sizeKnown ? "1" : "0";
+            out += '\n';
+        }
+        if (!writeFileSynced(kGamesCacheTmp, out)) return false;
+        remove(kGamesCachePath);
+        return rename(kGamesCacheTmp, kGamesCachePath) == 0;
+    }
+
+    void loadNroCache() {
+        if (nroCacheLoaded_) return;
+        nroCacheLoaded_ = true;
+        std::string data;
+        if (!readWholeFile(kNroCachePath, data)) return;
+        size_t pos = 0;
+        size_t lines = 0;
+        while (pos < data.size() && lines < 4096) {
+            size_t nl = data.find('\n', pos);
+            if (nl == std::string::npos) nl = data.size();
+            std::string line = data.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            pos = nl + 1;
+            ++lines;
+            auto f = splitTabs(line);
+            if (f.size() < 7 || f[0].empty()) continue;
+            NroCacheEntry e;
+            e.size = std::strtoull(f[1].c_str(), nullptr, 10);
+            e.mtime = std::strtoull(f[2].c_str(), nullptr, 10);
+            e.title = f[3];
+            e.author = f[4];
+            e.version = f[5];
+            e.hasIcon = f[6] == "1";
+            nroCache_[f[0]] = std::move(e);
+        }
+        LOG_INFO("scanHomebrew: cache loaded entries=%zu", nroCache_.size());
+    }
+
+    bool writeNroCache() {
+        ensureCacheDirs();
+        std::string out;
+        out.reserve(nroCache_.size() * 128 + 32);
+        for (const auto &kv : nroCache_) {
+            out += kv.first;
+            out += '\t';
+            out += std::to_string(kv.second.size);
+            out += '\t';
+            out += std::to_string(kv.second.mtime);
+            out += '\t';
+            out += tsvClean(kv.second.title);
+            out += '\t';
+            out += tsvClean(kv.second.author);
+            out += '\t';
+            out += tsvClean(kv.second.version);
+            out += '\t';
+            out += kv.second.hasIcon ? "1" : "0";
+            out += '\n';
+        }
+        if (!writeFileSynced(kNroCacheTmp, out)) return false;
+        remove(kNroCachePath);
+        return rename(kNroCacheTmp, kNroCachePath) == 0;
+    }
+
+    void closeNroDir() {
+        if (nroCurDir_) {
+            closedir(nroCurDir_);
+            nroCurDir_ = nullptr;
+        }
+    }
+
+    std::unordered_map<std::string, GameCacheEntry> gameCache_;
+    bool gameCacheLoaded_ = false;
+    bool gameCacheDirty_ = false;
+    bool gameForce_ = false;
+    std::vector<u64> gameIds_;
+    size_t gameIdx_ = 0;
+    size_t gameFailures_ = 0;
+    size_t gameCacheHits_ = 0;
+    u64 gameTicksStart_ = 0, gameTicksCtl_ = 0, gameTicksOcc_ = 0;
+    std::unique_ptr<NsApplicationControlData> gameCtl_;
+
+    std::unordered_map<std::string, NroCacheEntry> nroCache_;
+    bool nroCacheLoaded_ = false;
+    bool nroCacheDirty_ = false;
+    bool nroScanForce_ = false;
+    bool nroPhaseFiles_ = false;
+    DIR *nroCurDir_ = nullptr;
+    std::string nroCurPath_;
+    int nroCurDepth_ = 0;
+    std::vector<PendingDir> nroPendingDirs_;
+    std::vector<NroFileEntry> nroPendingFiles_;
+    size_t nroDirPos_ = 0;
+    size_t nroOutCount_ = 0;
+    desknx::nro_scan::Report nroReport_;
+    u64 nroTicksStart_ = 0;
 };
 
 } // namespace

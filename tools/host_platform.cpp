@@ -106,6 +106,7 @@ SystemInfo HostPlatform::querySystemInfo(bool full) {
     si.netConnected = true;
     si.wirelessEnabled = true;
     si.wifiStrength = 3;
+    si.netType = 1;
     si.ip = "192.168.1.42";
 
     si.memoryKnown = true;
@@ -119,6 +120,9 @@ SystemInfo HostPlatform::querySystemInfo(bool full) {
     si.controllersKnown = true;
     si.controllerCount = 2;
     si.controllerNames = "Joy-Con (L) + Joy-Con (R)";
+    si.joyconLeft = JoyConPower{true, 3, false};
+    si.joyconRight = JoyConPower{true, 4, true};
+    si.controllerPower = {{"Joy-Con (L)", 3, false}, {"Joy-Con (R)", 4, true}};
 
     si.firmwareKnown = true;
     si.firmware = "1.8.0";
@@ -160,24 +164,52 @@ void HostPlatform::quarantineCorruptConfig() {
     fs::rename(cfgPath("config.json"), cfgPath("config.json.corrupt"), ec);
 }
 
-bool HostPlatform::scanGames(std::vector<DiscoveredGame> &out, std::string &error) {
+bool HostPlatform::scanGamesBegin(bool forceRefresh, std::string &error) {
+    (void)forceRefresh;
     error.clear();
+    scanGameQueue_.clear();
+    scanGameError_.clear();
+    scanGameErrorState_ = false;
     if (!scanGamesOk) {
+        scanGameErrorState_ = true;
         error = "Сервис приложений недоступен (симуляция)";
         return false;
     }
-    out = fakeGames;
+    for (const auto &g : fakeGames) scanGameQueue_.push_back(g);
     return true;
 }
 
-bool HostPlatform::scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) {
+ScanStepStatus HostPlatform::scanGamesNext(DiscoveredGame &out, std::string &error) {
+    (void)error;
+    if (scanGameErrorState_) return ScanStepStatus::Error;
+    if (scanGameQueue_.empty()) return ScanStepStatus::Done;
+    out = scanGameQueue_.front();
+    scanGameQueue_.pop_front();
+    return ScanStepStatus::Item;
+}
+
+bool HostPlatform::scanHomebrewBegin(bool forceRefresh, std::string &error) {
+    (void)forceRefresh;
     error.clear();
+    scanHbQueue_.clear();
+    scanHbError_.clear();
+    scanHbErrorState_ = false;
     if (!scanHomebrewOk) {
+        scanHbErrorState_ = true;
         error = "SD-карта недоступна (симуляция)";
         return false;
     }
-    out = fakeHb;
+    for (const auto &h : fakeHb) scanHbQueue_.push_back(h);
     return true;
+}
+
+ScanStepStatus HostPlatform::scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) {
+    (void)error;
+    if (scanHbErrorState_) return ScanStepStatus::Error;
+    if (scanHbQueue_.empty()) return ScanStepStatus::Done;
+    out = scanHbQueue_.front();
+    scanHbQueue_.pop_front();
+    return ScanStepStatus::Item;
 }
 
 bool HostPlatform::makeCover(Image &out, const std::string &seed, bool homebrew) const {

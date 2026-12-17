@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -225,6 +226,21 @@ void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float 
 // ---------------------------------------------------------------------------
 
 void App::drawBackground(Canvas &c) {
+    if (wpFade_ >= 1.0f) {
+        if (!bgCacheValid_ || bgCache_.w != c.w || bgCache_.h != c.h || bgCacheKey_ != wpTo_) {
+            bgCache_.resize(c.w, c.h);
+            drawWallpaper(bgCache_, wpTo_, 0, 0, kW, kH, 1.0f);
+            // Legibility scrims for the top bar and the dock area.
+            bgCache_.fillVGradient(0, 0, kW, 118, rgba255(3, 5, 12, 118), rgba255(3, 5, 12, 0));
+            bgCache_.fillVGradient(0, 548, kW, 172, rgba255(3, 5, 12, 0), rgba255(3, 5, 12, 158));
+            bgCacheKey_ = wpTo_;
+            bgCacheValid_ = true;
+        }
+        if (c.w == bgCache_.w && c.h == bgCache_.h) {
+            std::memcpy(c.px.data(), bgCache_.px.data(), c.px.size() * sizeof(RGBA));
+            return;
+        }
+    }
     if (wpFade_ < 1.0f) {
         drawWallpaper(c, wpFrom_, 0, 0, kW, kH, 1.0f);
         float t = ui::smooth01(wpFade_);
@@ -258,7 +274,6 @@ void App::drawTopBar(Canvas &c) {
     ds.color = pal_.onAccent;
     textVC(c, 54, 22, 32, ds, "D");
     textVL(c, 80, 14, 48, bs, "DeskNX");
-    addHit("dock:desktop", 24, 14, brandW, 48);
 
     // Center pill.
     float cx = kW * 0.5f, pillW = 340.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
@@ -266,8 +281,6 @@ void App::drawTopBar(Canvas &c) {
     if (screen_ == Screen::Desktop) {
         int n = static_cast<int>(config_.desktops.size());
         int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
-        // Middle hit: open desktop manager.
-        addHit("top:deskpill", pillX + 44, pillY, pillW - 88, pillH);
         // Prev / next chevrons.
         for (int side = 0; side < 2; ++side) {
             float bx = side == 0 ? pillX + 26.0f : pillX + pillW - 26.0f;
@@ -277,7 +290,6 @@ void App::drawTopBar(Canvas &c) {
             c.strokeCircle(bx, by, 16.0f, 1.0f, alphaOf(rgb(255, 255, 255), 30));
             drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 16.0f,
                      can ? pal_.text : pal_.textFaint);
-            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 22, by - 22, 44, 44);
         }
         std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
@@ -367,6 +379,75 @@ void App::drawTopBar(Canvas &c) {
                   },
                   bolt);
     }
+}
+
+void App::addTopBarHits() {
+    TextStyle bs;
+    bs.weight = FontWeight::SemiBold;
+    bs.size = 20.0f;
+    const float brandTw = text_.width(bs, "DeskNX");
+    const float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
+    addHit("dock:desktop", 24, 14, brandW, 48);
+    if (screen_ == Screen::Desktop) {
+        const float pillW = 340.0f, pillH = 50.0f, pillY = 13.0f;
+        const float pillX = kW * 0.5f - pillW * 0.5f;
+        addHit("top:deskpill", pillX + 44, pillY, pillW - 88, pillH);
+        for (int side = 0; side < 2; ++side) {
+            const float bx = side == 0 ? pillX + 26.0f : pillX + pillW - 26.0f;
+            const float by = pillY + pillH * 0.5f;
+            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 22, by - 22, 44, 44);
+        }
+    }
+}
+
+void App::drawTopBarCached(Canvas &c) {
+    std::string key;
+    key.reserve(192);
+    key += std::to_string(static_cast<int>(screen_));
+    key += '|';
+    key += config_.theme;
+    key += '|';
+    key += config_.accent;
+    key += '|';
+    key += config_.language;
+    key += '|';
+    key += formatTime(now_, false);
+    key += '|';
+    key += formatDateShort(now_);
+    key += now_.valid ? "|1" : "|0";
+    key += sysInfo_.netKnown ? "|n1" : "|n0";
+    key += sysInfo_.netConnected ? "|c1" : "|c0";
+    key += sysInfo_.batteryKnown ? "|b1" : "|b0";
+    key += '|';
+    key += std::to_string(sysInfo_.batteryPercent);
+    key += sysInfo_.charging ? "|ch1" : "|ch0";
+    if (screen_ == Screen::Desktop) {
+        key += '|';
+        key += std::to_string(config_.activeDesktop);
+        key += '|';
+        key += std::to_string(config_.desktops.size());
+        if (!config_.desktops.empty()) {
+            const int di = std::clamp(config_.activeDesktop, 0,
+                                      static_cast<int>(config_.desktops.size()) - 1);
+            key += '|';
+            key += config_.desktops[static_cast<size_t>(di)].name;
+        }
+    } else if (screen_ == Screen::Library) {
+        key += '|';
+        key += std::to_string(items_.size());
+    } else {
+        key += '|';
+        key += std::to_string(settingsSection_);
+    }
+    if (!topbarCacheValid_ || topbarCacheKey_ != key || topbarCache_.w != c.w) {
+        if (topbarCache_.w != c.w || topbarCache_.h != 112) topbarCache_.resize(c.w, 112);
+        topbarCache_.clear(RGBA{0, 0, 0, 0});
+        drawTopBar(topbarCache_);
+        topbarCacheKey_ = key;
+        topbarCacheValid_ = true;
+    }
+    c.blit(topbarCache_, 0.0f, 0.0f, 1.0f);
+    addTopBarHits();
 }
 
 // ---------------------------------------------------------------------------
@@ -505,7 +586,7 @@ void App::render(Canvas &canvas) {
     case Screen::Settings: renderSettings(canvas); break;
     }
     if (trace) LOG_INFO("render: screen done");
-    drawTopBar(canvas);
+    drawTopBarCached(canvas);
     if (trace) LOG_INFO("render: top bar done");
     drawDock(canvas);
     if (trace) LOG_INFO("render: dock done");

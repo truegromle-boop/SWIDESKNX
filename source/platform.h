@@ -56,15 +56,31 @@ struct DiscoveredHomebrew {
     bool hasIcon = false;
 };
 
+struct JoyConPower {
+    bool connected = false;
+    int batteryLevel = -1; // Horizon reports 0..4, not an exact percent.
+    bool charging = false;
+};
+
+struct ControllerPower {
+    std::string name;
+    int batteryLevel = -1; // 0..4
+    bool charging = false;
+};
+
 struct SystemInfo {
     bool batteryKnown = false;
     int batteryPercent = 0;
     bool charging = false;
+    JoyConPower joyconLeft;
+    JoyConPower joyconRight;
+    std::vector<ControllerPower> controllerPower;
 
     bool netKnown = false;
     bool netConnected = false;
     bool wirelessEnabled = false;
     int wifiStrength = 0; // 0..3 when known
+    int netType = 0;      // 0 unknown, 1 Wi-Fi, 2 Ethernet
     std::string ip;
 
     bool memoryKnown = false;
@@ -84,6 +100,13 @@ struct SystemInfo {
 
     bool atmosphere = false;
     bool fullApplication = false; // false in applet (album) mode
+};
+
+enum class ScanStepStatus {
+    Working, // step completed, nothing produced yet
+    Item,    // out contains a discovered item
+    Done,    // scan finished, no more items
+    Error,   // scan failed; error contains a message
 };
 
 struct LaunchOutcome {
@@ -112,9 +135,14 @@ public:
     virtual bool saveConfigFile(const std::string &data, bool rotateBackup) = 0;
     virtual void quarantineCorruptConfig() = 0;
 
-    // Library discovery.
-    virtual bool scanGames(std::vector<DiscoveredGame> &out, std::string &error) = 0;
-    virtual bool scanHomebrew(std::vector<DiscoveredHomebrew> &out, std::string &error) = 0;
+    // Incremental library discovery. begin() prepares a scan (lists installed
+    // titles / opens caches); next() performs a small bounded step and either
+    // produces one item, reports Working, Done or Error. Persistent metadata
+    // caches are bypassed when forceRefresh is true.
+    virtual bool scanGamesBegin(bool forceRefresh, std::string &error) = 0;
+    virtual ScanStepStatus scanGamesNext(DiscoveredGame &out, std::string &error) = 0;
+    virtual bool scanHomebrewBegin(bool forceRefresh, std::string &error) = 0;
+    virtual ScanStepStatus scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) = 0;
     virtual bool loadGameIcon(const std::string &gameId, Image &out) = 0;
     virtual bool loadHomebrewIcon(const std::string &path, Image &out) = 0;
 

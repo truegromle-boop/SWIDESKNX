@@ -153,10 +153,30 @@ struct TextRenderer::Impl {
 TextRenderer::TextRenderer() : impl_(new Impl()) {}
 TextRenderer::~TextRenderer() = default;
 
-bool TextRenderer::init(const ResourceLoader &loader) {
+bool TextRenderer::init(const ResourceLoader &loader, const std::string &customFont) {
     impl_->ready = true;
+    impl_->cache.clear();
     for (int i = 0; i < 4; ++i) {
         impl_->ok[i] = false;
+        impl_->data[i].clear();
+    }
+    if (!customFont.empty()) {
+        if (loader(customFont, impl_->data[0]) && impl_->data[0].size() >= 100) {
+            int offset = stbtt_GetFontOffsetForIndex(impl_->data[0].data(), 0);
+            if (offset >= 0 && stbtt_InitFont(&impl_->fonts[0], impl_->data[0].data(), offset)) {
+                // One custom TTF is reused for all four weights (Regular/Medium/SemiBold/Bold).
+                impl_->ok[0] = true;
+                for (int i = 1; i < 4; ++i) {
+                    impl_->fonts[i] = impl_->fonts[0];
+                    impl_->ok[i] = true;
+                }
+                return true;
+            }
+        }
+        impl_->ready = false;
+        return false;
+    }
+    for (int i = 0; i < 4; ++i) {
         if (!loader(kFontFiles[i], impl_->data[i]) || impl_->data[i].size() < 100) {
             impl_->ready = false;
             continue;
@@ -168,7 +188,6 @@ bool TextRenderer::init(const ResourceLoader &loader) {
         }
         impl_->ok[i] = true;
     }
-    impl_->cache.clear();
     return impl_->ready;
 }
 

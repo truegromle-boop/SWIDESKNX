@@ -23,15 +23,25 @@ controls, atomic config persistence, and honest error/unavailable states.
 - Builds 1.2/1.3 added motion transitions, Reduced Motion, the Tools menu,
   Quick Settings, the reworked Appearance/Workspace/System settings, touch
   drag/swipe, and new themes/profiles.
-- **1.4.0** reworks performance and interaction based on a real-device log
+- **1.4.0** reworked performance and interaction based on a real-device log
   (HOS 23.5.0): 60 Hz frame cap, static-buffer slide/fade transition
   compositor, cached desktop scene, cache-first NRO discovery with a
   time-budgeted scan, cached homebrew icons, real heap usage via `mallinfo()`,
   full touch drag-and-drop with cross-desktop carry, redesigned top bar/dock,
   all six widget sizes, authentic Win98/SOCOMA/macOS theming, solid
   theme-scoped accents, gallery-screenshot wallpapers, and a five-item Tools
-  menu. Covered by the host harness and cross-compiled; on-device smoke testing
-  on HOS 23.5 is still recommended.
+  menu.
+- **1.4.1** fixes the issues reported from the 1.4.0 device log: deferred SD
+  config saves (no more 100–300 ms write stalls during animations), desktop
+  scene cache no longer invalidated by invisible memory fluctuations, icons
+  decoded only while idle, cached library grid with instant scrolling, static
+  top bar/dock during content slides, glitch-free Reduced Motion crossfades,
+  bright Win98 game tiles, glossy PSP XMB chrome/wallpaper, SteamGridDB worker
+  thread page-aligned (fixes `LibnxError_BadInput` 0x1759), gallery wallpapers
+  accept PNG + `sdmc:/Nintendo/Album` + `sdmc:/switch/DeskNX/media` with scan
+  diagnostics, and custom `.ttf` interface fonts from `DeskNX/fonts`. Covered
+  by the host harness and cross-compiled; on-device verification on HOS 23.5 is
+  still recommended.
 
 ## Features
 
@@ -64,16 +74,19 @@ controls, atomic config persistence, and honest error/unavailable states.
   (per-controller battery). Readings are shown as “Unavailable” rather than
   fabricated when a service is missing.
 - **Motion & focus.** The main loop is capped at 60 Hz. Transitions render the
-  target frame once and composite two pre-rendered buffers: a horizontal slide
-  for screen/desktop switches and a short crossfade for overlays, themes and
-  wallpapers (NEON blend on Switch, scalar fallback on host). The desktop scene
-  (wallpaper + unfocused cards) is cached, so focus rings and edit guides draw
-  as light overlays. Focus is reachable with a controller across cards/widgets,
-  the top bar (Up from the top row) and the dock (Down from the bottom row /
-  last settings row). **Animations** can be switched off completely, and a
-  separate **Reduced Motion** mode shortens transitions, halves focus growth
-  and keeps every state clear without large movement. Decorative wallpaper
-  glows/ribbons have their own toggle.
+  target frame once and composite two pre-rendered buffers: during slides only
+  the content area (tiles/wallpaper) slides while the top bar, profile chip,
+  quick buttons and dock stay fixed in place; overlays, themes and wallpapers
+  use a short crossfade (NEON blend on Switch, scalar fallback on host). The
+  desktop scene and library grid are cached, so focus rings and edit guides
+  draw as light overlays. Config writes are debounced to SD-idle frames and
+  icons are decoded only while the UI is quiet. Focus is reachable with a
+  controller across cards/widgets, the top bar (Up from the top row) and the
+  dock (Down from the bottom row / last settings row). **Animations off** makes
+  everything instant; **Reduced Motion** removes sliding, card morphs, focus
+  scaling and scroll animation but keeps a short gentle crossfade on screen,
+  desktop, theme and overlay changes. Decorative wallpaper glows/ribbons have
+  their own toggle.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
   - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
@@ -87,20 +100,28 @@ controls, atomic config persistence, and honest error/unavailable states.
     **Classic** (solid `#008080` teal desktop).
   - **macOS** — light frosted rounded panels, Apple system accent colours and
     pastel wallpaper.
-  - **PSP XMB** — dark blue wave/cross-media inspired look.
+  - **PSP XMB** — glossy translucent blue glass chrome with specular top
+    highlights, bright blue rim glow, dark glossy widget cards and the flowing
+    multi-colour XMB wave wallpaper.
+  - **Custom interface fonts** — drop `.ttf` files (for example free fonts
+    from Google Fonts) into `sdmc:/switch/DeskNX/fonts` and pick one in
+    Appearance → “Interface font”; Inter remains the built-in default and a
+    missing/broken file falls back to Inter.
   - **Aurora, Sunset, Mint, Mono** — glass themes with gradient accent colours.
   Each theme has a matching procedural wallpaper and the accent picker adapts
   to the theme (solid Apple system colours for SOCOMA/macOS, classic solid
   colours for Win98, gradient accents for the glass themes).
 - **Gallery wallpapers.** Appearance → “Wallpaper from gallery” opens a picker
   with two tabs (Built-in wallpapers / Gallery screenshots). Gallery scans
-  `sdmc:/Nintendo/Album` recursively (JPG/JPEG), newest first, decodes one
+  `sdmc:/Nintendo/Album` and `sdmc:/switch/DeskNX/media` recursively
+  (JPG/JPEG/PNG), newest first, logs per-root scan counts, decodes one
   thumbnail per frame (cached as raw RGBA under
   `sdmc:/switch/DeskNX/cache/wallpapers/`) and sets the chosen screenshot as
   the active desktop wallpaper (decoded at 960 px wide and cached in memory).
-  Wallpapers are stored per desktop; a missing file falls back to Aurora at
-  startup. Works with controller (L/R switches tabs, D-pad selects, A applies)
-  and touch.
+  Screenshots stored only in console internal memory are not reachable via
+  `sdmc:`; copy them to one of the SD folders above. Wallpapers are stored per
+  desktop; a missing file falls back to Aurora at startup. Works with
+  controller (L/R switches tabs, D-pad selects, A applies) and touch.
 - **Console profiles.** The top-bar profile chip shows the active console
   account (avatar when available, otherwise an initial) and opens the profile
   picker listing all accounts from `accountListAllUsers`. The chosen profile is

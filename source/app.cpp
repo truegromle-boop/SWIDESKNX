@@ -45,14 +45,21 @@ bool App::init() {
         LOG_ERROR("app: platform init failed");
         return false;
     }
-    LOG_INFO("app: loading fonts");
-    text_.init([this](const std::string &path, std::vector<uint8_t> &out) {
-        return platform_.loadResource(path, out);
-    });
-    LOG_INFO("app: fonts loaded (ready=%d)", text_.ready() ? 1 : 0);
-
     LOG_INFO("app: loading config");
     loadInitialConfig();
+
+    LOG_INFO("app: loading fonts");
+    customFonts_ = platform_.listCustomFonts();
+    {
+        const std::string wanted = (config_.font.empty() || config_.font == "builtin") ? std::string() : config_.font;
+        if (!loadTextFont(wanted)) {
+            config_.font = "builtin";
+            loadTextFont("builtin");
+        }
+    }
+    LOG_INFO("app: fonts loaded (ready=%d font=%s custom=%zu)", text_.ready() ? 1 : 0, config_.font.c_str(),
+             customFonts_.size());
+
     platform_.setLanguage(config_.language);
     applyPalette();
     ensureAlbumWallpapersLoaded();
@@ -101,7 +108,10 @@ bool App::init() {
     return true;
 }
 
-void App::shutdown() { platform_.shutdown(); }
+void App::shutdown() {
+    flushConfigSave();
+    platform_.shutdown();
+}
 
 bool App::loadInitialConfig() {
     std::string text, err;
@@ -169,12 +179,23 @@ void App::applyPalette() {
 }
 
 bool App::saveConfig() {
+    // SD writes (tmp + fsync + rename + backup) can stall for 100-300 ms on the
+    // console, so never write synchronously during navigation/animation. The
+    // pending save is flushed on the next idle frame, or immediately on exit/launch.
+    configSavePending_ = true;
+    configSaveTimer_ = 0.12f;
+    return true;
+}
+
+bool App::flushConfigSave() {
+    if (!configSavePending_) return true;
+    configSavePending_ = false;
     cleanupItemState(config_);
     std::string data = serializeConfig(config_);
     bool ok = platform_.saveConfigFile(data, !skipRotateOnce_);
     skipRotateOnce_ = false;
     if (!ok) {
-        LOG_ERROR("app: saveConfig failed (%zu bytes)", data.size());
+        LOG_ERROR("app: flushConfigSave failed (%zu bytes)", data.size());
         if (saveErrorCooldown_ <= 0.0f) {
             showToast(tr("Не удалось сохранить настройки", "Could not save settings"), 2);
             saveErrorCooldown_ = 5.0f;
@@ -209,8 +230,40 @@ void App::showError(const std::string &title, const std::string &message, Overla
 void App::refreshDate() { now_ = DateTime{}; platform_.getDateTime(now_); }
 
 void App::refreshSystem(bool full) {
+    const SystemInfo prev = sysInfo_;
     sysInfo_ = platform_.querySystemInfo(full);
-    dirty_ = true;
+    // Memory/SD figures change by tiny byte amounts; compare what is actually
+    // displayed (formatSize) so widgets and the desktop cache are not rebuilt
+    // for invisible fluctuations every few seconds.
+    auto sameSystemInfo = [&](const SystemInfo &a, const SystemInfo &b) {
+        auto sameJoy = [](const JoyConPower &x, const JoyConPower &y) {
+            return x.connected == y.connected && x.batteryLevel == y.batteryLevel && x.charging == y.charging;
+        };
+        if (a.batteryKnown != b.batteryKnown || a.batteryPercent != b.batteryPercent || a.charging != b.charging)
+            return false;
+        if (!sameJoy(a.joyconLeft, b.joyconLeft) || !sameJoy(a.joyconRight, b.joyconRight)) return false;
+        if (a.netKnown != b.netKnown || a.netConnected != b.netConnected || a.wirelessEnabled != b.wirelessEnabled ||
+            a.wifiStrength != b.wifiStrength || a.netType != b.netType || a.ip != b.ip)
+            return false;
+        if (a.memoryKnown != b.memoryKnown || formatSize(a.memUsed) != formatSize(b.memUsed) ||
+            formatSize(a.memTotal) != formatSize(b.memTotal))
+            return false;
+        if (a.storageKnown != b.storageKnown || formatSize(a.sdFree) != formatSize(b.sdFree) ||
+            formatSize(a.sdTotal) != formatSize(b.sdTotal))
+            return false;
+        if (a.controllersKnown != b.controllersKnown || a.controllerCount != b.controllerCount ||
+            a.controllerNames != b.controllerNames || a.controllerPower.size() != b.controllerPower.size())
+            return false;
+        for (size_t i = 0; i < a.controllerPower.size(); ++i) {
+            const ControllerPower &x = a.controllerPower[i], &y = b.controllerPower[i];
+            if (x.name != y.name || x.batteryLevel != y.batteryLevel || x.charging != y.charging) return false;
+        }
+        if (a.firmwareKnown != b.firmwareKnown || a.firmware != b.firmware) return false;
+        if (a.nicknameKnown != b.nicknameKnown || a.nickname != b.nickname) return false;
+        if (a.atmosphere != b.atmosphere || a.fullApplication != b.fullApplication) return false;
+        return true;
+    };
+    if (!sameSystemInfo(prev, sysInfo_)) dirty_ = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -306,6 +359,32 @@ std::string App::accentName(const std::string &id) const {
     for (const auto &a : accentDefsForTheme(config_.theme))
         if (id == a.id) return ru() ? a.nameRu : a.nameEn;
     return ru() ? "Авто" : "Auto";
+}
+
+std::string App::fontName(const std::string &id) const {
+    if (id.empty() || id == "builtin") return "Inter";
+    for (const auto &f : customFonts_)
+        if (f.id == id) return f.name;
+    return "Inter";
+}
+
+bool App::loadTextFont(const std::string &fontId) {
+    std::string customPath;
+    if (!fontId.empty() && fontId != "builtin") {
+        for (const auto &f : customFonts_) {
+            if (f.id == fontId) {
+                customPath = f.path;
+                break;
+            }
+        }
+        if (customPath.empty()) return false;
+    }
+    auto loader = [this](const std::string &p, std::vector<uint8_t> &out) {
+        if (p.rfind("custom:", 0) == 0) return platform_.loadFontFile(p.substr(7), out);
+        return platform_.loadResource(p, out);
+    };
+    const std::string tag = customPath.empty() ? std::string() : ("custom:" + customPath);
+    return text_.init(loader, tag) && text_.ready();
 }
 
 std::string App::coverStyleName(const std::string &style) const {
@@ -1857,8 +1936,15 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         refreshSystem(false);
     }
 
+    const bool uiActive = input.held != 0 || input.touchDown || input.touchUp || input.touchHeld || transActive_ ||
+                          focusAnimActive_ || launching_ || scan_.active;
+    if (uiActive) inputQuiet_ = 0.0f;
+    else inputQuiet_ = std::min(inputQuiet_ + dt, 10.0f);
+
     updateScan(dt);
-    if (!transActive_) updateIcons(dt);
+    // Decode icons only after the interface has been quiet for a moment, so a
+    // 100+ ms JPEG decode never lands in the middle of an animation or scroll.
+    if (!transActive_ && !focusAnimActive_ && inputQuiet_ > 0.30f) updateIcons(dt);
     pollSteamGrid();
     if (overlay_ == Overlay::Wallpapers && wpicker_.tab == 1) updateWallpaperThumbs();
 
@@ -1886,19 +1972,14 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         }
         if (!transActive_) dirty_ = true;
     }
+    // Library/settings scrolling snaps instantly: animating it meant re-rendering
+    // the whole grid/settings panel on every frame (20-40 ms/frame on the console).
     if (libScrollRow_ != static_cast<float>(libScrollTargetRow_)) {
-        float speed = config_.animations ? (config_.reduceMotion ? 24.0f : 12.0f) : 1000.0f;
-        float diff = static_cast<float>(libScrollTargetRow_) - libScrollRow_;
-        if (std::fabs(diff) < 0.02f) libScrollRow_ = static_cast<float>(libScrollTargetRow_);
-        else libScrollRow_ += diff * std::min(1.0f, dt * speed);
+        libScrollRow_ = static_cast<float>(libScrollTargetRow_);
         dirty_ = true;
     }
     if (settingsScroll_ != static_cast<float>(settingsTopRow_ * 52.0f)) {
-        float target = static_cast<float>(settingsTopRow_ * 52.0f);
-        float diff = target - settingsScroll_;
-        float speed = config_.animations ? (config_.reduceMotion ? 26.0f : 14.0f) : 1000.0f;
-        if (std::fabs(diff) < 0.25f) settingsScroll_ = target;
-        else settingsScroll_ += diff * std::min(1.0f, dt * speed);
+        settingsScroll_ = static_cast<float>(settingsTopRow_ * 52.0f);
         dirty_ = true;
     }
     updateCardMorphs(dt);
@@ -1955,6 +2036,13 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
             compositeTransition(canvas, transT_);
         }
         redrawn = true;
+    }
+
+    if (configSavePending_) {
+        configSaveTimer_ -= dt;
+        if (configSaveTimer_ <= 0.0f && !redrawn && !transActive_ && !focusAnimActive_ && !launching_ && !scan_.active) {
+            flushConfigSave();
+        }
     }
 
     if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();
@@ -2043,6 +2131,7 @@ void App::executeLaunch() {
     launchPending_ = false;
     overlay_ = Overlay::None;
     saveConfig();
+    flushConfigSave();
     rebuildVisible();
     ensureSelectionVisible();
     dirty_ = true;

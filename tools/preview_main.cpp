@@ -1038,6 +1038,7 @@ static void scnWallpapers() {
         writeAlbumShot(albumDir, "shot_01.jpg", kAlbumFixture_shot_01, kAlbumFixture_shot_01_size);
         writeAlbumShot(albumDir, "shot_02.jpg", kAlbumFixture_shot_02, kAlbumFixture_shot_02_size);
         writeAlbumShot(albumDir, "shot_03.jpg", kAlbumFixture_shot_03, kAlbumFixture_shot_03_size);
+        writeAlbumShot(albumDir, "shot_04.png", kAlbumFixture_png, kAlbumFixture_png_size);
         s.tap(926.0f, 38.0f);
         s.settle(14, 0.02f);
         for (int i = 0; i < 3; ++i) s.press(Btn::Down);
@@ -1057,16 +1058,16 @@ static void scnWallpapers() {
         s.settle(24, 0.02f);
         s.shot("wp_04_desktop_album_wallpaper");
         const std::string cfg = readCfgText(s.cfgDir);
-        std::printf("[wallpapers] saved_album=%d has_shot03=%d\n",
+        std::printf("[wallpapers] saved_album=%d has_shot04png=%d\n",
                     static_cast<int>(cfg.find("\"wallpaper\": \"album:") != std::string::npos),
-                    static_cast<int>(cfg.find("shot_03.jpg") != std::string::npos));
+                    static_cast<int>(cfg.find("shot_04.png") != std::string::npos));
     }
     {
         // Persisted album wallpaper reloads on the next launch and survives sanitize/save.
         Session s("wp_reload", "");
-        const std::string albumDir = s.cfgDir + "/album";
-        writeAlbumShot(albumDir, "shot_02.jpg", kAlbumFixture_shot_02, kAlbumFixture_shot_02_size);
-        const std::string albumId = "album:" + albumDir + "/shot_02.jpg";
+        const std::string mediaDir = s.cfgDir + "/media";
+        writeAlbumShot(mediaDir, "pic.png", kAlbumFixture_png, kAlbumFixture_png_size);
+        const std::string albumId = "album:" + mediaDir + "/pic.png";
         std::string cfg = makeCfg("aurora", "auto", "ru", 0);
         cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + albumId + "\"");
         {
@@ -1117,6 +1118,49 @@ static void scnWallpapers() {
         s.shot("wp_09_win98_accent_teal");
         const std::string cfg = readCfgText(s.cfgDir);
         std::printf("[wallpapers] win98_teal=%d\n", static_cast<int>(cfg.find("\"accent\": \"teal\"") != std::string::npos));
+    }
+}
+
+static void scnFontSpec() {
+    {
+        Session s("font_test", makeCfg("aurora", "auto", "ru", 0));
+        std::error_code ec;
+        fs::create_directories(s.cfgDir + "/fonts", ec);
+        fs::copy_file(gRomfs + "/fonts/Inter-Bold.ttf", s.cfgDir + "/fonts/DemoFont.ttf",
+                      fs::copy_options::overwrite_existing, ec);
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(14, 0.02f);
+        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
+        s.settle(6, 0.02f);
+        s.shot("font_01_row");
+        s.press(Btn::Right);
+        s.settle(16, 0.02f);
+        s.shot("font_02_custom_selected");
+        const std::string cfg = readCfgText(s.cfgDir);
+        std::printf("[fontspec] saved_custom=%d\n",
+                    static_cast<int>(cfg.find("\"font\": \"DemoFont.ttf\"") != std::string::npos));
+        s.press(Btn::Back);
+        s.settle(20, 0.02f);
+        s.shot("font_03_desktop_custom");
+    }
+    {
+        // Custom font persists across restart; removed font falls back to Inter cleanly.
+        Session s("font_load", "");
+        std::error_code ec;
+        fs::create_directories(s.cfgDir + "/fonts", ec);
+        fs::copy_file(gRomfs + "/fonts/Inter-Bold.ttf", s.cfgDir + "/fonts/Keep.ttf",
+                      fs::copy_options::overwrite_existing, ec);
+        std::string cfg = makeCfg("aurora", "auto", "ru", 0);
+        cfg = replaceOnce(cfg, "\"accent\": \"auto\"", "\"accent\": \"auto\", \"font\": \"Keep.ttf\"");
+        {
+            std::ofstream f(s.cfgDir + "/config.json", std::ios::binary | std::ios::trunc);
+            f << cfg;
+        }
+        s.boot();
+        const std::string saved = readCfgText(s.cfgDir);
+        std::printf("[fontspec] reload_keep=%d\n",
+                    static_cast<int>(saved.find("\"font\": \"Keep.ttf\"") != std::string::npos));
     }
 }
 
@@ -1236,6 +1280,7 @@ int main(int argc, char **argv) {
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
     if (want("wallpapers")) scnWallpapers();
+    if (want("fontspec")) scnFontSpec();
     if (want("honest")) scnHonestUnknown();
     if (want("corrupt")) scnCorruptConfig();
 

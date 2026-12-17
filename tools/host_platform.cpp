@@ -5,6 +5,7 @@
 #include "../vendor/stb_image.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -356,23 +357,26 @@ bool HostPlatform::requestShutdown() {
 
 std::vector<AlbumScreenshot> HostPlatform::listAlbumScreenshots() {
     std::vector<AlbumScreenshot> out;
-    const std::string root = cfgDir_ + "/album";
-    std::error_code ec;
-    if (!std::filesystem::is_directory(root, ec)) return out;
-    for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec), end;
-         !ec && it != end; it.increment(ec)) {
-        std::error_code fec;
-        if (!it->is_regular_file(fec)) continue;
-        const std::string name = it->path().filename().string();
-        if (!hasImageExtNoCase(name)) continue;
-        AlbumScreenshot shot;
-        shot.path = it->path().generic_string();
-        shot.name = baseNameNoExt(name);
-        out.push_back(std::move(shot));
+    const std::string roots[2] = {cfgDir_ + "/album", cfgDir_ + "/media"};
+    for (int ri = 0; ri < 2; ++ri) {
+        const std::string &root = roots[ri];
+        std::error_code ec;
+        if (!std::filesystem::is_directory(root, ec)) continue;
+        for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const std::string name = it->path().filename().string();
+            if (!hasImageExtNoCase(name)) continue;
+            AlbumScreenshot shot;
+            shot.path = it->path().generic_string();
+            shot.name = baseNameNoExt(name);
+            out.push_back(std::move(shot));
+        }
     }
     std::sort(out.begin(), out.end(),
               [](const AlbumScreenshot &a, const AlbumScreenshot &b) { return a.path > b.path; });
-    if (out.size() > 200) out.resize(200);
+    if (out.size() > 300) out.resize(300);
     return out;
 }
 
@@ -390,6 +394,38 @@ bool HostPlatform::loadAlbumScreenshot(const std::string &path, int maxWidth, Im
     const bool ok = resizeRgbaToWidth(px, w, h, maxWidth, out);
     stbi_image_free(px);
     return ok;
+}
+
+std::vector<CustomFont> HostPlatform::listCustomFonts() {
+    std::vector<CustomFont> out;
+    const std::string root = cfgDir_ + "/fonts";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) return out;
+    for (std::filesystem::directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code fec;
+        if (!it->is_regular_file(fec)) continue;
+        const std::string file = it->path().filename().string();
+        const size_t dot = file.find_last_of('.');
+        if (dot == std::string::npos) continue;
+        std::string ext = file.substr(dot);
+        for (char &ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext != ".ttf") continue;
+        CustomFont f;
+        f.id = file;
+        f.name = baseNameNoExt(file);
+        f.path = it->path().generic_string();
+        out.push_back(std::move(f));
+    }
+    std::sort(out.begin(), out.end(), [](const CustomFont &a, const CustomFont &b) { return a.id < b.id; });
+    return out;
+}
+
+bool HostPlatform::loadFontFile(const std::string &path, std::vector<uint8_t> &out) {
+    std::string bytes;
+    if (!readFile(path, bytes) || bytes.empty()) return false;
+    out.assign(bytes.begin(), bytes.end());
+    return true;
 }
 
 LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {

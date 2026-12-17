@@ -11,7 +11,7 @@
 
 float App::motionDuration(float base) const {
     if (!config_.animations) return 0.0f;
-    return config_.reduceMotion ? base * 0.42f : base;
+    return config_.reduceMotion ? base * 0.85f : base;
 }
 
 float App::focusPhase() const {
@@ -21,7 +21,14 @@ float App::focusPhase() const {
 
 void App::bumpFocus() {
     focusAnim_ = 0.0f;
-    focusAnimActive_ = config_.animations;
+    // Multi-frame focus scaling is only worth it on screens with cheap redraws
+    // (desktop uses the cached scene; library uses the cached grid). On Settings
+    // and modal overlays each frame repaints the whole panel, so the focus
+    // highlight appears immediately instead of dropping animation frames.
+    // Reduced Motion also shows focus/highlight changes immediately, without
+    // scaling; transitions still use a short gentle crossfade.
+    const bool cheapRedraw = screen_ == Screen::Desktop || screen_ == Screen::Library;
+    focusAnimActive_ = config_.animations && !config_.reduceMotion && cheapRedraw && overlay_ == Overlay::None;
 }
 
 void App::copyCanvasBuffer(Canvas &dst, const Canvas &src) {
@@ -76,8 +83,11 @@ bool App::detectStateChanges() {
     }
     pendingSlideDir_ = 1;
     if (config_.reduceMotion) {
+        // Reduced Motion keeps a short, gentle crossfade for every state change
+        // but removes sliding/large movement. It is clearly different from
+        // "Animations off", which switches instantly.
         kind = TransitionKind::Fade;
-        base = 0.085f;
+        base = 0.13f;
     }
     pendingTransKind_ = kind;
     pendingTransDir_ = dir;
@@ -141,37 +151,40 @@ void fadeComposite(RGBA *dst, const RGBA *a, const RGBA *b, size_t bytes, int ti
 #endif
 }
 
+// Static chrome stays in place while only the content strip slides: the top bar
+// (profile, desktop pill, quick buttons, clock, battery) and the bottom dock /
+// key hints come from the new frame, while only the desktop/library content
+// area moves horizontally.
+constexpr int kSlideContentTop = 84;
+constexpr int kSlideContentBottom = 630;
+
 void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p) {
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    if (p <= 0.0005f) {
-        std::memcpy(dstPx, oldPx, n * sizeof(RGBA));
-        return;
-    }
     if (p >= 0.9995f) {
         std::memcpy(dstPx, newPx, n * sizeof(RGBA));
         return;
     }
+    // Chrome (top bar, dock, hints) is always the current/new frame.
+    std::memcpy(dstPx, newPx, n * sizeof(RGBA));
     int offset = static_cast<int>(std::lround(std::clamp(p, 0.0f, 1.0f) * static_cast<float>(w)));
     offset = std::clamp(offset, 0, w);
-    if (offset == 0) {
-        std::memcpy(dstPx, oldPx, n * sizeof(RGBA));
-        return;
-    }
-    if (offset == w) {
-        std::memcpy(dstPx, newPx, n * sizeof(RGBA));
-        return;
-    }
+    const int y0 = std::max(0, kSlideContentTop);
+    const int y1 = std::min(h, kSlideContentBottom);
+    if (offset >= w) return;
     const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGBA);
     const size_t partOld = static_cast<size_t>(w - offset) * sizeof(RGBA);
     const size_t partNew = static_cast<size_t>(offset) * sizeof(RGBA);
-    for (int y = 0; y < h; ++y) {
+    for (int y = y0; y < y1; ++y) {
         const RGBA *oRow = oldPx + static_cast<size_t>(y) * static_cast<size_t>(w);
         const RGBA *nRow = newPx + static_cast<size_t>(y) * static_cast<size_t>(w);
         RGBA *dRow = dstPx + static_cast<size_t>(y) * static_cast<size_t>(w);
+        if (offset == 0) {
+            std::memcpy(dRow, oRow, rowBytes);
+            continue;
+        }
         if (partOld > 0) std::memcpy(dRow, oRow + offset, partOld);
         if (partNew > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + partOld, nRow, partNew);
     }
-    (void)rowBytes;
 }
 
 } // namespace

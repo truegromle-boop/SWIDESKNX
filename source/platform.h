@@ -130,6 +130,13 @@ struct AlbumScreenshot {
     std::string name; // file name without extension
 };
 
+// User-supplied interface font (TTF file dropped into DeskNX/fonts on SD).
+struct CustomFont {
+    std::string id;   // file name, stored in config (e.g. Roboto-Regular.ttf)
+    std::string name; // display name without extension
+    std::string path; // full path used to load the file
+};
+
 // SteamGridDB artwork picker support.
 struct SgdbMatch {
     uint64_t id = 0;
@@ -234,6 +241,13 @@ public:
     virtual bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) {
         (void)path;
         (void)maxWidth;
+        (void)out;
+        return false;
+    }
+    // Custom interface fonts (TTF files placed in DeskNX/fonts on the SD card).
+    virtual std::vector<CustomFont> listCustomFonts() { return {}; }
+    virtual bool loadFontFile(const std::string &path, std::vector<uint8_t> &out) {
+        (void)path;
         (void)out;
         return false;
     }

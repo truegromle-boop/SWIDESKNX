@@ -26,14 +26,13 @@ inline RGBA whiteDim() { return rgba255(255, 255, 255, 186); }
 
 // Vertical gradient inside a rounded rectangle. Colors are interpolated between
 // y + t0*h (top) and y + t1*h (bottom); clamped outside that band.
-inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, RGBA top, RGBA bottom,
-                       float t0 = 0.0f, float t1 = 1.0f) {
+// roundVGradRaw always renders the actual gradient (used for artwork scrims and
+// cover overlays even in flat themes like Win98); roundVGrad applies the
+// theme's flat-fill policy for UI surfaces.
+inline void roundVGradRaw(Canvas &c, float x, float y, float w, float h, float r, RGBA top, RGBA bottom,
+                          float t0 = 0.0f, float t1 = 1.0f) {
     if (w <= 0.0f || h <= 0.0f) return;
     if (top.a == 0 && bottom.a == 0) return;
-    if (gUiStyle.flatFills) {
-        c.fillRoundRect(x, y, w, h, r, top.a > 0 ? top : bottom);
-        return;
-    }
     r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
     const float y0 = y + t0 * h, y1 = y + t1 * h;
     const float span = std::max(1.0f, y1 - y0);
@@ -48,6 +47,17 @@ inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, R
         if (col.a == 0) continue;
         c.fillSpanAA(xl, xr, yy, col);
     }
+}
+
+inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, RGBA top, RGBA bottom,
+                       float t0 = 0.0f, float t1 = 1.0f) {
+    if (w <= 0.0f || h <= 0.0f) return;
+    if (top.a == 0 && bottom.a == 0) return;
+    if (gUiStyle.flatFills) {
+        c.fillRoundRect(x, y, w, h, r, top.a > 0 ? top : bottom);
+        return;
+    }
+    roundVGradRaw(c, x, y, w, h, r, top, bottom, t0, t1);
 }
 
 // Soft radial glow clipped to a rounded rectangle.

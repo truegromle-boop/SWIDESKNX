@@ -245,6 +245,12 @@ private:
     Canvas desktopSceneCache_;
     std::string desktopSceneKey_;
     bool desktopSceneValid_ = false;
+    Canvas libGridCache_;
+    std::string libGridCacheKey_;
+    bool libGridCacheValid_ = false;
+    float inputQuiet_ = 0.0f;
+    bool configSavePending_ = false;
+    float configSaveTimer_ = 0.0f;
     float fps_ = 0.0f;
     float frameMs_ = 0.0f;
     // Touch gesture state.
@@ -292,6 +298,7 @@ private:
     std::string launchTitle_;
     ObjType launchType_ = ObjType::Game;
     std::vector<ConsoleProfile> profiles_;
+    std::vector<CustomFont> customFonts_;
     int profileIndex_ = 0;
 
     // overlays: tools & quick settings
@@ -320,6 +327,7 @@ private:
     void showToast(const std::string &text, int kind = 0);
     void showError(const std::string &title, const std::string &message, Overlay returnTo = Overlay::None);
     bool saveConfig();
+    bool flushConfigSave();
     bool loadInitialConfig();
     void applyPalette();
     void refreshDate();
@@ -408,6 +416,9 @@ private:
     void updateWallpaperThumbs();
     void drawWallpapersOverlay(Canvas &c);
     void changeAccent(int delta);
+    void changeFont(int delta);
+    std::string fontName(const std::string &id) const;
+    bool loadTextFont(const std::string &fontId);
     void changeLanguage(int delta);
     void toggleAnimations();
     void toggleReduceMotion();

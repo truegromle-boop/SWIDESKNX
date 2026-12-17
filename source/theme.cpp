@@ -307,24 +307,28 @@ Image renderWallpaper(const std::string &id) {
         };
         s.vignette = 0.24f;
     } else if (id == "psp") {
-        s.top = rgb(3, 6, 16);
-        s.bottom = rgb(7, 20, 48);
-        s.sweepCol = rgb(90, 190, 255);
-        s.sweepA = 0.14f;
-        s.sweepPos = 0.52f;
-        s.sweepWidth = 0.22f;
-        s.sweepSlope = 0.42f;
+        // PSP XMB: deep black-blue field with the iconic flowing multi-colour wave.
+        s.top = rgb(1, 3, 10);
+        s.bottom = rgb(4, 10, 30);
+        s.sweepCol = rgb(100, 170, 255);
+        s.sweepA = 0.05f;
+        s.sweepPos = 0.50f;
+        s.sweepWidth = 0.34f;
+        s.sweepSlope = 0.55f;
         s.glows = {
-            {0.28f, 0.54f, 0.52f, 0.46f, rgb(38, 126, 255)},
-            {0.74f, 0.34f, 0.48f, 0.40f, rgb(94, 196, 255)},
-            {0.56f, 0.90f, 0.44f, 0.30f, rgb(110, 90, 255)},
+            {0.30f, 0.58f, 0.58f, 0.52f, rgb(24, 92, 220)},
+            {0.72f, 0.46f, 0.54f, 0.42f, rgb(92, 72, 214)},
+            {0.52f, 0.80f, 0.62f, 0.30f, rgb(70, 180, 255)},
         };
         s.ribbons = {
-            {0.48f, 0.075f, 3.6f, 0.2f, 0.030f, 6.0f, 1.7f, 0.042f, 0.26f, rgb(80, 190, 255)},
-            {0.58f, -0.060f, 4.4f, 1.4f, 0.022f, 7.3f, 0.6f, 0.030f, 0.20f, rgb(140, 120, 255)},
-            {0.38f, 0.045f, 2.8f, 2.6f, 0.016f, 8.2f, 1.0f, 0.018f, 0.12f, rgb(130, 225, 255)},
+            {0.48f, 0.075f, 2.8f, 0.2f, 0.036f, 5.6f, 1.5f, 0.070f, 0.58f, rgb(64, 155, 255)},
+            {0.57f, 0.050f, 4.0f, 1.4f, 0.026f, 7.2f, 0.7f, 0.045f, 0.36f, rgb(150, 110, 255)},
+            {0.42f, 0.040f, 2.4f, 2.8f, 0.020f, 8.5f, 1.0f, 0.036f, 0.30f, rgb(150, 235, 255)},
+            {0.68f, 0.030f, 4.8f, 0.5f, 0.018f, 9.4f, 2.1f, 0.028f, 0.26f, rgb(255, 120, 205)},
+            {0.78f, 0.026f, 5.6f, 1.8f, 0.014f, 10.6f, 0.2f, 0.026f, 0.24f, rgb(80, 170, 255)},
+            {0.16f, 0.022f, 3.4f, 0.8f, 0.012f, 9.8f, 1.2f, 0.022f, 0.20f, rgb(255, 230, 170)},
         };
-        s.vignette = 0.50f;
+        s.vignette = 0.56f;
     } else { // aurora
         s.top = rgb(5, 8, 24);
         s.bottom = rgb(10, 22, 48);
@@ -387,13 +391,6 @@ Image renderWallpaper(const std::string &id) {
             float vy = (v - 0.5f);
             float vd = std::sqrt(vx * vx + vy * vy);
             float vig = 1.0f - s.vignette * smooth((vd - 0.34f) / 0.56f);
-            if (id == "psp") {
-                if ((y % 6) == 0 && u > 0.10f && u < 0.90f) {
-                    col.r = static_cast<uint8_t>(std::min(255, col.r + 3));
-                    col.g = static_cast<uint8_t>(std::min(255, col.g + 7));
-                    col.b = static_cast<uint8_t>(std::min(255, col.b + 12));
-                }
-            }
             // Subtle deterministic grain hides banding on 8-bit gradients.
             float grain = (hash2(x, y) - 0.5f) * 3.2f;
             col.r = static_cast<uint8_t>(std::clamp(col.r * vig + grain, 0.0f, 255.0f));
@@ -614,22 +611,23 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.dark = false;
         customWidget = true;
     } else if (themeId == "psp") {
+        // PSP XMB: glossy translucent blue glass, bright cyan-blue glow and pill shapes.
         p.chrome = ThemeChrome::PSP;
-        p.accent = rgb(56, 160, 255);
-        p.accent2 = rgb(100, 215, 255);
-        p.glass = rgba255(5, 9, 20, 220);
-        p.glassStrong = rgba255(8, 14, 28, 246);
+        p.accent = rgb(64, 152, 255);
+        p.accent2 = rgb(120, 214, 255);
+        p.glass = rgba255(8, 22, 52, 208);
+        p.glassStrong = rgba255(12, 32, 72, 240);
         p.text = rgb(242, 247, 255);
-        p.textDim = rgba255(206, 226, 255, 180);
-        p.textFaint = rgba255(170, 195, 230, 115);
-        p.stroke = rgba255(110, 190, 255, 80);
-        p.strokeStrong = rgba255(130, 215, 255, 155);
-        p.chip = rgba255(90, 170, 255, 40);
-        p.shadow = rgba255(0, 0, 0, 160);
+        p.textDim = rgba255(206, 226, 255, 190);
+        p.textFaint = rgba255(170, 195, 230, 120);
+        p.stroke = rgba255(120, 190, 255, 95);
+        p.strokeStrong = rgba255(160, 220, 255, 180);
+        p.chip = rgba255(70, 140, 230, 44);
+        p.shadow = rgba255(0, 0, 20, 185);
         p.onAccent = rgb(4, 10, 22);
-        p.widgetTop = rgb(10, 20, 40);
-        p.widgetBot = rgb(4, 8, 16);
-        p.cornerScale = 0.55f;
+        p.widgetTop = rgb(12, 28, 64);
+        p.widgetBot = rgb(4, 10, 28);
+        p.cornerScale = 0.60f;
         customWidget = true;
     } else {
         p.accent = rgb(79, 227, 193);

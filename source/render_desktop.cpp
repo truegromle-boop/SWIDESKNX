@@ -108,6 +108,30 @@ RectF App::cardScreenRect(const Card &card, float grow) const {
 
 void App::drawFallbackCover(Canvas &c, const Card &card, const RectF &r, float radius, float opacity, bool compact) {
     const uint32_t hsh = hashStr(card.itemId);
+    if (pal_.chrome == ThemeChrome::Win98) {
+        // Classic Windows tile: light gray beveled plate with the navy system disc.
+        const uint8_t alpha = static_cast<uint8_t>(std::clamp(255.0f * opacity, 0.0f, 255.0f));
+        const float rad = std::max(0.0f, radius - 8.0f);
+        c.fillRoundRect(r.x, r.y, r.w, r.h, rad, rgb(212, 208, 200, alpha));
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, rad, 1.4f, rgb(128, 128, 128, alpha));
+        c.fillRect(r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, 2.0f, rgba255(255, 255, 255, 200));
+        c.fillRect(r.x + 2.0f, r.y + 2.0f, 2.0f, r.h - 4.0f, rgba255(255, 255, 255, 200));
+        bool hb = card.snapshotType == ObjType::Homebrew;
+        float glyph = std::clamp(std::min(r.w, r.h) * 0.30f, 26.0f, 70.0f);
+        if (compact && r.w > 300.0f) glyph = std::clamp(r.h * 0.36f, 26.0f, 46.0f);
+        float gcx = r.x + r.w * 0.5f;
+        float gcy = r.y + r.h * 0.38f;
+        float circR = glyph * 0.90f;
+        c.fillCircle(gcx, gcy, circR, rgba255(0, 0, 128, alpha));
+        c.strokeCircle(gcx, gcy, circR, 1.4f, rgba255(0, 0, 64, alpha));
+        if (hb) {
+            TextStyle ts{FontWeight::Bold, glyph * 0.42f, rgba255(255, 255, 255, alpha)};
+            textVC(c, gcx, gcy - glyph * 0.60f, glyph * 1.20f, ts, "NRO");
+        } else {
+            drawIcon(c, Icon::Gamepad, gcx, gcy, glyph * 0.80f, rgba255(255, 255, 255, alpha));
+        }
+        return;
+    }
     const float mix1 = 0.20f + 0.22f * static_cast<float>(hsh & 0xFF) / 255.0f;
     RGBA cA = (hsh & 0x100) ? pal_.accent : pal_.accent2;
     RGBA cB = (hsh & 0x100) ? pal_.accent2 : pal_.accent;
@@ -288,6 +312,23 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         c.fillRect(r.x + 2.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(223, 223, 223));
         c.fillRect(r.x + 2.0f, r.y + r.h - 3.0f, r.w - 4.0f, 1.0f, rgb(128, 128, 128));
         c.fillRect(r.x + r.w - 3.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(128, 128, 128));
+    } else if (pal_.chrome == ThemeChrome::PSP) {
+        // PSP XMB widget: glossy dark-blue glass card with blue bloom and bright rim.
+        const RGBA wt = accent ? pal_.accent : pal_.widgetTop;
+        const RGBA wb = accent ? pal_.accent2 : pal_.widgetBot;
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(wb.r, wb.g, wb.b, 255));
+        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, wt, wb);
+        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.20f, r.y + r.h * 0.96f,
+                      std::max(r.w, r.h) * 0.55f, alphaOf(pal_.accent, 86));
+        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.82f, r.y + r.h * 0.12f,
+                      std::max(r.w, r.h) * 0.48f, rgba255(160, 220, 255, 42));
+        const float hlH = std::min(r.h * 0.46f, 56.0f);
+        if (hlH > 6.0f) {
+            ui::roundVGrad(c, r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, hlH, std::max(0.0f, radius - 2.0f),
+                           rgba255(180, 225, 255, 58), rgba255(180, 225, 255, 0), 0.0f, 1.0f);
+        }
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.4f,
+                          rgba255(140, 205, 255, 130));
     } else {
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(top.r, top.g, top.b, 255));
         ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);
@@ -1260,18 +1301,22 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     std::string style = "auto";
     auto st = config_.items.find(card.itemId);
     if (st != config_.items.end() && isValidCoverStyle(st->second.cover)) style = st->second.cover;
-    const bool light = style == "light";
+    // Win98 auto tiles use the bright classic gray style with dark ink instead of
+    // the dark glass cover look.
+    const bool winTile = pal_.chrome == ThemeChrome::Win98;
+    const bool light = style == "light" || (winTile && style == "auto");
     const bool compact = r.h <= 166.0f;
     RGBA ink = light ? ui::inkDark() : rgb(255, 255, 255);
     RGBA inkDim = light ? ui::inkDarkDim() : ui::whiteDim();
 
-    // Legibility scrim at the bottom.
+    // Legibility scrim at the bottom. Always a real gradient: a solid flat fill
+    // here covered the whole tile and made Win98 game cards very dark.
     if (light) {
-        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, rgba255(250, 251, 255, 0), rgba255(250, 251, 255, 240),
-                       compact ? 0.46f : 0.50f, 1.0f);
+        ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(244, 244, 240, 0), rgba255(232, 232, 226, 242),
+                          compact ? 0.46f : 0.50f, 1.0f);
     } else {
-        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, rgba255(4, 7, 16, 0), rgba255(4, 7, 16, 214),
-                       compact ? 0.30f : 0.42f, 1.0f);
+        ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(4, 7, 16, 0), rgba255(4, 7, 16, 214),
+                          compact ? 0.30f : 0.42f, 1.0f);
     }
 
     // Type badge (Homebrew only; widgets have their name chip).
@@ -1519,9 +1564,12 @@ std::string App::desktopSceneCacheKey(int di) const {
     addJoy(sysInfo_.joyconLeft);
     addJoy(sysInfo_.joyconRight);
     add(sysInfo_.memoryKnown ? "m1" : "m0");
-    add(std::to_string(sysInfo_.memUsed) + "." + std::to_string(sysInfo_.memTotal));
+    // Quantize to the values actually shown by the widgets (formatSize): raw
+    // mallinfo() bytes fluctuate every few seconds and used to invalidate the
+    // whole cached desktop scene (100-300 ms rebuild) without any visible change.
+    add(formatSize(sysInfo_.memUsed) + "." + formatSize(sysInfo_.memTotal));
     add(sysInfo_.storageKnown ? "s1" : "s0");
-    add(std::to_string(sysInfo_.sdFree) + "." + std::to_string(sysInfo_.sdTotal));
+    add(formatSize(sysInfo_.sdFree) + "." + formatSize(sysInfo_.sdTotal));
     add(sysInfo_.netKnown ? "n1" : "n0");
     add(sysInfo_.netConnected ? "nc1" : "nc0");
     add(sysInfo_.wirelessEnabled ? "w1" : "w0");

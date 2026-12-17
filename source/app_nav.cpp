@@ -1083,7 +1083,7 @@ void App::navigateLibrary(uint32_t p) {
 
 int App::settingsRowCount() const {
     switch (settingsSection_) {
-    case 0: return 9;
+    case 0: return 10;
     case 1: return 11;
     case 2: return 11;
     case 3: return 0;
@@ -1114,8 +1114,8 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Action, tr("Обои из галереи", "Wallpaper from gallery"),
                         isAlbumWallpaperId(desk.wallpaper) ? wallpaperName(desk.wallpaper) : tr("Выбрать…", "Choose…"),
                         true,
-                        tr("Выбрать скриншот из галереи Nintendo Switch (sdmc:/Nintendo/Album) в качестве обоев активного стола.",
-                           "Pick a Nintendo Switch Album screenshot (sdmc:/Nintendo/Album) as the active desktop wallpaper.")});
+                        tr("Выбрать скриншот из галереи Nintendo Switch (sdmc:/Nintendo/Album) или картинку из sdmc:/switch/DeskNX/media в качестве обоев активного стола.",
+                           "Pick a Nintendo Switch Album screenshot (sdmc:/Nintendo/Album) or an image from sdmc:/switch/DeskNX/media as the active desktop wallpaper.")});
         rows.push_back({SettingRow::Choice, tr("Язык интерфейса", "Interface language"),
                         config_.language == "ru" ? "Русский" : "English", true,
                         tr("Язык всех экранов, сообщений и подсказок. Русский и английский тексты адаптированы по ширине.",
@@ -1126,8 +1126,8 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Toggle, tr("Reduced Motion", "Reduced Motion"),
                         !config_.animations ? tr("—", "—") : (config_.reduceMotion ? yes : no), config_.animations,
                         config_.animations
-                            ? tr("Уменьшает интенсивность движения: переходы короче, без крупных смещений; состояния и фокус остаются понятными.",
-                                 "Reduces motion intensity: shorter transitions without large movement; state and focus stay clear.")
+                            ? tr("Без крупных движений: смена экранов и столов идёт коротким плавным затуханием (fade), фокус и прокрутка меняются сразу, карточки не перетекают. В отличие от «Анимации: выкл», мягкие переходы остаются.",
+                                 "Less motion without removing feedback: screen/desktop changes use a short gentle crossfade, focus and scrolling update instantly, cards do not morph. Unlike Animations off, soft fades remain.")
                             : tr("Недоступно, пока анимации выключены. Включите анимации, чтобы пользоваться Reduced Motion.",
                                  "Unavailable while animations are off. Turn animations on to use Reduced Motion.")});
         rows.push_back({SettingRow::Toggle, tr("Эффекты обоев", "Wallpaper effects"), config_.wallpaperEffects ? yes : no, true,
@@ -1136,6 +1136,9 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Toggle, tr("24-часовой формат", "24-hour clock"), config_.clock24 ? yes : no, true,
                         tr("Формат времени в часах, верхней панели и виджетах: 24 часа или 12 часов с AM/PM.",
                            "Time format in clocks, the top bar and widgets: 24-hour or 12-hour with AM/PM.")});
+        rows.push_back({SettingRow::Choice, tr("Шрифт интерфейса", "Interface font"), fontName(config_.font), true,
+                        tr("Встроенный Inter или свой шрифт .ttf из папки sdmc:/switch/DeskNX/fonts (подойдут бесплатные шрифты с Google Fonts).",
+                           "Built-in Inter or a custom .ttf from sdmc:/switch/DeskNX/fonts (free Google Fonts files work).")});
     } else if (section == 1) {
         const int n = static_cast<int>(config_.desktops.size());
         rows.push_back({SettingRow::Action, tr("Менеджер рабочих столов", "Desktop manager"),
@@ -1306,6 +1309,47 @@ void App::changeAccent(int delta) {
     showToast((ru() ? "Акцент: " : "Accent: ") + accentName(config_.accent), 0);
 }
 
+void App::changeFont(int delta) {
+    if (delta == 0) return;
+    // Re-scan the fonts folder so a newly copied TTF appears without restarting.
+    customFonts_ = platform_.listCustomFonts();
+    std::vector<std::pair<std::string, std::string>> opts;
+    opts.push_back({"builtin", "Inter"});
+    for (const auto &f : customFonts_) opts.push_back({f.id, f.name});
+    const int n = static_cast<int>(opts.size());
+    if (n <= 1) {
+        showToast(tr("Положите .ttf в sdmc:/switch/DeskNX/fonts (например, шрифт с Google Fonts)",
+                     "Put .ttf files into sdmc:/switch/DeskNX/fonts (e.g. a font from Google Fonts)"),
+                  0);
+        dirty_ = true;
+        return;
+    }
+    int idx = 0;
+    for (int i = 0; i < n; ++i) {
+        if (opts[static_cast<size_t>(i)].first == config_.font) {
+            idx = i;
+            break;
+        }
+    }
+    const int next = ((idx + delta) % n + n) % n;
+    if (next == idx) return;
+    config_.font = opts[static_cast<size_t>(next)].first;
+    if (!loadTextFont(config_.font)) {
+        config_.font = "builtin";
+        loadTextFont("builtin");
+        showToast(tr("Не удалось загрузить шрифт", "Could not load the font"), 2);
+    } else {
+        showToast((ru() ? "Шрифт: " : "Font: ") + fontName(config_.font), 0);
+    }
+    topbarCacheValid_ = false;
+    bgCacheValid_ = false;
+    desktopSceneValid_ = false;
+    libGridCacheValid_ = false;
+    widgetSprites_.clear();
+    saveConfig();
+    dirty_ = true;
+}
+
 void App::changeWallpaper(int delta) {
     if (config_.desktops.empty()) return;
     int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
@@ -1356,6 +1400,11 @@ void App::toggleAnimations() {
 void App::toggleReduceMotion() {
     if (!config_.animations) return;
     config_.reduceMotion = !config_.reduceMotion;
+    if (config_.reduceMotion) {
+        focusAnim_ = 1.0f;
+        focusAnimActive_ = false;
+        cardMorphs_.clear();
+    }
     saveConfig();
     dirty_ = true;
     showToast(config_.reduceMotion ? tr("Reduced Motion включён", "Reduced Motion on")
@@ -1453,6 +1502,8 @@ void App::changeSetting(int delta) {
         } else if (row == 8) {
             if (config_.clock24 == want) return;
             toggleClock24();
+        } else if (row == 9) {
+            changeFont(delta);
         }
     } else if (settingsSection_ == 1) {
         if (row == 1) switchDesktop(delta, true);
@@ -1484,6 +1535,7 @@ void App::activateSetting() {
             if (config_.animations) toggleReduceMotion();
         } else if (row == 7) toggleWallpaperEffects();
         else if (row == 8) toggleClock24();
+        else if (row == 9) changeFont(1);
     } else if (settingsSection_ == 1) {
         if (row == 0) openDesktopManager();
         else if (row == 1) changeSetting(1);
@@ -1511,6 +1563,7 @@ void App::activateSetting() {
             requestResetAppearance();
         } else if (row == 4) {
             saveConfig();
+            flushConfigSave();
             quitRequested_ = true;
         }
     }

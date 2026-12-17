@@ -509,6 +509,8 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.version = 1;
     c.theme = getStr(j, "theme", "aurora");
     c.accent = getStr(j, "accent", "auto");
+    c.font = sanitizeUtf8(getStr(j, "font", "builtin"), 64, true);
+    if (c.font.empty()) c.font = "builtin";
     c.language = getStr(j, "language", "ru");
     c.animations = getBool(j, "animations", true);
     c.reduceMotion = getBool(j, "reduceMotion", false);
@@ -574,6 +576,7 @@ std::string serializeConfig(const Config &cfg) {
     j["version"] = 1;
     j["theme"] = cfg.theme;
     j["accent"] = cfg.accent;
+    j["font"] = cfg.font;
     j["language"] = cfg.language;
     j["animations"] = cfg.animations;
     j["reduceMotion"] = cfg.reduceMotion;

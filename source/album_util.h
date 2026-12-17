@@ -92,7 +92,7 @@ inline bool hasImageExtNoCase(const std::string &name) {
         }
         return true;
     };
-    return ends(".jpg") || ends(".jpeg");
+    return ends(".jpg") || ends(".jpeg") || ends(".png");
 }
 
 inline std::string baseNameNoExt(const std::string &path) {

@@ -74,6 +74,7 @@ struct Config {
     int version = 1;
     std::string theme = "aurora";
     std::string accent = "auto";
+    std::string font = "builtin"; // builtin (Inter) or a TTF file name from DeskNX/fonts
     std::string language = "ru";
     bool animations = true;
     bool reduceMotion = false;

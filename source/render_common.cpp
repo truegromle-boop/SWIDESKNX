@@ -63,6 +63,27 @@ void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool
         c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
         return;
     }
+    if (pal_.chrome == ThemeChrome::PSP) {
+        // PSP XMB: glossy dark-blue glass with a bright specular top band and blue rim.
+        if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
+        RGBA top = mixc(base, rgb(110, 190, 255), 0.22f);
+        top.a = base.a;
+        RGBA bot = mixc(base, rgb(0, 4, 20), 0.40f);
+        bot.a = base.a;
+        ui::roundVGrad(c, x, y, w, h, r, top, bot);
+        const float hlH = std::min(h * 0.46f, 30.0f);
+        if (hlH > 3.0f) {
+            ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, hlH, std::max(0.0f, r - 1.5f),
+                           rgba255(170, 220, 255, 72), rgba255(170, 220, 255, 0), 0.0f, 1.0f);
+        }
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.3f,
+                          rgba255(130, 200, 255, 125));
+        if (w > 120.0f && h > 24.0f) {
+            const float inset = std::min(r, 18.0f) + 3.0f;
+            c.fillRect(x + inset, y + 2.5f, w - 2.0f * inset, 1.0f, rgba255(210, 240, 255, 82));
+        }
+        return;
+    }
     if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
     RGBA top = mixc(base, rgb(255, 255, 255), 0.10f);
     top.a = base.a;

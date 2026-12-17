@@ -25,7 +25,8 @@ public:
     TextRenderer(const TextRenderer &) = delete;
     TextRenderer &operator=(const TextRenderer &) = delete;
 
-    bool init(const ResourceLoader &loader);
+    // customFont (optional loader path) replaces all four Inter weights with one TTF.
+    bool init(const ResourceLoader &loader, const std::string &customFont = std::string());
     bool ready() const;
 
     float width(FontWeight w, float size, const std::string &utf8) const;

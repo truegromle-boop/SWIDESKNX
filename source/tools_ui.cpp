@@ -272,6 +272,7 @@ void App::navigatePowerMenu(uint32_t p) {
 void App::activatePowerItem(int index) {
     if (index == 0) {
         saveConfig();
+        flushConfigSave();
         const bool ok = platform_.requestReboot();
         overlay_ = Overlay::None;
         showToast(ok ? tr("Запрошена перезагрузка консоли", "Console reboot requested")
@@ -280,6 +281,7 @@ void App::activatePowerItem(int index) {
         dirty_ = true;
     } else if (index == 1) {
         saveConfig();
+        flushConfigSave();
         const bool ok = platform_.requestShutdown();
         overlay_ = Overlay::None;
         showToast(ok ? tr("Запрошено выключение консоли", "Console shutdown requested")
@@ -288,6 +290,7 @@ void App::activatePowerItem(int index) {
         dirty_ = true;
     } else if (index == 2) {
         saveConfig();
+        flushConfigSave();
         overlay_ = Overlay::None;
         quitRequested_ = true;
         dirty_ = true;

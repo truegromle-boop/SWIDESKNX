@@ -54,6 +54,8 @@ constexpr const char *kNroFilesCacheTmp = "sdmc:/switch/DeskNX/cache/nro-files.t
 constexpr const char *kCoversDir = "sdmc:/switch/DeskNX/covers";
 constexpr const char *kCacheWallpapersDir = "sdmc:/switch/DeskNX/cache/wallpapers";
 constexpr const char *kAlbumRoot = "sdmc:/Nintendo/Album";
+constexpr const char *kMediaDir = "sdmc:/switch/DeskNX/media";
+constexpr const char *kFontsDir = "sdmc:/switch/DeskNX/fonts";
 constexpr const char *kCoverPreviewPath = "sdmc:/switch/DeskNX/covers/_preview.img";
 constexpr const char *kCoverPreviewTmp = "sdmc:/switch/DeskNX/covers/_preview.tmp";
 constexpr size_t kMaxImageFileBytes = 16u * 1024u * 1024u;
@@ -94,6 +96,8 @@ void ensureCacheDirs() {
     if (!pathIsDirectory(kCacheIconsDir)) mkdir(kCacheIconsDir, 0777);
     if (!pathIsDirectory(kCoversDir)) mkdir(kCoversDir, 0777);
     if (!pathIsDirectory(kCacheWallpapersDir)) mkdir(kCacheWallpapersDir, 0777);
+    if (!pathIsDirectory(kMediaDir)) mkdir(kMediaDir, 0777);
+    if (!pathIsDirectory(kFontsDir)) mkdir(kFontsDir, 0777);
 }
 
 std::string tsvClean(const std::string &s) {
@@ -473,7 +477,9 @@ bool saveCachedRawImage(const std::string &file, const Image &img) {
     return true;
 }
 
-alignas(16) u8 gSgdbThreadStack[0x30000];
+// libnx threadCreate requires the static stack backing to be page-aligned
+// (otherwise it returns LibnxError_BadInput = 0x1759 and the worker never starts).
+alignas(0x1000) u8 gSgdbThreadStack[0x30000];
 
 // Smallest legal controller count is 0; each physical controller adds one.
 class SwitchPlatform final : public Platform {
@@ -485,6 +491,7 @@ public:
         romfsOk_ = R_SUCCEEDED(rc);
         logWriteResult(romfsOk_ ? LogLevel::Info : LogLevel::Warn, "platform: romfsInit", rc);
         if (!ensureConfigDir()) LOG_WARN("platform: config dir unavailable");
+        else ensureCacheDirs();
 
         LOG_INFO("platform: setsysInitialize");
         rc = setsysInitialize();
@@ -1697,27 +1704,46 @@ public:
             long long mtime = 0;
         };
         std::vector<Entry> found;
-        auto scanDir = [&](auto &self, const std::string &dir, int depth) -> void {
-            DIR *d = opendir(dir.c_str());
-            if (!d) return;
-            while (struct dirent *ent = readdir(d)) {
-                const std::string name = ent->d_name;
-                if (name.empty() || name[0] == '.') continue;
-                const std::string full = dir + "/" + name;
-                struct stat st {};
-                if (stat(full.c_str(), &st) != 0) continue;
-                if (S_ISDIR(st.st_mode)) {
-                    if (depth < 3) self(self, full, depth + 1);
-                } else if (S_ISREG(st.st_mode) && hasImageExtNoCase(name)) {
-                    if (found.size() < 300) {
-                        found.push_back(Entry{AlbumScreenshot{full, baseNameNoExt(name)},
-                                              static_cast<long long>(st.st_mtime)});
+        const char *roots[2] = {kAlbumRoot, kMediaDir};
+        for (int ri = 0; ri < 2; ++ri) {
+            const std::string root = roots[ri];
+            size_t entries = 0, dirs = 0, files = 0, statFailed = 0, matched = 0;
+            auto scanDir = [&](auto &self, const std::string &dir, int depth) -> void {
+                DIR *d = opendir(dir.c_str());
+                if (!d) {
+                    LOG_WARN("platform: album opendir failed path=%s errno=%d", dir.c_str(), errno);
+                    return;
+                }
+                while (struct dirent *ent = readdir(d)) {
+                    const std::string name = ent->d_name;
+                    if (name.empty() || name[0] == '.') continue;
+                    ++entries;
+                    const std::string full = dir + "/" + name;
+                    struct stat st {};
+                    if (stat(full.c_str(), &st) != 0) {
+                        ++statFailed;
+                        continue;
+                    }
+                    if (S_ISDIR(st.st_mode)) {
+                        ++dirs;
+                        if (depth < 3) self(self, full, depth + 1);
+                    } else if (S_ISREG(st.st_mode)) {
+                        ++files;
+                        if (hasImageExtNoCase(name)) {
+                            ++matched;
+                            if (found.size() < 300) {
+                                found.push_back(Entry{AlbumScreenshot{full, baseNameNoExt(name)},
+                                                      static_cast<long long>(st.st_mtime)});
+                            }
+                        }
                     }
                 }
-            }
-            closedir(d);
-        };
-        scanDir(scanDir, kAlbumRoot, 0);
+                closedir(d);
+            };
+            scanDir(scanDir, root, 0);
+            LOG_INFO("platform: album scan root=%s entries=%zu dirs=%zu files=%zu matched=%zu stat_fail=%zu",
+                     root.c_str(), entries, dirs, files, matched, statFailed);
+        }
         std::sort(found.begin(), found.end(), [](const Entry &a, const Entry &b) {
             if (a.mtime != b.mtime) return a.mtime > b.mtime;
             return a.shot.path > b.shot.path;
@@ -1727,6 +1753,37 @@ public:
         for (Entry &e : found) out.push_back(std::move(e.shot));
         LOG_INFO("platform: album screenshots=%zu", out.size());
         return out;
+    }
+
+    std::vector<CustomFont> listCustomFonts() override {
+        std::vector<CustomFont> out;
+        DIR *d = opendir(kFontsDir);
+        if (!d) return out;
+        while (struct dirent *ent = readdir(d)) {
+            const std::string name = ent->d_name;
+            if (name.empty() || name[0] == '.') continue;
+            const size_t dot = name.find_last_of('.');
+            if (dot == std::string::npos) continue;
+            std::string ext = name.substr(dot);
+            for (char &c : ext) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+            if (ext != ".ttf") continue;
+            const std::string full = std::string(kFontsDir) + "/" + name;
+            if (!pathIsFile(full)) continue;
+            out.push_back(CustomFont{name, baseNameNoExt(name), full});
+        }
+        closedir(d);
+        std::sort(out.begin(), out.end(), [](const CustomFont &a, const CustomFont &b) { return a.id < b.id; });
+        LOG_INFO("platform: custom fonts=%zu", out.size());
+        return out;
+    }
+
+    bool loadFontFile(const std::string &path, std::vector<uint8_t> &out) override {
+        std::string data;
+        if (!readWholeFile(path, data) || data.empty() || data.size() > 16u * 1024u * 1024u) return false;
+        out.assign(data.begin(), data.end());
+        return true;
     }
 
     bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) override {
@@ -2077,7 +2134,7 @@ private:
         job.revision = sgdbSnap_.revision;
         sgdbJob_ = std::move(job);
         Result rc = threadCreate(&sgdbThread_, &SwitchPlatform::sgdbThreadEntry, this, gSgdbThreadStack,
-                                 sizeof(gSgdbThreadStack), 0x2C, -2);
+                                 sizeof(gSgdbThreadStack), 0x30, -2);
         if (R_SUCCEEDED(rc)) rc = threadStart(&sgdbThread_);
         if (R_FAILED(rc)) {
             sgdbSnap_.phase = SgdbPhase::Error;
@@ -2086,6 +2143,7 @@ private:
             return false;
         }
         sgdbThreadRunning_ = true;
+        LOG_INFO("platform: sgdb worker started request=%d", job.request);
         return true;
     }
 

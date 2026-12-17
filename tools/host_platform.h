@@ -36,6 +36,8 @@ public:
     bool loadHomebrewIcon(const std::string &path, Image &out) override;
     std::vector<AlbumScreenshot> listAlbumScreenshots() override;
     bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) override;
+    std::vector<CustomFont> listCustomFonts() override;
+    bool loadFontFile(const std::string &path, std::vector<uint8_t> &out) override;
 
     std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,
                              bool &canceled) override;

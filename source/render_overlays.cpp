@@ -24,6 +24,22 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
         c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
         return;
     }
+    if (chrome == ThemeChrome::PSP && gActivePalette) {
+        // PSP XMB dialog: glossy deep-blue glass with a bright specular band.
+        const Palette &p = *gActivePalette;
+        c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
+        RGBA ptop = mixc(p.glassStrong, rgb(110, 190, 255), 0.22f);
+        ptop.a = p.glassStrong.a;
+        RGBA pbot = mixc(p.glassStrong, rgb(0, 4, 20), 0.42f);
+        pbot.a = p.glassStrong.a;
+        c.fillRoundRect(x, y, w, h, r, pbot);
+        ui::roundVGrad(c, x, y, w, h, r, ptop, pbot);
+        ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, std::min(54.0f, h * 0.32f), std::max(0.0f, r - 1.5f),
+                       rgba255(170, 220, 255, 66), rgba255(170, 220, 255, 0), 0.0f, 1.0f);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.5f,
+                          rgba255(140, 205, 255, 140));
+        return;
+    }
     c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
     c.fillRoundRect(x, y, w, h, r, bottom);
     ui::roundVGrad(c, x, y, w, h, r, top, bottom);
@@ -205,9 +221,10 @@ void App::drawWallpapersOverlay(Canvas &c) {
         textVC(c, cx, cy + 52.0f, 26.0f, ets, tr("В галерее пока нет скриншотов", "No screenshots in the gallery yet"));
         TextStyle eds{FontWeight::Regular, 13.5f, pal_.textDim};
         textVC(c, cx, cy + 82.0f, 22.0f, eds,
-               tr("Сделайте скриншот кнопкой Capture и выберите его здесь.", "Take a screenshot with the Capture button, then pick it here."));
+               tr("Скриншоты должны лежать на SD-карте: sdmc:/Nintendo/Album или sdmc:/switch/DeskNX/media (JPG/PNG).",
+                  "Screenshots must be stored on the SD card: sdmc:/Nintendo/Album or sdmc:/switch/DeskNX/media (JPG/PNG)."));
         TextStyle eps{FontWeight::Regular, 12.5f, pal_.textFaint};
-        textVC(c, cx, cy + 106.0f, 20.0f, eps, "sdmc:/Nintendo/Album");
+        textVC(c, cx, cy + 106.0f, 20.0f, eps, "sdmc:/Nintendo/Album · sdmc:/switch/DeskNX/media");
     } else if (count > 0) {
         const int topRow = std::clamp(wpicker_.topRow[tab], 0, std::max(0, (count + 3) / 4 - 2));
         for (int i = topRow * 4; i < count && i < (topRow + 2) * 4; ++i) {

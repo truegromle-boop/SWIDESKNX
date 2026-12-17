@@ -232,8 +232,11 @@ controls, atomic config persistence, and honest error/unavailable states.
     optional password is a 4–8 press D-pad gesture stored only as a salted
     SHA-256 digest (`lockSalt`/`lockHash`/`lockLength` in config, never the
     presses). Wrong entries shake/flag, setup asks for the gesture twice, the
-    locked screen requests sleep after 20 s idle, and boot/wake relock when the
-    option is on. Each theme chrome has its own original sign-in layout
+    locked screen requests sleep after 20 s idle (really sleeps in HOME-menu
+    host mode; NRO mode cannot hold sleep), and boot/wake relock when the
+    option is on. Wake-only events still swallow held input, and NRO tick-gap
+    wake detection is suppressed after known stock applet launches. Each theme
+    chrome has its own original sign-in layout
     (Glass card, SOCOMA frosted card, classic Win98 dialog, macOS login,
     PSP panel, Switch flat card, PS Vita glass card) showing clock/date,
     battery and the selected profile avatar/initial.

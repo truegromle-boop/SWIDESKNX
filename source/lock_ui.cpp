@@ -56,7 +56,12 @@ void App::lockNow(const char *reason) {
     lockAnim_ = 0.0f;
     lockIdle_ = 0.0f;
     lockSleepTried_ = false;
+    lockTouchArmed_ = false;
     lockSecond_ = -1;
+    for (int i = 0; i < 4; ++i) {
+        holdTime_[i] = 0.0f;
+        nextRepeat_[i] = 0.38f;
+    }
     touchTapPending_ = false;
     touchDragging_ = false;
     desktopTouchPending_ = false;
@@ -80,7 +85,12 @@ void App::startLockPasswordSetup() {
     lockAnim_ = 0.0f;
     lockIdle_ = 0.0f;
     lockSleepTried_ = false;
+    lockTouchArmed_ = false;
     lockSecond_ = -1;
+    for (int i = 0; i < 4; ++i) {
+        holdTime_[i] = 0.0f;
+        nextRepeat_[i] = 0.38f;
+    }
     overlay_ = Overlay::None;
     screen_ = Screen::Settings;
     settingsSection_ = 2;
@@ -124,6 +134,7 @@ void App::unlockNow(const char *reason) {
     lockWrong_ = 0.0f;
     lockIdle_ = 0.0f;
     lockSleepTried_ = false;
+    lockTouchArmed_ = false;
     if (wasSetup) {
         screen_ = Screen::Settings;
         settingsSection_ = 2;
@@ -297,8 +308,10 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
     }
     if (swallowInput) return;
 
-    uint32_t pressed = 0;
-    addNav(input.held, dt, pressed);
+    // Edge-only input: holding a D-pad direction must insert exactly one
+    // password press (addNav would repeat after 0.38 s).
+    const uint32_t pressed = input.held & ~prevHeld_;
+    prevHeld_ = input.held;
     bool activity = false;
     const struct {
         uint32_t bit;
@@ -318,11 +331,19 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
         lockBackKey();
         activity = true;
     }
-    if (input.touchDown || input.touchHeld) activity = true;
-    if (input.touchUp) {
+    if (input.touchDown) {
+        lockTouchArmed_ = true;
         activity = true;
-        const bool handled = handleTap(input.touchX, input.touchY);
-        if (!handled && !lockSetup_ && !lockPasswordSet()) unlockNow("tap");
+    }
+    if (input.touchHeld) activity = true;
+    if (input.touchUp) {
+        const bool armed = lockTouchArmed_;
+        lockTouchArmed_ = false;
+        if (armed) {
+            activity = true;
+            const bool handled = handleTap(input.touchX, input.touchY);
+            if (!handled && !lockSetup_ && !lockPasswordSet()) unlockNow("tap");
+        }
     }
     if (activity) {
         lockIdle_ = 0.0f;

@@ -2582,17 +2582,22 @@ static void scnLockSpec() {
         s.settle(4, 0.02f);
         const bool unlockedByA = !s.app.isLocked();
         s.shot("lock_02_unlocked_desktop");
-        s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleWake;
-        s.frame({}, 0.03f);
+        s.plat.lifecycleQueue = LifecycleWake; // wake-only event (NRO tick-gap shape)
+        RawInput wakeHeld;
+        wakeHeld.held = Btn::Confirm;
+        s.frame(wakeHeld, 0.03f);
         const bool relockedOnWake = s.app.isLocked();
+        s.frame({}, 0.03f);
+        const bool wakeHeldSwallowed = s.app.isLocked();
         s.settle(430, 0.05f); // >20 s locked: idle auto-sleep request
         const bool autoSleep = s.plat.sleepCalls >= 1 && s.app.isLocked();
         s.tap(640.0f, 620.0f); // no password: any tap unlocks
         s.settle(3, 0.02f);
         const bool unlockedByTap = !s.app.isLocked();
-        std::printf("[lockspec] boot=%d unlock_a=%d wake=%d auto_sleep=%d unlock_tap=%d\n", lockedAtBoot ? 1 : 0,
-                    unlockedByA ? 1 : 0, relockedOnWake ? 1 : 0, autoSleep ? 1 : 0, unlockedByTap ? 1 : 0);
-        check(lockedAtBoot && unlockedByA && relockedOnWake && autoSleep && unlockedByTap,
+        std::printf("[lockspec] boot=%d unlock_a=%d wake=%d swallowed=%d auto_sleep=%d unlock_tap=%d\n",
+                    lockedAtBoot ? 1 : 0, unlockedByA ? 1 : 0, relockedOnWake ? 1 : 0, wakeHeldSwallowed ? 1 : 0,
+                    autoSleep ? 1 : 0, unlockedByTap ? 1 : 0);
+        check(lockedAtBoot && unlockedByA && relockedOnWake && wakeHeldSwallowed && autoSleep && unlockedByTap,
               "lockspec.boot_wake_autosleep_and_unlock");
     }
     // Password setup from Settings, salted hash persistence, lock now, wrong/correct, mismatch, wake relock.
@@ -2609,7 +2614,7 @@ static void scnLockSpec() {
         s.settle(8, 0.02f);
         const bool setupLocked = s.app.isLocked();
         s.shot("lock_03_setup_make");
-        s.press(Btn::Up);
+        s.hold(Btn::Up, 30); // >0.38 s: must still count as one press (no key repeat)
         s.press(Btn::Up);
         s.press(Btn::Confirm); // 2 presses: too short, stays in setup
         s.settle(3, 0.02f);
@@ -2620,7 +2625,7 @@ static void scnLockSpec() {
         s.press(Btn::Confirm); // 4 presses -> repeat
         s.settle(4, 0.02f);
         s.shot("lock_05_setup_repeat");
-        s.press(Btn::Up);
+        s.hold(Btn::Up, 30); // held direction again inserts one press
         s.press(Btn::Up);
         s.press(Btn::Down);
         s.press(Btn::Right); // matches UUDR -> save + return to Settings
@@ -2712,7 +2717,33 @@ static void scnLockSpec() {
         s.press(Btn::Up); // one pip filled, not enough to submit
         s.frame({}, 0.02f);
         s.shot(std::string("lock_theme_") + tc.id);
-        check(s.app.isLocked(), std::string("lockspec.theme_") + tc.id + "_renders_locked");
+        const bool lockedBefore = s.app.isLocked();
+        s.press(Btn::Down);
+        s.press(Btn::Left);
+        s.press(Btn::Right); // completes UDLR
+        s.settle(3, 0.02f);
+        check(lockedBefore && s.app.isLocked() == false,
+              std::string("lockspec.theme_") + tc.id + "_renders_and_unlocks");
+    }
+    // Touch on "Lock now": the tap's touchUp must not immediately unlock the new lock screen.
+    {
+        Session s("lockspec_touch", kRichRu);
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(8, 0.02f);
+        s.tap(164.0f, 293.0f); // System
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 11; ++i) s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("lock_09_touch_lock_row");
+        s.tap(1144.0f, 583.0f); // action button of row 11 "Заблокировать сейчас"
+        s.settle(3, 0.02f);
+        const bool lockedByTouch = s.app.isLocked();
+        s.shot("lock_10_touch_locked");
+        s.press(Btn::Confirm);
+        s.settle(3, 0.02f);
+        const bool unlockedByA = !s.app.isLocked();
+        check(lockedByTouch && unlockedByA, "lockspec.touch_lock_now_stays_locked");
     }
 }
 

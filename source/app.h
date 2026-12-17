@@ -343,6 +343,7 @@ private:
     float lockAnim_ = 0.0f;
     float lockIdle_ = 0.0f;
     bool lockSleepTried_ = false;
+    bool lockTouchArmed_ = false;
     int lockSecond_ = -1;
     uint64_t lockSaltCounter_ = 0;
 

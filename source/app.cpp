@@ -2075,7 +2075,7 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
     // Resume from HOME/sleep or dock/undock: re-read clock and sensors right
     // away, recentre the gyro posture and drop any button/touch held from the
     // old session so stale input cannot activate a tile on the first frame.
-    if (focusGained || docked || handheld) {
+    if (focusGained || docked || handheld || woke) {
         refreshSystem(true);
         refreshDate();
         dateTimer_ = 1.0f;

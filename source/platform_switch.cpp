@@ -1995,8 +1995,13 @@ public:
         // wake so the optional lock screen can re-lock in NRO mode too.
         const u64 nowTick = armGetSystemTick();
         const u64 freq = armGetSystemTickFreq();
-        if (pollTickValid_ && nowTick > lastPollTick_ && freq > 0 && nowTick - lastPollTick_ >= freq * 3ull)
-            ev |= LifecycleWake;
+        if (pollTickValid_ && nowTick > lastPollTick_ && freq > 0 && nowTick - lastPollTick_ >= freq * 3ull) {
+            // Known blocking applet launches (Album/Controllers/Mii/Profile or
+            // SAMS system screens) are not console sleep; skip exactly the first
+            // gap caused by returning from them.
+            if (skipWakeOnce_) skipWakeOnce_ = false;
+            else ev |= LifecycleWake;
+        }
         lastPollTick_ = nowTick;
         pollTickValid_ = true;
         const AppletFocusState fs = appletGetFocusState();
@@ -2968,6 +2973,7 @@ public:
         const u64 t0 = armGetSystemTick();
         LOG_INFO("platform: openGallery begin");
         const Result rc = albumLaShowAllAlbumFiles();
+        skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openGallery result", rc);
         LOG_INFO("platform: openGallery elapsed_ms=%llu",
                  static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - t0)));
@@ -2980,6 +2986,7 @@ public:
         hidLaCreateControllerSupportArg(&arg);
         HidLaControllerSupportResultInfo result {};
         const Result rc = hidLaShowControllerSupport(&result, &arg);
+        skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openControllersMenu result", rc);
         return R_SUCCEEDED(rc);
     }
@@ -2987,6 +2994,7 @@ public:
     bool openMiiEditor() override {
         LOG_INFO("platform: openMiiEditor begin");
         const Result rc = miiLaShowMiiEdit(MiiSpecialKeyCode_Normal);
+        skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openMiiEditor result", rc);
         return R_SUCCEEDED(rc);
     }
@@ -3009,6 +3017,7 @@ public:
 #else
         const Result rc = friendsLaShowMyProfile(uid);
 #endif
+        skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openUserProfile result", rc);
         return R_SUCCEEDED(rc);
     }
@@ -3679,6 +3688,9 @@ private:
         if (msg == 0x02u) rc = libappletRequestHomeMenu();
         else if (msg == 0x0bu) rc = libappletRequestJumpToSystemUpdate();
         else return StockAppletResult::Unavailable;
+        // Returning from stock settings/HOME can take seconds; do not turn that
+        // poll gap into a lock-screen wake event.
+        skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, label, rc);
         LOG_INFO("platform: %s sams=0x%X result=%d", label, static_cast<unsigned>(msg), R_SUCCEEDED(rc) ? 1 : 0);
         return R_SUCCEEDED(rc) ? StockAppletResult::Opened : StockAppletResult::Unavailable;
@@ -4151,6 +4163,7 @@ private:
     ApmPerformanceMode lastPerfMode_ = ApmPerformanceMode_Normal;
     u64 lastPollTick_ = 0;
     bool pollTickValid_ = false;
+    bool skipWakeOnce_ = false;
 
     using GameCacheEntry = desknx::switchcache::GameCacheRow;
     using NroCacheEntry = desknx::switchcache::NroCacheRow;

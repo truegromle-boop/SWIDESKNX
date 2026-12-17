@@ -20,7 +20,7 @@ enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launch
 enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
-enum class ConfirmAction { None, DeleteDesktop, ResetAppearance, ResetAllSettings };
+enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings };
 
 struct LibraryItem {
     std::string id;
@@ -284,6 +284,7 @@ private:
     float gyroInvalidTime_ = 0.0f;
     float parallaxX_ = 0.0f, parallaxY_ = 0.0f;
     bool parallaxAnimating_ = false;
+    float selectionGlowTimer_ = 0.0f;
     Canvas topbarCache_;
     std::string topbarCacheKey_;
     bool topbarCacheValid_ = false;
@@ -531,6 +532,8 @@ private:
     void dmAddDesktop();
     void dmRequestDelete();
     void dmRequestRename();
+    void requestDeleteLibraryItem(const std::string &itemId);
+    void performDeleteLibraryItem(const std::string &itemId);
     void requestResetAppearance();
     void requestResetAllSettings();
     void openConfirm(const ConfirmState &cs);

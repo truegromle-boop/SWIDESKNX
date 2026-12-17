@@ -1827,6 +1827,9 @@ void App::openLibItemMenu(const std::string &itemId) {
             if (!widget && it->type == ObjType::Game) {
                 items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
             }
+            if (!widget) {
+                items.push_back({tr("Удалить с консоли…", "Delete from console…"), "", true, true, false, Icon::Trash, true});
+            }
         },
         false, 0.0f, 0.0f);
 }
@@ -2060,13 +2063,25 @@ void App::activateMenuItem(int index) {
         }
         const bool widget = it->type == ObjType::Widget;
         if (!widget) {
-            switch (index) {
-            case 0: requestLaunch(subject); return;
-            case 1: openAddToDesktopMenu(subject); return;
-            case 2: favoriteAndClose(); return;
-            case 3: openCardDetails(subject); return;
-            case 4: openSteamGridPicker(subject); return;
-            default: return;
+            if (it->type == ObjType::Game) {
+                switch (index) {
+                case 0: requestLaunch(subject); return;
+                case 1: openAddToDesktopMenu(subject); return;
+                case 2: favoriteAndClose(); return;
+                case 3: openCardDetails(subject); return;
+                case 4: openSteamGridPicker(subject); return;
+                case 5: requestDeleteLibraryItem(subject); return;
+                default: return;
+                }
+            } else {
+                switch (index) {
+                case 0: requestLaunch(subject); return;
+                case 1: openAddToDesktopMenu(subject); return;
+                case 2: favoriteAndClose(); return;
+                case 3: openCardDetails(subject); return;
+                case 4: requestDeleteLibraryItem(subject); return;
+                default: return;
+                }
             }
         } else {
             switch (index) {
@@ -2257,9 +2272,89 @@ void App::cancelConfirm() {
     dirty_ = true;
 }
 
+void App::requestDeleteLibraryItem(const std::string &itemId) {
+    LibraryItem *it = item(itemId);
+    if (!it || it->type == ObjType::Widget) return;
+    const std::string title = displayTitle(*it);
+    ConfirmState cs;
+    cs.action = ConfirmAction::DeleteLibraryItem;
+    cs.payloadId = itemId;
+    cs.title = tr("Удалить с консоли?", "Delete from console?");
+    if (it->type == ObjType::Homebrew) {
+        cs.message = (ru() ? "Файл Homebrew «" : "Homebrew \"") + title + (ru() ? "» (" : "\" (") + it->path +
+                     tr(") будет удалён с SD-карты. Обложка и настройки DeskNX для него также будут удалены. Отменить это действие нельзя.",
+                        ") will be deleted from the SD card. Its DeskNX cover and settings will also be removed. This cannot be undone.");
+    } else {
+        cs.message = (ru() ? "Игра «" : "Game \"") + title +
+                     tr("» будет полностью удалена с консоли. Отменить это действие нельзя.",
+                        "\" will be permanently removed from the console. This cannot be undone.");
+    }
+    cs.confirmLabel = tr("Удалить", "Delete");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    cs.destructive = true;
+    cs.showCancel = true;
+    cs.focus = 1;
+    cs.returnTo = Overlay::None;
+    openConfirm(cs);
+}
+
+void App::performDeleteLibraryItem(const std::string &itemId) {
+    auto found = items_.find(itemId);
+    if (found == items_.end()) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    const std::string title = displayTitle(found->second);
+    const ObjType type = found->second.type;
+    std::string err;
+    bool ok = false;
+    if (type == ObjType::Homebrew) {
+        ok = platform_.deleteHomebrewFile(found->second.path, err);
+    } else if (type == ObjType::Game) {
+        ok = platform_.deleteInstalledApplication(itemId, err);
+    }
+    if (!ok) {
+        LOG_WARN("app: delete item failed id=%s err=%s", itemId.c_str(), err.c_str());
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        showToast(err.empty() ? std::string(tr("Не удалось удалить приложение", "Could not delete the application"))
+                              : sanitizeUtf8(err, 120, true),
+                  2);
+        return;
+    }
+    LOG_INFO("app: deleted item from console id=%s type=%d", itemId.c_str(), static_cast<int>(type));
+    config_.items.erase(itemId);
+    for (Desktop &d : config_.desktops) {
+        d.cards.erase(std::remove_if(d.cards.begin(), d.cards.end(),
+                                     [&](const Card &c) { return c.itemId == itemId; }),
+                      d.cards.end());
+    }
+    items_.erase(itemId);
+    scan_.seen.erase(itemId);
+    if (libSelectedId_ == itemId) libSelectedId_.clear();
+    saveConfig();
+    overlay_ = Overlay::None;
+    if (!config_.desktops.empty()) {
+        const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+        const int cnt = static_cast<int>(config_.desktops[static_cast<size_t>(di)].cards.size());
+        if (deskFocusIndex_ >= cnt) deskFocusIndex_ = cnt > 0 ? cnt - 1 : -1;
+    }
+    rebuildVisible();
+    ensureSelectionVisible();
+    dirty_ = true;
+    showToast((ru() ? "Удалено с консоли: " : "Removed from console: ") + sanitizeUtf8(title, 64, true), 1);
+}
+
 void App::performConfirm() {
     ConfirmAction act = confirm_.action;
     confirm_.action = ConfirmAction::None;
+    if (act == ConfirmAction::DeleteLibraryItem) {
+        const std::string id = confirm_.payloadId;
+        overlay_ = Overlay::None;
+        performDeleteLibraryItem(id);
+        return;
+    }
     if (act == ConfirmAction::DeleteDesktop) {
         int n = static_cast<int>(config_.desktops.size());
         int idx = confirm_.payload;

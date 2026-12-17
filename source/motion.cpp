@@ -72,12 +72,12 @@ void App::updateParallax(float dt) {
             // the player; deltas against the calibrated posture become tilt.
             auto deadzone = [](float v) {
                 const float a = std::fabs(v);
-                if (a <= 0.05f) return 0.0f;
-                const float n = std::min(1.0f, (a - 0.05f) / 0.85f);
+                if (a <= 0.03f) return 0.0f;
+                const float n = std::min(1.0f, (a - 0.03f) / 0.72f);
                 return v < 0.0f ? -n : n;
             };
-            targetX = deadzone(-(ax - gyroBaseX_) * 2.6f);
-            targetY = deadzone(-(az - gyroBaseZ_) * 2.0f);
+            targetX = deadzone(-(ax - gyroBaseX_) * 4.0f);
+            targetY = deadzone(-(az - gyroBaseZ_) * 3.2f);
             gyroInvalidTime_ = 0.0f;
         } else {
             gyroInvalidTime_ += dt;
@@ -94,10 +94,10 @@ void App::updateParallax(float dt) {
     // Instant snap when motion is disabled/animations are off; otherwise a
     // gentle low-pass so the background never feels twitchy.
     const bool snap = !config_.animations || !config_.wallpaperEffects;
-    const float k = snap ? 1.0f : (1.0f - std::exp(-dt * (config_.reduceMotion ? 4.2f : 6.5f)));
+    const float k = snap ? 1.0f : (1.0f - std::exp(-dt * (config_.reduceMotion ? 5.0f : 8.0f)));
     gyroSmoothX_ += (targetX - gyroSmoothX_) * k;
     gyroSmoothY_ += (targetY - gyroSmoothY_) * k;
-    const float ampScale = config_.reduceMotion ? 0.72f : 1.0f;
+    const float ampScale = config_.reduceMotion ? 0.85f : 1.0f;
     const float nx = std::clamp(gyroSmoothX_, -1.0f, 1.0f) * ui_layout::kParallaxMaxX * ampScale;
     const float ny = std::clamp(gyroSmoothY_, -1.0f, 1.0f) * ui_layout::kParallaxMaxY * ampScale;
     parallaxAnimating_ = std::fabs(nx - parallaxX_) > 0.20f || std::fabs(ny - parallaxY_) > 0.20f;

@@ -1783,6 +1783,57 @@ public:
         return std::string(buf.data());
     }
 
+    bool deleteInstalledApplication(const std::string &gameId, std::string &error) override {
+        error.clear();
+        u64 id = 0;
+        if (!parseGameId(gameId, id) || id == 0) {
+            error = tr("Некорректный идентификатор игры.", "Invalid game identifier.");
+            return false;
+        }
+        if (!nsOk_) {
+            error = tr("Служба приложений недоступна.", "Application service unavailable.");
+            return false;
+        }
+        const std::string key = hexTitleId(id);
+        const Result rc = nsDeleteApplicationCompletely(id);
+        char code[16];
+        std::snprintf(code, sizeof(code), "0x%X", static_cast<unsigned>(rc));
+        LOG_INFO("deleteApplication: game=%s rc=%s", key.c_str(), code);
+        if (R_FAILED(rc)) {
+            error = std::string(tr("Консоль отклонила удаление (", "The console rejected the removal (")) + code + ").";
+            return false;
+        }
+        // Best-effort cleanup of DeskNX caches tied to the removed title.
+        loadGameCache();
+        gameCache_.erase(key);
+        writeGameCache();
+        const std::string cover = customCoverPathForItem(gameId);
+        if (!cover.empty()) remove(cover.c_str());
+        remove(iconCachePath(key).c_str());
+        remove((std::string(kCoversDir) + "/_preview_" + key + ".img").c_str());
+        return true;
+    }
+
+    bool deleteHomebrewFile(const std::string &path, std::string &error) override {
+        error.clear();
+        if (!isValidHomebrewPath(path)) {
+            error = tr("Недопустимый путь Homebrew.", "Invalid homebrew path.");
+            return false;
+        }
+        struct stat st {};
+        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            error = tr("Файл Homebrew не найден на SD-карте.", "Homebrew file not found on the SD card.");
+            return false;
+        }
+        const int rc = remove(path.c_str());
+        LOG_INFO("deleteHomebrew: path=%s rc=%d", path.c_str(), rc);
+        if (rc != 0) {
+            error = tr("Не удалось удалить файл с SD-карты.", "Could not delete the file from the SD card.");
+            return false;
+        }
+        return true;
+    }
+
     LaunchOutcome launchGame(const std::string &gameId) override { return launchGameAs(gameId, std::string()); }
 
     LaunchOutcome launchGameAs(const std::string &gameId, const std::string &profileUid) override {

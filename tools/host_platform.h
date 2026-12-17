@@ -63,6 +63,8 @@ public:
     LaunchOutcome launchGame(const std::string &gameId) override;
     LaunchOutcome launchGameAs(const std::string &gameId, const std::string &profileUid) override;
     LaunchOutcome launchHomebrew(const std::string &path) override;
+    bool deleteInstalledApplication(const std::string &gameId, std::string &error) override;
+    bool deleteHomebrewFile(const std::string &path, std::string &error) override;
     std::vector<ConsoleProfile> listProfiles() override;
     std::string defaultProfileUid() override;
     bool profileSelectionApplies() const override { return profileApplies_; }

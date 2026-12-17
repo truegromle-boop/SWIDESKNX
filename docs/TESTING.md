@@ -65,7 +65,8 @@ Homebrew + chain-load quit), `library` (фильтры L/R, карточка Los
 Favorites, настройки), `touchspec` (drag в edit mode, свайп библиотеки),
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
 profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
-controller carry, mid-slide, short swipe ignored), `parallax` (synthetic gyro
+controller carry, mid-slide, short swipe ignored), `deletespec` (game uninstall
+and homebrew file deletion via library context menu/confirm), `parallax` (synthetic gyro
 tilt shifts the background while cached cards stay pixel-identical), `wallpapers`
 (album JPG/PNG, reload, touch pick,
 Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
@@ -75,7 +76,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.7.3)
+## 2. Чек-лист проверки на консоли (1.7.4)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -122,13 +123,19 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     заметно меняет фон (свечение/волны/ленты vs статичный градиент); при
     включённом режиме фон мягко смещается от наклона консоли (в логе
     `platform: sixaxis handheld ok`/`fullkey ok`), карточки при этом стоят на
-    месте; в Reduced Motion параллакс мягче (0.72 амплитуды), а при Анимации выкл
-    или выключенных «Живых обоях» отключён.
+    месте; в Reduced Motion параллакс мягче (0.85 амплитуды), а при Анимации выкл
+    или выключенных «Живых обоях» отключён. На выбранной карточке виден бегущий
+    блик свечения; в Reduced Motion он медленнее, при Анимации выкл замирает.
 11. **Виджеты:** часы 2×1 уже с календарём справа, 2×2/3×2/2×3 без пустых
     половин; у виджета контроллеров заряд Joy-Con показан один раз; в виджете
     «Сеть» отображаются Bluetooth вкл/выкл и число Bluetooth-контроллеров; на PS
     Vita верхние показатели выровнены по центру светлой полосы.
-12. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+12. **Удаление из библиотеки:** контекстное меню (X/«…») → «Удалить с консоли…»
+    → диалог с «Отменой» по умолчанию → подтверждение: игра удаляется из
+    консоли (`nsDeleteApplicationCompletely`, проверить исчезновение из HOME),
+    Homebrew-файл исчезает с SD-карты; карточки на столах и запись библиотеки
+    удаляются; ошибки показывают код консоли.
+13. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
@@ -141,9 +148,9 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.7.3 log start`, `main: start version=1.7.3
+- Полезные маркеры: `=== DeskNX 1.7.4 log start`, `main: start version=1.7.4
   build=...`, `platform: firmware=`, `platform: sixaxis`, `sgdb: http`,
-  `platform: cache trimmed`,
+  `platform: cache trimmed`, `deleteApplication:`, `deleteHomebrew:`,
   `app: boot healthy marker written`,
   `scanGames: done`, `scanHomebrew: done`, `platform: album scan root=`,
   `sgdb:`, `flushConfigSave failed`, `assertion failed`, `fatal signal`,

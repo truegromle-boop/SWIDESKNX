@@ -251,6 +251,18 @@ public:
         (void)gameId;
         (void)kind;
     }
+    // Permanently remove a library entry from storage: an installed game
+    // (uninstall application) or a homebrew .nro file on the SD card.
+    virtual bool deleteInstalledApplication(const std::string &gameId, std::string &error) {
+        (void)gameId;
+        error = "Unsupported";
+        return false;
+    }
+    virtual bool deleteHomebrewFile(const std::string &path, std::string &error) {
+        (void)path;
+        error = "Unsupported";
+        return false;
+    }
     virtual void sgdbLoadPreview(int assetIndex) { (void)assetIndex; }
     virtual void sgdbApply(const std::string &itemId, int assetIndex) {
         (void)itemId;

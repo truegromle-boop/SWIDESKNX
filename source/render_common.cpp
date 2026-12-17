@@ -279,7 +279,7 @@ struct GlowMaskPixel {
     int16_t dx;
     int16_t dy;
     uint8_t cov;
-    uint8_t grad;
+    uint8_t around; // normalized 0..1 angle around the tile (for flowing sheen)
 };
 struct GlowMask {
     std::vector<GlowMaskPixel> px;
@@ -332,12 +332,11 @@ const std::vector<GlowMaskPixel> &selectionGlowMask(int w, int h, float rawR, fl
                 a = std::clamp(wide * 0.20f + core * 0.36f, 0.0f, 1.0f);
             }
             if (a < 0.02f) continue;
-            const float nx = (fx - cx) / std::max(1.0f, hw);
-            const float ny = (fy - cy) / std::max(1.0f, hh);
-            const float grad = std::clamp(0.5f + 0.25f * (nx + ny), 0.0f, 1.0f);
+            const float ang = std::atan2(fy - cy, fx - cx);
+            const float around = std::clamp(ang / (2.0f * kPi) + 0.5f, 0.0f, 1.0f);
             mask.px.push_back(GlowMaskPixel{static_cast<int16_t>(xx), static_cast<int16_t>(yy),
                                             static_cast<uint8_t>(std::clamp(a * 255.0f + 0.5f, 0.0f, 255.0f)),
-                                            static_cast<uint8_t>(grad * 255.0f + 0.5f)});
+                                            static_cast<uint8_t>(around * 255.0f + 0.5f)});
         }
     }
     auto res = cache.emplace(key, std::move(mask));
@@ -359,14 +358,25 @@ void App::drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, 
     // The glow overlay is used consistently on every theme (including Win98,
     // where it is a deliberate focus-state highlight over the flat chrome).
     const auto &mask = selectionGlowMask(w, h, rawR, spread);
-    const float maxA = 232.0f * intensity;
+    const float maxA = 238.0f * intensity;
+    // Animated "перелив": accent/accent2 alternate around the contour while a
+    // brighter highlight arc travels along the halo. Reduced Motion slows it
+    // down, Animations off freezes it at a pleasant static position.
+    const float flowSpeed = config_.reduceMotion ? 1.25f : 2.6f;
+    const float phase = config_.animations ? animTime_ * flowSpeed : 0.35f;
     for (const GlowMaskPixel &p : mask) {
         const int px = x + p.dx;
         const int py = y + p.dy;
         if (px < 0 || py < 0 || px >= c.w || py >= c.h) continue;
-        const float t = static_cast<float>(p.grad) * (1.0f / 255.0f);
-        RGBA col = mixc(colA, colB, t);
-        col.a = static_cast<uint8_t>(std::clamp((static_cast<float>(p.cov) * maxA) / 255.0f + 0.5f, 0.0f, 255.0f));
+        const float ang = static_cast<float>(p.around) * (1.0f / 255.0f) * 2.0f * kPi;
+        const float wave = 0.5f + 0.5f * std::sin(ang + phase);
+        const float sheenArg = 0.5f + 0.5f * std::sin(ang - phase * 0.85f + 1.15f);
+        const float sheen = sheenArg * sheenArg * sheenArg * sheenArg;
+        RGBA col = mixc(colA, colB, wave);
+        col = mixc(col, rgb(255, 255, 255), 0.58f * sheen);
+        const float strength = 0.78f + 0.22f * wave + 0.34f * sheen;
+        col.a = static_cast<uint8_t>(
+            std::clamp((static_cast<float>(p.cov) * maxA * strength) / 255.0f + 0.5f, 0.0f, 255.0f));
         if (col.a == 0) continue;
         if (col.a == 255) {
             c.px[static_cast<size_t>(py) * static_cast<size_t>(c.w) + static_cast<size_t>(px)] = col;
@@ -494,11 +504,11 @@ void App::drawTopBar(Canvas &c) {
     const float ax = profR.x + 23.0f, ay = profR.cy() + dy;
     if (sp) {
         if (sp->avatarValid && sp->avatar.valid()) {
-            c.drawImageCover(sp->avatar, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, 1.0f);
-            c.strokeCircle(ax, ay, 16.0f, 1.6f, alphaOf(pal_.accent, 180));
+            c.drawImageCover(sp->avatar, ax - 17.0f, ay - 17.0f, 34.0f, 34.0f, 17.0f, 1.0f);
+            c.strokeCircle(ax, ay, 18.0f, 1.6f, alphaOf(pal_.accent, 180));
         } else {
-            ui::roundVGrad(c, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, pal_.accent, pal_.accent2);
-            c.strokeCircle(ax, ay, 15.8f, 1.2f, alphaOf(rgb(255, 255, 255), 80));
+            ui::roundVGrad(c, ax - 17.0f, ay - 17.0f, 34.0f, 34.0f, 17.0f, pal_.accent, pal_.accent2);
+            c.strokeCircle(ax, ay, 17.8f, 1.2f, alphaOf(rgb(255, 255, 255), 80));
             std::string initial = "?";
             auto cps = utf8Decode(sp->nickname);
             if (!cps.empty()) {
@@ -507,21 +517,21 @@ void App::drawTopBar(Canvas &c) {
                 else if (cp >= 0x0430 && cp <= 0x044F) cp = cp - 0x0430 + 0x0410;
                 initial = utf8Encode(cp);
             }
-            TextStyle its{FontWeight::Bold, 13.8f, pal_.onAccent};
-            textVC(c, ax, ay - 10.0f, 20.0f, its, initial);
+            TextStyle its{FontWeight::Bold, 15.5f, pal_.onAccent};
+            textVC(c, ax, ay - 11.5f, 23.0f, its, initial);
         }
         TextStyle ps;
         ps.weight = FontWeight::SemiBold;
-        ps.size = 14.0f;
+        ps.size = 14.5f;
         ps.color = pal_.text;
-        textVL(c, profR.x + 46.0f, profR.y + dy, profR.h, ps, text_.ellipsize(profR.w - 74.0f, ps, sp->nickname));
+        textVL(c, profR.x + 48.0f, profR.y + dy, profR.h, ps, text_.ellipsize(profR.w - 76.0f, ps, sp->nickname));
     } else {
-        c.fillCircle(ax, ay, 14.0f, alphaOf(pal_.textDim, 52));
-        drawIcon(c, Icon::Sparkles, ax, ay, 15.0f, pal_.textDim);
-        TextStyle ps{FontWeight::Medium, 13.5f, pal_.textDim};
-        textVL(c, profR.x + 46.0f, profR.y + dy, profR.h, ps, tr("Профиль", "Profile"));
+        c.fillCircle(ax, ay, 16.0f, alphaOf(pal_.textDim, 52));
+        drawIcon(c, Icon::Sparkles, ax, ay, 18.0f, pal_.textDim);
+        TextStyle ps{FontWeight::Medium, 13.8f, pal_.textDim};
+        textVL(c, profR.x + 48.0f, profR.y + dy, profR.h, ps, tr("Профиль", "Profile"));
     }
-    drawIcon(c, Icon::ChevronDown, profR.right() - 14.0f, ay, 12.0f, alphaOf(pal_.textDim, 190));
+    drawIcon(c, Icon::ChevronDown, profR.right() - 14.0f, ay, 14.0f, alphaOf(pal_.textDim, 190));
 
     // Quick shortcuts: gallery, controllers, settings.
     const Icon toolIcons[3] = {Icon::Folder, Icon::Gamepad, Icon::Settings};
@@ -549,16 +559,16 @@ void App::drawTopBar(Canvas &c) {
                                       alphaOf(rgb(255, 255, 255), 76));
                 }
             }
-            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 19.5f, pal_.onAccent);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 23.5f, pal_.onAccent);
         } else if (macBar) {
-            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 18.5f, pal_.text);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 22.0f, pal_.text);
         } else if (switchBar) {
             c.fillCircle(qr.cx(), qr.cy(), 20.0f, rgba255(52, 52, 54, 232));
             c.strokeCircle(qr.cx(), qr.cy(), 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 44));
-            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 18.5f, pal_.text);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 22.5f, pal_.text);
         } else {
             drawGlass(c, qr.x, qr.y, qr.w, qr.h, qr.w * 0.5f, false, false);
-            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 19.0f, pal_.text);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 22.5f, pal_.text);
         }
     }
 
@@ -571,9 +581,9 @@ void App::drawTopBar(Canvas &c) {
         const int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
         const bool can = n > 1;
         const RectF prevR = ui_layout::topPrevSurface(), nextR = ui_layout::topNextSurface();
-        drawIcon(c, Icon::ChevronLeft, prevR.cx(), prevR.cy() + dy, 17.0f,
+        drawIcon(c, Icon::ChevronLeft, prevR.cx(), prevR.cy() + dy, 20.0f,
                  can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
-        drawIcon(c, Icon::ChevronRight, nextR.cx(), nextR.cy() + dy, 17.0f,
+        drawIcon(c, Icon::ChevronRight, nextR.cx(), nextR.cy() + dy, 20.0f,
                  can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
         const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
@@ -599,7 +609,7 @@ void App::drawTopBar(Canvas &c) {
         }
     } else {
         const Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
-        drawIcon(c, ic, cr.x + 26.0f, cr.cy() + dy, 19.0f, pal_.accent);
+        drawIcon(c, ic, cr.x + 26.0f, cr.cy() + dy, 22.0f, pal_.accent);
         TextStyle ts;
         ts.weight = FontWeight::SemiBold;
         ts.size = 15.5f;
@@ -633,18 +643,18 @@ void App::drawTopBar(Canvas &c) {
     if (pal_.chrome == ThemeChrome::Win98) drawGlass(c, 1124.0f, 16.0f, 132.0f, 44.0f, 0.0f, false, false);
     const float sy = 38.0f + dy;
     const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
-    drawIcon(c, Icon::Wifi, 1151.0f, sy, 20.0f, wifiCol);
+    drawIcon(c, Icon::Wifi, 1150.0f, sy, 24.0f, wifiCol);
     if (sysInfo_.netKnown && !sysInfo_.netConnected)
-        c.line(1144.0f, sy + 9.0f, 1158.0f, sy - 9.0f, 1.7f, pal_.danger);
-    drawBatteryGlyph(c, 1170.0f, sy, 1.0f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
+        c.line(1141.0f, sy + 11.0f, 1159.0f, sy - 11.0f, 1.9f, pal_.danger);
+    drawBatteryGlyph(c, 1168.0f, sy, 1.2f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
     TextStyle ps;
     ps.weight = FontWeight::SemiBold;
-    ps.size = 13.4f;
+    ps.size = 14.2f;
     ps.color = sysInfo_.batteryKnown ? pal_.text : pal_.textFaint;
     const std::string pct = sysInfo_.batteryKnown
                                 ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%"
                                 : "—";
-    textVL(c, 1209.0f, 14.0f + dy, 48.0f, ps, pct);
+    textVL(c, 1214.0f, 14.0f + dy, 48.0f, ps, pct);
 }
 
 void App::addTopBarHits() {

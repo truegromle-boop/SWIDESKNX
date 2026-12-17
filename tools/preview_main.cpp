@@ -1658,6 +1658,50 @@ static void scnCorruptConfig() {
     }
 }
 
+static void scnDeleteSpec() {
+    {
+        Session s("delete_game", kRichRu);
+        s.boot();
+        s.tap(576.0f, 659.0f);
+        s.settle(16, 0.02f);
+        // The first library item is already selected with grid focus by default.
+        const size_t before = s.plat.fakeGames.size();
+        s.press(Btn::Context);
+        for (int i = 0; i < 5; ++i) s.press(Btn::Down); // Delete from console (game menu index 5)
+        s.shot("delete_01_menu");
+        s.press(Btn::Confirm); // open confirmation (Cancel focused by default)
+        s.shot("delete_02_confirm");
+        s.press(Btn::Right);   // move focus to Delete
+        s.press(Btn::Confirm); // confirm
+        s.settle(30, 0.03f);
+        s.shot("delete_03_after");
+        const size_t after = s.plat.fakeGames.size();
+        const std::string saved = readCfgText(s.cfgDir);
+        const bool removedCard = saved.find("game:0100a1b2c3d4e507") == std::string::npos;
+        std::printf("[delete] game before=%zu after=%zu card_gone=%d\n", before, after, removedCard ? 1 : 0);
+        check(after + 1 == before && removedCard, "delete.library_game_from_console");
+    }
+    {
+        const std::string cfg = replaceOnce(kRichRu, "\"filter\": \"all\"", "\"filter\": \"homebrew\"");
+        Session s("delete_hb", cfg);
+        s.boot();
+        s.tap(576.0f, 659.0f);
+        s.settle(16, 0.02f);
+        const size_t before = s.plat.fakeHb.size();
+        s.press(Btn::Context);
+        for (int i = 0; i < 4; ++i) s.press(Btn::Down); // Delete from console (homebrew menu index 4)
+        s.shot("delete_04_hb_menu");
+        s.press(Btn::Confirm);
+        s.shot("delete_05_hb_confirm");
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(30, 0.03f);
+        const size_t after = s.plat.fakeHb.size();
+        std::printf("[delete] hb before=%zu after=%zu\n", before, after);
+        check(after + 1 == before, "delete.library_homebrew_file");
+    }
+}
+
 static void scnParallax() {
     for (int rm = 0; rm < 2; ++rm) {
         const std::string name = rm ? "parallax_reduced" : "parallax";
@@ -1677,6 +1721,13 @@ static void scnParallax() {
         };
         const RGBA bg0 = px(20, 300);
         const RGBA card0 = px(1000, 350);
+        // The selected-card glow must shimmer over time (perimeter sheen).
+        const RGBA glow0 = px(838, 356);
+        s.settle(35, 0.03f);
+        const RGBA glow1 = px(838, 356);
+        const int glowDelta = diff(glow0, glow1);
+        std::printf("[parallax] mode=%s glow_delta=%d\n", rm ? "reduced" : "normal", glowDelta);
+        check(glowDelta >= 1, rm ? "glow.reduced_flows" : "glow.flows_over_time");
         // Establish the neutral posture, then tilt horizontally.
         s.plat.motionValid = true;
         s.plat.motionAx = 0.0f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
@@ -1731,6 +1782,7 @@ int main(int argc, char **argv) {
     if (want("touchspec")) scnTouchSpec();
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
+    if (want("deletespec")) scnDeleteSpec();
     if (want("parallax")) scnParallax();
     if (want("wallpapers")) scnWallpapers();
     if (want("fontspec")) scnFontSpec();

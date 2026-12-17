@@ -2104,6 +2104,29 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     trackCardGeometry();
+    // Keep the selected card's flowing glow alive (~20 fps; slower in Reduced
+    // Motion). This is a tiny highlight overlay over cached layers.
+    {
+        bool glowVisible = false;
+        if (config_.animations && overlay_ == Overlay::None && !transActive_ && !launching_) {
+            if (screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
+                const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+                const int cnt = static_cast<int>(config_.desktops[static_cast<size_t>(di)].cards.size());
+                glowVisible = deskFocusIndex_ >= 0 && deskFocusIndex_ < cnt;
+            } else if (screen_ == Screen::Library) {
+                glowVisible = !libSelectedId_.empty();
+            }
+        }
+        if (glowVisible) {
+            selectionGlowTimer_ -= dt;
+            if (selectionGlowTimer_ <= 0.0f) {
+                selectionGlowTimer_ = config_.reduceMotion ? (1.0f / 12.0f) : (1.0f / 20.0f);
+                dirty_ = true;
+            }
+        } else {
+            selectionGlowTimer_ = 0.0f;
+        }
+    }
     const bool stateChanged = detectStateChanges();
     const bool startAnim = stateChanged && hasRenderedFrame_ && config_.animations && pendingTransDur_ > 0.004f;
     if (startAnim) copyCanvasBuffer(transOld_, canvas);

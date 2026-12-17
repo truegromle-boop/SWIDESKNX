@@ -444,6 +444,34 @@ LaunchOutcome HostPlatform::launchGame(const std::string &gameId) {
     return o;
 }
 
+bool HostPlatform::deleteInstalledApplication(const std::string &gameId, std::string &error) {
+    error.clear();
+    for (auto it = fakeGames.begin(); it != fakeGames.end(); ++it) {
+        if (it->id == gameId) {
+            fakeGames.erase(it);
+            return true;
+        }
+    }
+    error = "Game not found";
+    return false;
+}
+
+bool HostPlatform::deleteHomebrewFile(const std::string &path, std::string &error) {
+    error.clear();
+    if (!isValidHomebrewPath(path)) {
+        error = "Invalid homebrew path";
+        return false;
+    }
+    for (auto it = fakeHb.begin(); it != fakeHb.end(); ++it) {
+        if (it->path == path) {
+            fakeHb.erase(it);
+            return true;
+        }
+    }
+    error = "Homebrew file not found";
+    return false;
+}
+
 std::vector<ConsoleProfile> HostPlatform::listProfiles() {
     ConsoleProfile a;
     a.uid = "00000000000000010000000000000001";

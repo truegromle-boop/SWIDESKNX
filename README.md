@@ -176,6 +176,30 @@ controls, atomic config persistence, and honest error/unavailable states.
     SteamGridDB previews in `covers/` are removed at startup. User-applied
     covers are never touched by this policy. Self-test covers oldest-first,
     under-quota, tie-break and zero-quota eviction.
+- **1.7.4** responds to the next console feedback passed on from 1.7.3:
+  - **Parallax is noticeably stronger:** normalized tilt gain raised to
+    ×4.0/×3.2 with a smaller deadzone and a base range of **±26 / ±16 px**
+    (was ±14/±8 px; background overscan increased to 36 px). Under Reduced
+    Motion it uses 0.85× amplitude (~±22/±13 px) and slower smoothing; it is
+    still disabled only when Animations are off or Live wallpaper is off.
+  - **Top bar icons are larger:** quick buttons 23.5 px (22 px on bare bars),
+    profile avatar 34 px (initial 15.5 px), desktop chevrons 20 px, library/
+    settings section icon 22 px, Wi-Fi 24 px, battery glyph 1.2× with the
+    battery percentage at 14.2 px and adjusted spacing.
+  - **The selection glow now actually flows:** a bright sheen arc travels
+    around the tile contour while accent↔accent2 alternate around the edge
+    (refreshed at ~20 fps, ~12 fps in Reduced Motion, frozen with Animations
+    off). Works on every theme including Win98.
+  - **Delete from console in the library context menu:** games get a
+    destructive **«Удалить с консоли…» / “Delete from console…”** action with a
+    confirmation dialog (Cancel focused by default). Games are removed via
+    `nsDeleteApplicationCompletely`; homebrew `.nro` files are deleted from the
+    SD card (only valid `sdmc:/switch/*.nro` paths). DeskNX removes the item’s
+    config state and cards from all desktops and best-effort clears its game
+    cache/icon/custom cover; failures show the console error code.
+  - **Tests:** new `deletespec` verifies game uninstall and homebrew file
+    deletion (including desktop card removal) and `parallax` now also checks
+    that normal and Reduced Motion glows change pixels over time.
 
 ## Features
 
@@ -188,8 +212,8 @@ controls, atomic config persistence, and honest error/unavailable states.
   mode.
 - **Cards.** Games, Homebrew and widgets are distinct object types. Six sizes
   (`1×1`, `2×1`, `3×1`, `2×2`, `3×2`, `2×3`) with size-adaptive composition,
-  rounded cover-first tiles, gradient legibility, soft glowing selection
-  highlight, and themed fallback covers. Per-card menu: launch/open, favourite, move to
+  rounded cover-first tiles, gradient legibility, animated flowing selection
+  glow, and themed fallback covers. Per-card menu: launch/open, favourite, move to
   desktop, size, rename, cover style, **SteamGridDB cover…**, details, and
   **remove tile** (does not uninstall games or delete files).
 - **Library.** Full-width 4-column card grid (12 cards visible at 1280×720)
@@ -198,7 +222,10 @@ controls, atomic config persistence, and honest error/unavailable states.
   controller), sort (name / recent / size), refresh, and a details toggle. The
   opaque details drawer overlays the right side and can be opened from the
   toolbar (controller or touch), navigated with the D-pad, or closed with the
-  X button; actions are Launch, Favorite, Add to desktop and Details. Result
+  X button; actions are Launch, Favorite, Add to desktop and Details. The
+  library item menu (X/More) also offers **Delete from console…** for games and
+  homebrew (destructive confirmation; uninstalls the title or deletes the NRO
+  file from the SD card). Result
   merging is incremental and never wipes covers, favourites or layout. Recent
   lists items with a recorded launch newest first; unavailable/broken items
   stay visible with an explanation and sizes come from the system/FS only.
@@ -230,11 +257,12 @@ controls, atomic config persistence, and honest error/unavailable states.
   bottom row / last settings row). **Animations off** makes everything instant;
   **Reduced Motion** removes sliding, card morphs, focus scaling and scroll
   animation but keeps a short gentle crossfade; gyro parallax remains available
-  at a gentler 0.72× amplitude and slower smoothing. **Live wallpaper (glow &
+  at a gentler 0.85× amplitude and slower smoothing. **Live wallpaper (glow &
   parallax)** turns the wallpaper glows/light waves on/off and enables the
-  subtle six-axis background parallax when on (plain static background when
-  off; Animations off also disables parallax). Selection uses a soft accent glow
-  on every theme, including Win98 (overlay highlight over flat chrome). Holding
+  six-axis background parallax when on (up to ±26/±16 px; plain static
+  background when off; Animations off also disables parallax). Selection uses a
+  flowing accent→accent2 glow with a travelling sheen on every theme, including
+  Win98 (overlay highlight over flat chrome). Holding
   a finger on a desktop tile for ~2 seconds picks it up for drag-and-drop;
   shorter swipes stay taps/no-ops.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
@@ -579,7 +607,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.7.3) are exercised by the host harness/CI and
+  newer releases (up to 1.7.4) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode and onboarding).

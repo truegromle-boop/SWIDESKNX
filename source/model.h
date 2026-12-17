@@ -80,6 +80,7 @@ struct Config {
     int activeDesktop = 0;
     std::string sort = "name";   // name | recent | size
     std::string filter = "all";  // all | game | homebrew | widget
+    std::string steamGridDbKey;  // SteamGridDB API key for cover artwork
     bool firstRun = true;
     std::map<std::string, ItemState> items;
     std::vector<Desktop> desktops;

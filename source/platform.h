@@ -114,6 +114,49 @@ struct LaunchOutcome {
     std::string error;
 };
 
+// SteamGridDB artwork picker support.
+struct SgdbMatch {
+    uint64_t id = 0;
+    std::string name;
+    float matchScore = 0.0f;
+};
+
+struct SgdbAsset {
+    uint64_t id = 0;
+    std::string url;
+    std::string thumb;
+    std::string mime;
+    int width = 0;
+    int height = 0;
+    int score = 0;
+};
+
+enum class SgdbPhase : uint8_t {
+    Idle,
+    Searching,
+    MatchesReady,
+    LoadingAssets,
+    AssetsReady,
+    LoadingPreview,
+    PreviewReady,
+    Applying,
+    Applied,
+    Error,
+};
+
+struct SgdbSnapshot {
+    SgdbPhase phase = SgdbPhase::Idle;
+    int request = 0; // 1 search, 2 assets, 3 preview, 4 apply
+    int kind = 0;    // 0 grids (covers), 1 heroes (backgrounds)
+    int assetIndex = -1;
+    int previewToken = 0;
+    uint64_t revision = 0;
+    std::string error;
+    std::string previewPath;
+    std::vector<SgdbMatch> matches;
+    std::vector<SgdbAsset> assets;
+};
+
 class Platform {
 public:
     virtual ~Platform() = default;
@@ -145,6 +188,30 @@ public:
     virtual ScanStepStatus scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) = 0;
     virtual bool loadGameIcon(const std::string &gameId, Image &out) = 0;
     virtual bool loadHomebrewIcon(const std::string &path, Image &out) = 0;
+
+    // SteamGridDB artwork (asynchronous; the Switch backend runs network jobs
+    // on a low-priority worker and publishes results through sgdbPoll()).
+    virtual void sgdbSearch(const std::string &apiKey, const std::string &title) {
+        (void)apiKey;
+        (void)title;
+    }
+    virtual void sgdbLoadAssets(const std::string &apiKey, uint64_t gameId, int kind) {
+        (void)apiKey;
+        (void)gameId;
+        (void)kind;
+    }
+    virtual void sgdbLoadPreview(int assetIndex) { (void)assetIndex; }
+    virtual void sgdbApply(const std::string &itemId, int assetIndex) {
+        (void)itemId;
+        (void)assetIndex;
+    }
+    virtual SgdbSnapshot sgdbPoll() { return SgdbSnapshot{}; }
+    virtual bool loadImageFile(const std::string &path, Image &out) {
+        (void)path;
+        (void)out;
+        return false;
+    }
+    virtual void sgdbClearCover(const std::string &itemId) { (void)itemId; }
 
     // Modal keyboard. Returns edited text; canceled=true when the user backed out.
     virtual std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,

@@ -26,6 +26,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Install portlibs
+        run: dkp-pacman -S --needed --noconfirm switch-curl
+
       - name: Build NRO
         run: make -j"$(nproc)"
 

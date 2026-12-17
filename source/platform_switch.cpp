@@ -10,10 +10,12 @@
 #include "log.h"
 #include "model.h"
 #include "../include/desknx/NroScanner.hpp"
+#include "../include/desknx/SteamGridDbClient.hpp"
 
 #include "../vendor/stb_image.h"
 
 #include <switch.h>
+#include <curl/curl.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -42,6 +44,10 @@ constexpr const char *kGamesCachePath = "sdmc:/switch/DeskNX/cache/games.tsv";
 constexpr const char *kGamesCacheTmp = "sdmc:/switch/DeskNX/cache/games.tmp";
 constexpr const char *kNroCachePath = "sdmc:/switch/DeskNX/cache/nro-metadata.tsv";
 constexpr const char *kNroCacheTmp = "sdmc:/switch/DeskNX/cache/nro-metadata.tmp";
+constexpr const char *kCoversDir = "sdmc:/switch/DeskNX/covers";
+constexpr const char *kCoverPreviewPath = "sdmc:/switch/DeskNX/covers/_preview.img";
+constexpr const char *kCoverPreviewTmp = "sdmc:/switch/DeskNX/covers/_preview.tmp";
+constexpr size_t kMaxImageFileBytes = 16u * 1024u * 1024u;
 constexpr const char *kMainConfig = "config.json";
 constexpr const char *kBackupConfig = "config.json.bak";
 constexpr const char *kCorruptConfig = "config.json.corrupt";
@@ -77,6 +83,7 @@ void ensureCacheDirs() {
     ensureConfigDir();
     if (!pathIsDirectory(kCacheDir)) mkdir(kCacheDir, 0777);
     if (!pathIsDirectory(kCacheIconsDir)) mkdir(kCacheIconsDir, 0777);
+    if (!pathIsDirectory(kCoversDir)) mkdir(kCoversDir, 0777);
 }
 
 std::string tsvClean(const std::string &s) {
@@ -101,6 +108,13 @@ std::vector<std::string> splitTabs(const std::string &line) {
 }
 
 std::string iconCachePath(const std::string &hexId) { return std::string(kCacheIconsDir) + "/" + hexId + ".jpg"; }
+bool parseGameId(const std::string &id, u64 &out);
+std::string hexTitleId(u64 id);
+std::string customCoverPathForItem(const std::string &itemId) {
+    u64 id = 0;
+    if (!parseGameId(itemId, id) || id == 0) return std::string();
+    return std::string(kCoversDir) + "/" + hexTitleId(id) + ".img";
+}
 
 bool saveCachedIcon(const std::string &hexId, const unsigned char *data, size_t len) {
     if (!data || len < 4 || len > kMaxIconBytes) return false;
@@ -343,6 +357,8 @@ void readNroMeta(const std::string &path, u64 fileSize, const std::string &lang,
     std::fclose(f);
 }
 
+alignas(16) u8 gSgdbThreadStack[0x30000];
+
 // Smallest legal controller count is 0; each physical controller adds one.
 class SwitchPlatform final : public Platform {
 public:
@@ -441,6 +457,20 @@ public:
 
     void shutdown() override {
         LOG_INFO("platform: shutdown begin");
+        if (sgdbThreadRunning_ && __atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
+            const SgdbSnapshot tmp = sgdbPoll();
+            (void)tmp;
+        }
+        if (!sgdbThreadRunning_) {
+            if (sgdbCurlInited_) {
+                curl_global_cleanup();
+                sgdbCurlInited_ = false;
+            }
+            if (sgdbSocketInited_) {
+                socketExit();
+                sgdbSocketInited_ = false;
+            }
+        }
         if (psmOk_) psmExit();
         if (nifmOk_) nifmExit();
         if (nsOk_) nsExit();
@@ -1129,6 +1159,8 @@ public:
     bool loadGameIcon(const std::string &gameId, Image &out) override {
         u64 id = 0;
         if (!parseGameId(gameId, id) || id == 0) return false;
+        const std::string customPath = customCoverPathForItem(gameId);
+        if (!customPath.empty() && loadImageFile(customPath, out)) return true;
         const std::string key = hexTitleId(id);
         if (readCachedIcon(key, out)) return true;
         if (!nsOk_) return false;
@@ -1313,6 +1345,91 @@ public:
         if (!line.empty()) LOG_INFO("app: %s", line.c_str());
     }
 
+    void sgdbSearch(const std::string &apiKey, const std::string &title) override {
+        SgdbJob job;
+        job.request = 1;
+        job.apiKey = apiKey;
+        job.title = title;
+        startSgdbJob(std::move(job), SgdbPhase::Searching, 0, 0, -1, 0);
+    }
+
+    void sgdbLoadAssets(const std::string &apiKey, uint64_t gameId, int kind) override {
+        SgdbJob job;
+        job.request = 2;
+        job.apiKey = apiKey;
+        job.gameId = gameId;
+        job.kind = kind;
+        startSgdbJob(std::move(job), SgdbPhase::LoadingAssets, gameId, kind, -1, 0);
+    }
+
+    void sgdbLoadPreview(int assetIndex) override {
+        if (assetIndex < 0 || assetIndex >= static_cast<int>(sgdbSnap_.assets.size())) return;
+        const SgdbAsset asset = sgdbSnap_.assets[static_cast<size_t>(assetIndex)];
+        SgdbJob job;
+        job.request = 3;
+        job.kind = sgdbSnap_.kind;
+        job.assetIndex = assetIndex;
+        job.url = asset.thumb.empty() ? asset.url : asset.thumb;
+        job.tmpPath = kCoverPreviewTmp;
+        job.finalPath = kCoverPreviewPath;
+        job.previewToken = ++sgdbPreviewToken_;
+        startSgdbJob(std::move(job), SgdbPhase::LoadingPreview, 0, job.kind, assetIndex, job.previewToken);
+    }
+
+    void sgdbApply(const std::string &itemId, int assetIndex) override {
+        if (assetIndex < 0 || assetIndex >= static_cast<int>(sgdbSnap_.assets.size())) return;
+        const SgdbAsset asset = sgdbSnap_.assets[static_cast<size_t>(assetIndex)];
+        const std::string finalPath = customCoverPathForItem(itemId);
+        if (finalPath.empty()) return;
+        SgdbJob job;
+        job.request = 4;
+        job.kind = sgdbSnap_.kind;
+        job.assetIndex = assetIndex;
+        job.itemId = itemId;
+        job.url = asset.url;
+        job.finalPath = finalPath;
+        job.tmpPath = finalPath + ".tmp";
+        startSgdbJob(std::move(job), SgdbPhase::Applying, 0, job.kind, assetIndex, 0);
+    }
+
+    SgdbSnapshot sgdbPoll() override {
+        if (__atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
+            sgdbSnap_ = sgdbPending_;
+            __atomic_store_n(&sgdbPublished_, 0, __ATOMIC_RELEASE);
+            if (sgdbThreadRunning_) {
+                threadWaitForExit(&sgdbThread_);
+                threadClose(&sgdbThread_);
+                sgdbThreadRunning_ = false;
+            }
+        }
+        return sgdbSnap_;
+    }
+
+    bool loadImageFile(const std::string &path, Image &out) override {
+        FILE *f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        if (std::fseek(f, 0, SEEK_END) != 0) {
+            std::fclose(f);
+            return false;
+        }
+        const long sz = std::ftell(f);
+        if (sz <= 0 || static_cast<size_t>(sz) > kMaxImageFileBytes) {
+            std::fclose(f);
+            return false;
+        }
+        std::fseek(f, 0, SEEK_SET);
+        std::vector<unsigned char> bytes(static_cast<size_t>(sz));
+        const size_t got = std::fread(bytes.data(), 1, bytes.size(), f);
+        std::fclose(f);
+        if (got != bytes.size()) return false;
+        return decodeJpegImage(bytes.data(), static_cast<int>(bytes.size()), out);
+    }
+
+    void sgdbClearCover(const std::string &itemId) override {
+        const std::string path = customCoverPathForItem(itemId);
+        if (!path.empty()) remove(path.c_str());
+    }
+
 private:
     const char *tr(const char *ruText, const char *enText) const { return language_ == "ru" ? ruText : enText; }
 
@@ -1489,6 +1606,236 @@ private:
     size_t nroOutCount_ = 0;
     desknx::nro_scan::Report nroReport_;
     u64 nroTicksStart_ = 0;
+
+    struct SgdbJob {
+        int request = 0;
+        int kind = 0;
+        int assetIndex = -1;
+        int previewToken = 0;
+        uint64_t revision = 0;
+        uint64_t gameId = 0;
+        std::string apiKey;
+        std::string title;
+        std::string itemId;
+        std::string url;
+        std::string tmpPath;
+        std::string finalPath;
+    };
+
+    bool ensureSgdbNetwork() {
+        if (!sgdbSocketInited_) {
+            const Result rc = socketInitializeDefault();
+            logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: socketInitializeDefault", rc);
+            if (R_SUCCEEDED(rc)) sgdbSocketInited_ = true;
+        }
+        if (sgdbSocketInited_ && !sgdbCurlInited_) {
+            if (curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK) sgdbCurlInited_ = true;
+        }
+        return sgdbSocketInited_ && sgdbCurlInited_;
+    }
+
+    static std::string sgdbErrorText(const std::string &raw) {
+        if (raw.find("API key rejected") != std::string::npos) return languageStaticRu() ? "SteamGridDB отклонил API-ключ" : "SteamGridDB rejected the API key";
+        if (raw.find("response too large") != std::string::npos) return languageStaticRu() ? "Ответ SteamGridDB слишком большой" : "SteamGridDB response is too large";
+        if (raw.find("cancelled") != std::string::npos) return languageStaticRu() ? "Запрос отменён" : "Request cancelled";
+        if (raw.find("HTTP ") != std::string::npos) return raw;
+        return raw;
+    }
+
+    static bool languageStaticRu() {
+        // Worker errors are stored in the snapshot; the UI localizes common phrases.
+        return true;
+    }
+
+    bool startSgdbJob(SgdbJob job, SgdbPhase phase, uint64_t gameId, int kind, int assetIndex, int previewToken) {
+        if (sgdbThreadRunning_) {
+            if (__atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
+                const SgdbSnapshot tmp = sgdbPoll();
+                (void)tmp;
+            } else {
+                SgdbSnapshot e;
+                e.phase = SgdbPhase::Error;
+                e.request = job.request;
+                e.error = sgdbErrorText("SteamGridDB: previous request is still running");
+                e.revision = ++sgdbRevision_;
+                sgdbSnap_ = std::move(e);
+                return false;
+            }
+        }
+        SgdbSnapshot st;
+        st.phase = phase;
+        st.request = job.request;
+        st.kind = kind;
+        st.assetIndex = assetIndex;
+        st.previewToken = previewToken;
+        st.matches = sgdbSnap_.matches;
+        st.assets = sgdbSnap_.assets;
+        st.previewPath = sgdbSnap_.previewPath;
+        st.revision = ++sgdbRevision_;
+        if (job.request == 1) {
+            st.matches.clear();
+            st.assets.clear();
+        } else if (job.request == 2) {
+            st.assets.clear();
+        }
+        sgdbSnap_ = std::move(st);
+        if (!ensureSgdbNetwork()) {
+            sgdbSnap_.phase = SgdbPhase::Error;
+            sgdbSnap_.error = tr("Сеть недоступна", "Network unavailable");
+            return false;
+        }
+        job.revision = sgdbSnap_.revision;
+        sgdbJob_ = std::move(job);
+        Result rc = threadCreate(&sgdbThread_, &SwitchPlatform::sgdbThreadEntry, this, gSgdbThreadStack,
+                                 sizeof(gSgdbThreadStack), 0x2C, -2);
+        if (R_SUCCEEDED(rc)) rc = threadStart(&sgdbThread_);
+        if (R_FAILED(rc)) {
+            sgdbSnap_.phase = SgdbPhase::Error;
+            sgdbSnap_.error = tr("Не удалось запустить сетевой поток", "Could not start network worker");
+            logWriteResult(LogLevel::Warn, "platform: sgdb thread start failed", rc);
+            return false;
+        }
+        sgdbThreadRunning_ = true;
+        return true;
+    }
+
+    static void sgdbThreadEntry(void *arg) { static_cast<SwitchPlatform *>(arg)->runSgdbJob(); }
+
+    static bool isSupportedSgdbImage(const SgdbAsset &asset) {
+        std::string m = asset.mime;
+        for (char &c : m) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (m == "image/png" || m == "image/jpeg" || m == "image/jpg") return true;
+        if (!m.empty()) return false;
+        std::string u = asset.url;
+        size_t q = u.find('?');
+        if (q != std::string::npos) u.resize(q);
+        for (char &c : u) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return (u.size() >= 4 && (u.compare(u.size() - 4, 4, ".png") == 0 || u.compare(u.size() - 4, 4, ".jpg") == 0)) ||
+               (u.size() >= 5 && u.compare(u.size() - 5, 5, ".jpeg") == 0);
+    }
+
+    static bool fileLooksLikeImage(const std::string &path) {
+        FILE *f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        unsigned char h[8] {};
+        const size_t got = std::fread(h, 1, sizeof(h), f);
+        std::fclose(f);
+        const bool png = got >= 8 && h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G' && h[4] == 0x0D &&
+                         h[5] == 0x0A && h[6] == 0x1A && h[7] == 0x0A;
+        const bool jpeg = got >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF;
+        return png || jpeg;
+    }
+
+    void runSgdbJob() {
+        SgdbSnapshot res;
+        res.request = sgdbJob_.request;
+        res.kind = sgdbJob_.kind;
+        res.assetIndex = sgdbJob_.assetIndex;
+        res.previewToken = sgdbJob_.previewToken;
+        res.revision = sgdbJob_.revision;
+        res.matches = sgdbSnap_.matches;
+        res.assets = sgdbSnap_.assets;
+        res.previewPath = sgdbSnap_.previewPath;
+        std::string err;
+        if (sgdbJob_.request == 1) {
+            std::vector<desknx::steamgriddb::GameResult> games;
+            if (desknx::steamgriddb::searchGames(sgdbJob_.apiKey, sgdbJob_.title, games, err)) {
+                for (const auto &g : games) {
+                    SgdbMatch m;
+                    m.id = g.id;
+                    m.name = g.name;
+                    m.matchScore = g.matchScore;
+                    res.matches.push_back(std::move(m));
+                }
+                res.assets.clear();
+                res.phase = SgdbPhase::MatchesReady;
+                LOG_INFO("sgdb: search done results=%zu", res.matches.size());
+            } else {
+                res.phase = SgdbPhase::Error;
+                res.error = sgdbErrorText(err);
+            }
+        } else if (sgdbJob_.request == 2) {
+            std::vector<desknx::steamgriddb::ArtworkAsset> assets;
+            const auto kind = sgdbJob_.kind == 1 ? desknx::steamgriddb::ArtworkKind::Hero
+                                                 : desknx::steamgriddb::ArtworkKind::Grid;
+            if (desknx::steamgriddb::fetchAssets(sgdbJob_.apiKey, sgdbJob_.gameId, kind, assets, err)) {
+                res.assets.clear();
+                for (const auto &a : assets) {
+                    SgdbAsset out;
+                    out.id = a.id;
+                    out.url = a.url;
+                    out.thumb = a.thumb;
+                    out.mime = a.mime;
+                    out.width = a.width;
+                    out.height = a.height;
+                    out.score = a.score;
+                    if (!isSupportedSgdbImage(out)) continue;
+                    res.assets.push_back(std::move(out));
+                }
+                res.phase = SgdbPhase::AssetsReady;
+                LOG_INFO("sgdb: assets kind=%d count=%zu", sgdbJob_.kind, res.assets.size());
+            } else {
+                res.phase = SgdbPhase::Error;
+                res.error = sgdbErrorText(err);
+            }
+        } else if (sgdbJob_.request == 3) {
+            ensureCacheDirs();
+            remove(sgdbJob_.tmpPath.c_str());
+            if (desknx::steamgriddb::downloadImage(sgdbJob_.url, sgdbJob_.tmpPath, err)) {
+                remove(sgdbJob_.finalPath.c_str());
+                if (rename(sgdbJob_.tmpPath.c_str(), sgdbJob_.finalPath.c_str()) == 0) {
+                    res.previewPath = sgdbJob_.finalPath;
+                    res.phase = SgdbPhase::PreviewReady;
+                } else {
+                    remove(sgdbJob_.tmpPath.c_str());
+                    res.phase = SgdbPhase::Error;
+                    res.error = err.empty() ? "Cannot save preview" : err;
+                }
+            } else {
+                res.phase = SgdbPhase::Error;
+                res.error = sgdbErrorText(err);
+            }
+        } else if (sgdbJob_.request == 4) {
+            ensureCacheDirs();
+            remove(sgdbJob_.tmpPath.c_str());
+            if (desknx::steamgriddb::downloadImage(sgdbJob_.url, sgdbJob_.tmpPath, err) &&
+                fileLooksLikeImage(sgdbJob_.tmpPath)) {
+                remove(sgdbJob_.finalPath.c_str());
+                if (rename(sgdbJob_.tmpPath.c_str(), sgdbJob_.finalPath.c_str()) == 0) {
+                    res.phase = SgdbPhase::Applied;
+                    LOG_INFO("sgdb: cover applied %s", sgdbJob_.itemId.c_str());
+                } else {
+                    remove(sgdbJob_.tmpPath.c_str());
+                    res.phase = SgdbPhase::Error;
+                    res.error = tr("Не удалось сохранить обложку", "Could not save the cover");
+                }
+            } else {
+                remove(sgdbJob_.tmpPath.c_str());
+                res.phase = SgdbPhase::Error;
+                res.error = err.empty() ? tr("Файл не является PNG/JPEG", "File is not PNG/JPEG") : sgdbErrorText(err);
+            }
+        } else {
+            res.phase = SgdbPhase::Error;
+            res.error = "Invalid SteamGridDB request";
+        }
+        sgdbPending_ = std::move(res);
+        __atomic_store_n(&sgdbPublished_, 1, __ATOMIC_RELEASE);
+    }
+
+    SgdbJob sgdbJob_;
+    SgdbSnapshot sgdbPending_;
+    SgdbSnapshot sgdbSnap_;
+    Thread sgdbThread_ {};
+    bool sgdbThreadRunning_ = false;
+    bool sgdbSocketInited_ = false;
+    bool sgdbCurlInited_ = false;
+    int sgdbPublished_ = 0;
+    int sgdbPreviewToken_ = 0;
+    uint64_t sgdbRevision_ = 0;
 };
 
 } // namespace

@@ -89,6 +89,7 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::DesktopManager: drawDesktopManager(c); break;
     case Overlay::Confirm: drawConfirmOverlay(c); break;
     case Overlay::Error: drawErrorOverlay(c); break;
+    case Overlay::SteamGrid: drawSteamGridOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }

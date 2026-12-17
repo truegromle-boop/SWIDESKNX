@@ -29,7 +29,7 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	DeskNX
 APP_AUTHOR	:=	truegromle-boop
-APP_VERSION	:=	1.0.4
+APP_VERSION	:=	1.1.0
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -46,12 +46,13 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++20
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lnx
+LIBS	:= -lcurl -lnx -lz -lnx
 
 # Embed the NACP and the romfs (fonts) into the NRO. Without these flags
 # elf2nro produces a bare executable with no romfs and no metadata.
 NROFLAGS	:= --nacp=$(OUTPUT).nacp --icon=$(TOPDIR)/assets/icon.jpg --romfsdir=$(TOPDIR)/romfs
 
+PORTLIBS ?= $(DEVKITPRO)/portlibs/switch
 LIBDIRS	:= $(PORTLIBS) $(LIBNX)
 
 #---------------------------------------------------------------------------------

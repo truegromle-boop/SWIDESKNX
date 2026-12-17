@@ -213,6 +213,9 @@ corrupt-config recovery. `hostbuild/` is git-ignored.
 - **nlohmann/json** (Niels Lohmann) — MIT; licence text is in `vendor/json.hpp`.
 - **NroScanner** (`include/desknx/NroScanner.hpp`) — adapted from
   [Transwitch](https://github.com/moroskinbiba-crypto/Transwitch) (MIT).
+- **SteamGridDB client** (`include/desknx/SteamGridDbClient.hpp`,
+  `source/steamgriddb_client.cpp`) — adapted from Transwitch (MIT); cover
+  artwork is fetched from SteamGridDB using the user's own API key.
 
 ## Known limitations
 

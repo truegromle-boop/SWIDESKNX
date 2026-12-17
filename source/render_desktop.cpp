@@ -369,6 +369,66 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         const std::string wd = now_.valid ? weekdayName(now_.wday, ru()) : "";
         const std::string yr = now_.valid ? std::to_string(now_.year) : "";
         const std::string secOnly = timeSec.size() >= 8 ? timeSec.substr(6) : "";
+        auto drawMonthCalendar = [&](float x, float y, float w, float h, float titleSize, float cellSize) {
+            if (!now_.valid || now_.month < 1 || now_.month > 12) {
+                TextStyle ts{FontWeight::Medium, 14.0f, dim};
+                textVC(c, x + w * 0.5f, y + h * 0.5f - 12.0f, 24.0f, ts, tr("Календарь недоступен", "Calendar unavailable"));
+                return;
+            }
+            static const char *ruMonths[12] = {"Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                                               "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"};
+            static const char *enMonths[12] = {"January", "February", "March", "April", "May", "June",
+                                               "July", "August", "September", "October", "November", "December"};
+            static const char *ruWd[7] = {"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"};
+            static const char *enWd[7] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
+            const int month = now_.month;
+            const int year = now_.year;
+            const std::string title = std::string(ru() ? ruMonths[month - 1] : enMonths[month - 1]) + " " + std::to_string(year);
+            TextStyle mts{FontWeight::SemiBold, titleSize, ink};
+            textVL(c, x, y, titleSize * 1.35f, mts, title);
+            const float colW = w / 7.0f;
+            const float headY = y + titleSize * 1.30f + 2.0f;
+            TextStyle wdTs{FontWeight::Medium, cellSize * 0.66f, dim};
+            for (int i = 0; i < 7; ++i) {
+                textVC(c, x + colW * (static_cast<float>(i) + 0.5f), headY, cellSize * 1.1f, wdTs, ru() ? ruWd[i] : enWd[i]);
+            }
+            int days = 31;
+            if (month == 4 || month == 6 || month == 9 || month == 11) days = 30;
+            else if (month == 2) {
+                const bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+                days = leap ? 29 : 28;
+            }
+            const int todayMon = (now_.wday + 6) % 7;
+            const int firstMon = ((todayMon - ((now_.day - 1) % 7)) % 7 + 7) % 7;
+            int rows = (firstMon + days + 6) / 7;
+            if (rows < 5) rows = 5;
+            const float gridY = headY + cellSize * 1.22f;
+            const float availH = y + h - gridY;
+            float rowH = availH / static_cast<float>(rows);
+            const float capH = cellSize * 1.55f;
+            if (rowH > capH) rowH = capH;
+            if (rowH < cellSize * 1.05f) rowH = cellSize * 1.05f;
+            TextStyle dayTs{FontWeight::Medium, cellSize * 0.66f, ink};
+            TextStyle dayDim{FontWeight::Regular, cellSize * 0.66f, dim};
+            TextStyle todayTs{FontWeight::Bold, cellSize * 0.66f, pal_.onAccent};
+            for (int d = 1; d <= days; ++d) {
+                const int slot = firstMon + d - 1;
+                const int col = slot % 7;
+                const int row = slot / 7;
+                const float cx = x + colW * (static_cast<float>(col) + 0.5f);
+                const float cy = gridY + static_cast<float>(row) * rowH + rowH * 0.5f;
+                const float textH = cellSize * 1.25f;
+                if (d == now_.day) {
+                    const float rr = std::min(rowH, colW) * 0.42f;
+                    c.fillCircle(cx, cy, rr, alphaOf(pal_.accent, 240));
+                    textVC(c, cx, cy - textH * 0.5f, textH, todayTs, std::to_string(d));
+                } else if (col >= 5) {
+                    textVC(c, cx, cy - textH * 0.5f, textH, dayDim, std::to_string(d));
+                } else {
+                    textVC(c, cx, cy - textH * 0.5f, textH, dayTs, std::to_string(d));
+                }
+            }
+        };
         if (compactW) {
             TextStyle bigTs{FontWeight::Bold, 27.0f, ink};
             textVC(c, r.cx(), cTop + 2.0f, 36.0f, bigTs, timeStr);
@@ -394,38 +454,35 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                 textVR(c, rightX, cTop + 54.0f, 20.0f, yts, yr);
             } else if (now_.valid) {
                 TextStyle sts{FontWeight::Regular, 11.5f, dim};
-                textVR(c, rightX, cTop + 52.0f, 18.0f, sts,
-                       secOnly + tr(" сек", " sec"));
+                textVR(c, rightX, cTop + 52.0f, 18.0f, sts, secOnly + tr(" сек", " sec"));
             }
         } else if (tall) {
-            TextStyle bigTs{FontWeight::Bold, 54.0f, ink};
-            textVL(c, leftX - 2.0f, cTop, 66.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::Medium, 15.5f, dim};
-            textVL(c, leftX, cTop + 62.0f, 24.0f, dts, dateS + (now_.valid ? " · " + yr : ""));
-            TextStyle wts{FontWeight::Regular, 13.5f, dim};
-            textVL(c, leftX, cTop + 86.0f, 20.0f, wts, wd);
-            float rad = 92.0f;
-            float ccx = r.cx(), ccy = r.y + r.h - 34.0f - rad;
-            drawAnalogClock(c, ccx, ccy, rad, now_, ink, accentCol, track);
-            TextStyle secTs{FontWeight::SemiBold, 14.0f, dim};
-            textVC(c, r.cx(), r.y + r.h - 28.0f, 20.0f, secTs,
-                   now_.valid ? tr("секунды: ", "seconds: ") + secOnly : "");
+            // Portrait widget: compact clock header + month calendar.
+            TextStyle bigTs{FontWeight::Bold, 46.0f, ink};
+            textVL(c, leftX, cTop - 2.0f, 56.0f, bigTs, timeStr);
+            TextStyle dts{FontWeight::Medium, 14.5f, dim};
+            textVL(c, leftX, cTop + 52.0f, 22.0f, dts, dateS);
+            TextStyle wts{FontWeight::Regular, 13.0f, dim};
+            textVR(c, rightX, cTop + 52.0f, 22.0f, wts, now_.valid ? wd + " · " + yr : "");
+            const float calY = cTop + 86.0f;
+            drawMonthCalendar(leftX, calY, innerW, std::max(120.0f, cBot - calY), 18.0f, 17.0f);
         } else if (largeW) {
-            TextStyle bigTs{FontWeight::Bold, 58.0f, ink};
-            textVL(c, leftX, cTop - 2.0f, 72.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::Medium, 15.5f, dim};
-            textVL(c, leftX + 2.0f, cTop + 72.0f, 22.0f, dts, dateS);
-            TextStyle wts{FontWeight::Regular, 13.5f, dim};
-            textVL(c, leftX + 2.0f, cTop + 96.0f, 20.0f, wts, wd);
+            // Wide/large widget: clock column + month calendar.
+            TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
+            textVL(c, leftX, cTop - 2.0f, 60.0f, bigTs, timeStr);
+            TextStyle dts{FontWeight::Medium, 14.5f, dim};
+            textVL(c, leftX + 2.0f, cTop + 56.0f, 22.0f, dts, dateS);
+            TextStyle wts{FontWeight::Regular, 13.0f, dim};
+            textVL(c, leftX + 2.0f, cTop + 80.0f, 20.0f, wts, wd);
+            TextStyle yts{FontWeight::Regular, 12.5f, dim};
+            textVL(c, leftX + 2.0f, cTop + 102.0f, 20.0f, yts, yr);
             if (now_.valid) {
-                TextStyle yts{FontWeight::Regular, 13.0f, dim};
-                textVL(c, leftX + 2.0f, cTop + 118.0f, 20.0f, yts, yr);
-                TextStyle secTs{FontWeight::SemiBold, 14.0f, dim};
-                textVL(c, leftX + 2.0f, cTop + 140.0f, 20.0f, secTs, tr("секунды: ", "seconds: ") + secOnly);
+                TextStyle secTs{FontWeight::SemiBold, 13.0f, dim};
+                textVL(c, leftX + 2.0f, cTop + 126.0f, 20.0f, secTs, tr("секунды: ", "seconds: ") + secOnly);
             }
-            float rad = 78.0f;
-            float ccx = rightX - rad, ccy = cTop + cH * 0.50f;
-            drawAnalogClock(c, ccx, ccy, rad, now_, ink, accentCol, track);
+            const float calX = leftX + 188.0f;
+            const float calW = rightX - calX;
+            drawMonthCalendar(calX, cTop - 2.0f, calW, std::max(140.0f, cBot - cTop + 2.0f), 17.5f, 15.5f);
         } else {
             TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
             textVL(c, leftX, cTop - 2.0f, 60.0f, bigTs, timeStr);

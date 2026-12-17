@@ -397,6 +397,15 @@ int sanitizeConfig(Config &cfg) {
     if (!knownTheme(cfg.theme)) cfg.theme = "aurora";
     if (!knownAccent(cfg.accent)) cfg.accent = "auto";
     if (cfg.language != "ru" && cfg.language != "en") cfg.language = "ru";
+    if (cfg.steamGridDbKey.size() > 128) cfg.steamGridDbKey.resize(128);
+    {
+        std::string cleaned;
+        cleaned.reserve(cfg.steamGridDbKey.size());
+        for (unsigned char ch : cfg.steamGridDbKey) {
+            if (ch >= 33 && ch <= 126) cleaned.push_back(static_cast<char>(ch));
+        }
+        cfg.steamGridDbKey = std::move(cleaned);
+    }
     if (cfg.sort != "name" && cfg.sort != "recent" && cfg.sort != "size") cfg.sort = "name";
     if (cfg.filter != "all" && cfg.filter != "game" && cfg.filter != "homebrew" && cfg.filter != "widget")
         cfg.filter = "all";
@@ -488,6 +497,7 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.activeDesktop = getInt(j, "activeDesktop", 0);
     c.sort = getStr(j, "sort", "name");
     c.filter = getStr(j, "filter", "all");
+    c.steamGridDbKey = getStr(j, "steamGridDbKey", "");
     bool hasDesktopsKey = false;
     if (j.contains("desktops") && j["desktops"].is_array()) hasDesktopsKey = true;
     c.firstRun = getBool(j, "firstRun", !hasDesktopsKey);
@@ -546,6 +556,7 @@ std::string serializeConfig(const Config &cfg) {
     j["activeDesktop"] = cfg.activeDesktop;
     j["sort"] = cfg.sort;
     j["filter"] = cfg.filter;
+    j["steamGridDbKey"] = cfg.steamGridDbKey;
     j["firstRun"] = cfg.firstRun;
 
     json items = json::object();

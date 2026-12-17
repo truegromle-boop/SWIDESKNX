@@ -21,7 +21,7 @@ struct RectF {
 };
 
 enum class Screen { Desktop, Library, Settings };
-enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching };
+enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, ResetAppearance };
 
@@ -117,6 +117,25 @@ struct SettingRow {
     bool enabled = true;
 };
 
+struct SgdbUiState {
+    bool active = false;
+    std::string itemId;
+    std::string title;
+    int stage = 0; // 0 busy, 1 matches, 2 assets, 5 error
+    int kind = 0;  // 0 grids (covers), 1 heroes (backgrounds)
+    int matchIndex = 0;
+    int assetIndex = 0;
+    int previewToken = -1;
+    bool busy = false;
+    std::string busyText;
+    std::string error;
+    std::string info;
+    std::vector<SgdbMatch> matches;
+    std::vector<SgdbAsset> assets;
+    Image preview;
+    uint64_t lastRevision = 0;
+};
+
 class App {
 public:
     explicit App(Platform &platform);
@@ -196,6 +215,7 @@ private:
     // ----- overlays -----
     MenuState menu_;
     ConfirmState confirm_;
+    SgdbUiState sgdb_;
     std::string inspectId_;
     std::string errorTitle_, errorMessage_;
     Overlay errorReturn_ = Overlay::None;
@@ -324,6 +344,14 @@ private:
     void navigateMenu(uint32_t pressed);
     void moveCardToDesktop(int cardIndex, int targetDesktop);
     void openCardDetails(const std::string &itemId);
+    void openSteamGridPicker(const std::string &itemId);
+    void pollSteamGrid();
+    void navigateSteamGrid(uint32_t p);
+    void sgdbStartAssets(int index);
+    void sgdbSelectAsset(int index);
+    void sgdbToggleKind();
+    void sgdbClearCover();
+    void requestSteamGridDbKey();
     void openDesktopManager();
     void navigateDesktopManager(uint32_t pressed);
     void activateDesktopManager();
@@ -397,6 +425,7 @@ private:
     void drawConfirmOverlay(Canvas &c);
     void drawErrorOverlay(Canvas &c);
     void drawLaunchingOverlay(Canvas &c);
+    void drawSteamGridOverlay(Canvas &c);
 
     // shared drawing helpers
     void drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color);

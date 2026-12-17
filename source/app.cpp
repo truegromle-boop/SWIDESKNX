@@ -215,9 +215,11 @@ std::string App::widgetName(WidgetKind k) const {
 std::string App::widgetDescription(WidgetKind k) const {
     switch (k) {
     case WidgetKind::Clock:
-        return tr("Текущее время и дата консоли.", "Current console time and date.");
+        return tr("Время и дата; на больших размерах — календарь месяца.",
+                  "Time and date; large sizes switch to a month calendar.");
     case WidgetKind::Battery:
-        return tr("Заряд аккумулятора и состояние зарядки.", "Battery level and charging state.");
+        return tr("Заряд консоли, зарядка и заряд Joy-Con L/R.",
+                  "Console battery, charging state and Joy-Con L/R charge.");
     case WidgetKind::Memory:
         return tr("Сколько памяти использует процесс DeskNX.", "Memory used by the DeskNX process.");
     case WidgetKind::Storage:
@@ -967,6 +969,9 @@ void App::navigate(uint32_t p) {
             dirty_ = true;
         }
         return;
+    case Overlay::SteamGrid:
+        navigateSteamGrid(p);
+        return;
     case Overlay::None:
         break;
     }
@@ -981,6 +986,48 @@ void App::navigate(uint32_t p) {
 
 void App::handleAction(const std::string &action) {
     if (action.empty() || action == "swallow" || action == "noop" || action == "menu:disabled") return;
+    if (action == "sgdb:none") return;
+    if (action == "sgdb:close" || action == "sgdb:back") {
+        if (!sgdb_.busy) {
+            overlay_ = Overlay::None;
+            sgdb_.active = false;
+            dirty_ = true;
+        }
+        return;
+    }
+    if (action == "sgdb:apply") {
+        if (!sgdb_.busy && sgdb_.stage == 2 && !sgdb_.assets.empty()) {
+            sgdb_.stage = 0;
+            sgdb_.busy = true;
+            sgdb_.busyText = tr("Скачивание обложки…", "Downloading cover…");
+            platform_.sgdbApply(sgdb_.itemId, sgdb_.assetIndex);
+            dirty_ = true;
+        }
+        return;
+    }
+    if (action == "sgdb:prev") {
+        if (sgdb_.stage == 2 && !sgdb_.busy) sgdbSelectAsset(sgdb_.assetIndex - 1);
+        return;
+    }
+    if (action == "sgdb:next") {
+        if (sgdb_.stage == 2 && !sgdb_.busy) sgdbSelectAsset(sgdb_.assetIndex + 1);
+        return;
+    }
+    if (action == "sgdb:kind") {
+        sgdbToggleKind();
+        return;
+    }
+    if (action == "sgdb:clear") {
+        sgdbClearCover();
+        return;
+    }
+    if (startsWith(action, "sgdb:match:")) {
+        if (!sgdb_.busy && sgdb_.stage == 1) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(11), idx)) sgdbStartAssets(idx);
+        }
+        return;
+    }
 
     auto openLibraryScreen = [&]() {
         overlay_ = Overlay::None;
@@ -1396,6 +1443,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
 
     updateScan(dt);
     updateIcons(dt);
+    pollSteamGrid();
 
     if (toast_.active) {
         toast_.age += dt;

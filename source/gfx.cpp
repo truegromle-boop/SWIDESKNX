@@ -283,11 +283,11 @@ void Canvas::softShadow(float x, float y, float w, float h, float r, float blur,
     const int abx0 = static_cast<int>(std::floor(x - pad));
     const int aby0 = static_cast<int>(std::floor(y - pad));
     for (int yy = by0; yy < by1; ++yy) {
-        const int my = yy - aby0 - m.oy;
+        const int my = yy - aby0;
         if (my < 0 || my >= m.mh) continue;
         const uint8_t *mrow = m.cov.data() + static_cast<size_t>(my) * static_cast<size_t>(m.mw);
         for (int xx = bx0; xx < bx1; ++xx) {
-            const int mx = xx - abx0 - m.ox;
+            const int mx = xx - abx0;
             if (mx < 0 || mx >= m.mw) continue;
             const uint8_t cov = mrow[mx];
             if (!cov) continue;

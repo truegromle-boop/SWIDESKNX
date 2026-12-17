@@ -749,7 +749,7 @@ int App::settingsRowCount() const {
     switch (settingsSection_) {
     case 0: return 6;
     case 1: return 6;
-    case 2: return 7;
+    case 2: return 8;
     case 3: return 0;
     case 4: return 5;
     default: return 0;
@@ -811,6 +811,8 @@ std::vector<SettingRow> App::settingRows(int section) const {
                                                     formatSize(sysInfo_.sdTotal)
                                               : tr("Недоступно", "Unavailable"),
                         true});
+        rows.push_back({SettingRow::Action, tr("SteamGridDB API key", "SteamGridDB API key"),
+                        config_.steamGridDbKey.empty() ? tr("Не задан", "Not set") : tr("Задан", "Set"), true});
     } else if (section == 4) {
         rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true});
         rows.push_back({SettingRow::Info, tr("Репозиторий", "Repository"), "truegromle-boop/SWIDESKNX", true});
@@ -949,6 +951,8 @@ void App::activateSetting() {
         if (row == 0) {
             refreshSystem(true);
             showToast(tr("Сведения обновлены", "Information refreshed"), 1);
+        } else if (row == 7) {
+            requestSteamGridDbKey();
         }
     } else if (settingsSection_ == 4) {
         if (row == 3) {
@@ -1037,6 +1041,9 @@ void App::openCardContext(int cardIndex, float ax, float ay) {
             items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true});
             items.push_back({tr("Убрать с рабочего стола", "Remove from desktop"), "", true, true, false, Icon::Trash,
                              true});
+            if (!isWidget && ((it && it->type == ObjType::Game) || (!it && card.snapshotType == ObjType::Game))) {
+                items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
+            }
         },
         true, ax, ay);
     (void)card;
@@ -1141,6 +1148,9 @@ void App::openLibItemMenu(const std::string &itemId) {
                                  : tr("В избранное", "Add to favorites"),
                              "", true, false, false, fav ? Icon::StarFilled : Icon::Star, true});
             items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true});
+            if (!widget && it->type == ObjType::Game) {
+                items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
+            }
         },
         false, 0.0f, 0.0f);
 }
@@ -1321,6 +1331,9 @@ void App::activateMenuItem(int index) {
                 }
                 removeFocusedCard();
                 return;
+            case 8:
+                openSteamGridPicker(subject);
+                return;
             default: return;
             }
         } else {
@@ -1376,6 +1389,7 @@ void App::activateMenuItem(int index) {
             case 1: openAddToDesktopMenu(subject); return;
             case 2: favoriteAndClose(); return;
             case 3: openCardDetails(subject); return;
+            case 4: openSteamGridPicker(subject); return;
             default: return;
             }
         } else {

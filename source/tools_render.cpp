@@ -704,7 +704,7 @@ void App::drawMenuSetupOverlay(Canvas &c) {
 void App::drawDiagnosticsOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("diag:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 1060.0f, ph = 564.0f;
+    const float pw = 1060.0f, ph = 600.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     drawTrafficLights(c, px + 34.0f, py + 35.0f);
@@ -769,6 +769,7 @@ void App::drawDiagnosticsOverlay(Canvas &c) {
                         : (sysInfo_.controllersKnown ? tr("Не подключены", "None connected") : dash)});
     left.push_back({tr("Прошивка", "Firmware"),
                     sysInfo_.firmwareKnown ? "Atmosphère " + sysInfo_.firmware : dash});
+    left.push_back({tr("Серийный номер", "Console serial"), serialStatusValue()});
     {
         const std::string modeText = sysInfo_.fullApplication
                                          ? std::string(tr("Приложение", "Application"))
@@ -788,7 +789,7 @@ void App::drawDiagnosticsOverlay(Canvas &c) {
     const float lx = px + 30.0f, lw = 486.0f;
     const float rx = px + pw - 30.0f - 486.0f, rw = 486.0f;
     float ly = py + 100.0f;
-    const float rowH = 29.5f;
+    const float rowH = 28.0f;
     TextStyle kts{FontWeight::Medium, 12.6f, pal_.textDim};
     TextStyle vts{FontWeight::Medium, 12.6f, pal_.text};
     auto drawKeyValue = [&](float x, float &y, float width, const std::string &k, const std::string &v) {
@@ -877,6 +878,11 @@ std::string App::buildDiagnosticsReport() const {
     out += "firmware=" + (sysInfo_.firmwareKnown ? sysInfo_.firmware : std::string("unavailable")) +
            " full_application=" + (sysInfo_.fullApplication ? "1" : "0") +
            " profile_applies=" + (platform_.profileSelectionApplies() ? "1" : "0") + "\n";
+    const char *serialState = "unknown";
+    if (sysInfo_.serialStatus == desknx::serial::Status::Ok) serialState = "ok";
+    else if (sysInfo_.serialStatus == desknx::serial::Status::Blanked) serialState = "blanked";
+    else if (sysInfo_.serialStatus == desknx::serial::Status::Invalid) serialState = "invalid";
+    out += std::string("serial_status=") + serialState + " serial_masked=" + sysInfo_.serialDisplay + "\n";
     if (sysInfo_.memoryKnown) {
         std::snprintf(buf, sizeof(buf), "memory_used=%llu memory_total=%llu\n",
                       static_cast<unsigned long long>(sysInfo_.memUsed), static_cast<unsigned long long>(sysInfo_.memTotal));

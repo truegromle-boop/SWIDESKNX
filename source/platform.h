@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gfx.h"
+#include "serial_check.h"
 
 #include <cstdint>
 #include <string>
@@ -113,6 +114,10 @@ struct SystemInfo {
     std::string firmware;
     bool nicknameKnown = false;
     std::string nickname;
+
+    // Console serial number check (PRODINFO/cal0 blanking detection).
+    desknx::serial::Status serialStatus = desknx::serial::Status::Unknown;
+    std::string serialDisplay; // masked serial or placeholder, never full serial
 
     bool atmosphere = false;
     bool fullApplication = false; // false in applet (album) mode
@@ -236,6 +241,43 @@ struct SgdbSnapshot {
     std::vector<SgdbAsset> assets;
 };
 
+// GitHub release updater state (asynchronous; the Switch backend downloads on
+// a background worker and publishes progress/results through updatePoll()).
+enum class UpdatePhase : uint8_t {
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    Installing,
+    Done,
+    Error,
+};
+
+struct UpdateSnapshot {
+    UpdatePhase phase = UpdatePhase::Idle;
+    std::string currentVersion;
+    std::string latestVersion;
+    std::string releaseUrl;
+    std::string notes;
+    std::string error;
+    // Machine-readable codes: cancelled, network, timeout, rate_limited,
+    // http_error, parse, unsupported_url, too_large, download_failed,
+    // size_mismatch, digest_mismatch, invalid_nro, invalid_nsp, write_failed,
+    // worker_start_failed, unsupported.
+    std::string errorCode;
+    uint64_t downloaded = 0;
+    uint64_t total = 0;
+    uint64_t revision = 0;
+    bool hasNro = false;
+    bool hasNsp = false;
+    bool updateAvailable = false; // newer release known (stays true after install failure)
+    bool updatedNro = false;
+    bool updatedNsp = false;
+    bool updatedHbmenu = false;
+    bool updatedQlaunch = false;
+};
+
 struct CacheCategory {
     std::string id;   // icons, thumbs, previews, metadata, covers
     std::string label;
@@ -345,6 +387,13 @@ public:
     // the backend joins the worker before shutdown or starting a superseding job).
     virtual void sgdbCancel() {}
     virtual SgdbSnapshot sgdbPoll() { return SgdbSnapshot{}; }
+    // GitHub release updates (asynchronous; updateCheck/updateInstall start a
+    // background job, updateCancel is non-blocking, updatePoll returns the
+    // latest state/progress).
+    virtual void updateCheck() {}
+    virtual void updateInstall() {}
+    virtual void updateCancel() {}
+    virtual UpdateSnapshot updatePoll() { return UpdateSnapshot{}; }
     // Cache inventory / cleanup (harness and Switch backends).
     virtual std::vector<CacheCategory> queryCacheStats() { return {}; }
     virtual bool clearCache(const std::string &category) {

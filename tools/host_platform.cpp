@@ -3,6 +3,8 @@
 #include "../source/gfx.h"
 #include "../source/model.h"
 #include "../source/album_util.h"
+#include "../source/update_util.h"
+#include "../source/version.h"
 #include "../vendor/stb_image.h"
 
 #include <algorithm>
@@ -137,6 +139,9 @@ SystemInfo HostPlatform::querySystemInfo(bool full) {
     si.firmware = "1.8.0";
     si.nicknameKnown = true;
     si.nickname = "Switch";
+    const desknx::serial::Result serialInfo = desknx::serial::classify(fakeSerial);
+    si.serialStatus = serialInfo.status;
+    si.serialDisplay = serialInfo.display;
     return si;
 }
 
@@ -613,6 +618,75 @@ bool HostPlatform::requestSleep() {
     launchLog.push_back("requestSleep");
     return sleepSucceeds;
 }
+
+void HostPlatform::updateCheck() {
+    ++updateCheckCalls;
+    UpdateSnapshot s;
+    s.currentVersion = DESKNX_VERSION;
+    s.revision = ++updateRevision_;
+    if (!updateAutoComplete) {
+        s.phase = UpdatePhase::Checking;
+        updateSnap_ = std::move(s);
+        return;
+    }
+    if (updateCheckFails) {
+        s.phase = UpdatePhase::Error;
+        s.errorCode = "network";
+        s.error = "Network unavailable";
+        updateSnap_ = std::move(s);
+        return;
+    }
+    s.latestVersion = updateLatestVersion;
+    s.releaseUrl = "https://github.com/truegromle-boop/SWIDESKNX/releases/tag/v" + updateLatestVersion;
+    s.hasNro = true;
+    s.hasNsp = true;
+    s.total = 4889269;
+    s.updateAvailable = updateAvailable && desknx::update::isNewerVersion(updateLatestVersion, DESKNX_VERSION);
+    s.phase = s.updateAvailable ? UpdatePhase::Available : UpdatePhase::UpToDate;
+    updateSnap_ = std::move(s);
+}
+
+void HostPlatform::updateInstall() {
+    ++updateInstallCalls;
+    UpdateSnapshot s = updateSnap_;
+    s.revision = ++updateRevision_;
+    s.currentVersion = DESKNX_VERSION;
+    s.error.clear();
+    s.errorCode.clear();
+    s.updatedNro = s.updatedNsp = s.updatedHbmenu = s.updatedQlaunch = false;
+    if (updateInstallFails) {
+        s.phase = UpdatePhase::Error;
+        s.errorCode = "download_failed";
+        s.error = "Simulated install failure";
+        s.updateAvailable = true;
+        updateSnap_ = std::move(s);
+        return;
+    }
+    if (s.latestVersion.empty()) s.latestVersion = updateLatestVersion;
+    s.phase = UpdatePhase::Done;
+    s.updateAvailable = false;
+    s.hasNro = true;
+    s.hasNsp = true;
+    s.updatedNro = true;
+    s.updatedNsp = true;
+    s.updatedHbmenu = true;
+    s.updatedQlaunch = homeMenuHostMode;
+    s.downloaded = s.total = 4889269;
+    updateSnap_ = std::move(s);
+}
+
+void HostPlatform::updateCancel() {
+    ++updateCancelCalls;
+    if (updateSnap_.phase == UpdatePhase::Checking || updateSnap_.phase == UpdatePhase::Downloading ||
+        updateSnap_.phase == UpdatePhase::Installing) {
+        updateSnap_.phase = UpdatePhase::Error;
+        updateSnap_.errorCode = "cancelled";
+        updateSnap_.error = "Request cancelled";
+        updateSnap_.revision = ++updateRevision_;
+    }
+}
+
+UpdateSnapshot HostPlatform::updatePoll() { return updateSnap_; }
 
 std::vector<AlbumScreenshot> HostPlatform::listAlbumScreenshots() {
     std::vector<AlbumScreenshot> out;

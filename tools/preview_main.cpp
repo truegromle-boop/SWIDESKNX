@@ -10,6 +10,8 @@
 #include "../source/resource_limits.h"
 #include "../source/switch_cache_codec.h"
 #include "../source/qlaunch_assets.h"
+#include "../source/update_util.h"
+#include "../source/serial_check.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
@@ -615,6 +617,112 @@ static void scnSelfTest() {
               "qlaunch.prepare_hbl_applet_patches_npdm");
         check(!prepareHblApplet(mkPfs({{"main", mainData}}), outMain, outNpdm, err) && !err.empty(),
               "qlaunch.prepare_hbl_requires_npdm");
+
+        // --- GitHub updater pure helpers + package file validation -----------------------------
+        using namespace desknx::update;
+        check(compareVersions("v1.8.2", "1.8.1") > 0 && compareVersions("1.8.2", "v1.8.2") == 0 &&
+                  isNewerVersion("1.10.0", "1.9.9") && !isNewerVersion("1.8.1", "1.8.1") &&
+                  !isNewerVersion("bad", "1.8.1"),
+              "update.version_compare");
+        const std::string nroUrl = "https://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.8.2/desknx.nro";
+        const std::string nspUrl =
+            "https://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.8.2/desknx_qlaunch.nsp";
+        check(isAllowedAssetUrl(nroUrl, "desknx.nro") && isAllowedAssetUrl(nspUrl, "desknx_qlaunch.nsp") &&
+                  !isAllowedAssetUrl(nroUrl, "desknx_qlaunch.nsp") &&
+                  !isAllowedAssetUrl("http://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.8.2/desknx.nro",
+                                     "desknx.nro") &&
+                  !isAllowedAssetUrl("https://github.com/evil/SWIDESKNX/releases/download/v1.8.2/desknx.nro",
+                                     "desknx.nro") &&
+                  !isAllowedAssetUrl(
+                      "https://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.8.2/other/desknx.nro",
+                      "desknx.nro") &&
+                  !isAllowedAssetUrl(
+                      "https://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.8.2/desknx.nro?x=1",
+                      "desknx.nro"),
+              "update.asset_url_policy");
+        const std::string digest(64, 'a');
+        const std::string releaseJson =
+            R"({"tag_name":"v1.8.2","html_url":"https://github.com/truegromle-boop/SWIDESKNX/releases/tag/v1.8.2","body":"notes","assets":[)"
+            R"({"name":"desknx.nro","browser_download_url":")" +
+            nroUrl + R"(","size":3500000,"digest":"sha256:)" + digest + R"("},)" +
+            R"({"name":"desknx_qlaunch.nsp","browser_download_url":")" + nspUrl + R"(","size":1300000,"digest":null},)" +
+            R"({"name":"other.txt","browser_download_url":"https://example.com/x","size":1}]})";
+        ReleaseInfo rel;
+        check(parseLatestReleaseJson(releaseJson, rel, err) && rel.version == "1.8.2" && rel.hasNro && rel.hasNsp &&
+                  rel.nroSize == 3500000 && rel.nspSize == 1300000 && rel.nroDigest == digest && rel.nspDigest.empty(),
+              "update.release_json_parses");
+        ReleaseInfo badRel;
+        check(!parseLatestReleaseJson("{broken", badRel, err) &&
+                  !parseLatestReleaseJson(R"({"tag_name":"v1.8.2","assets":[]})", badRel, err) &&
+                  !parseLatestReleaseJson(
+                      R"({"tag_name":"v1.8.2","assets":[{"name":"desknx.nro","browser_download_url":"https://evil.example/desknx.nro","size":10}]})",
+                      badRel, err) &&
+                  !parseLatestReleaseJson(
+                      R"({"tag_name":"v1.8.2","assets":[{"name":"desknx.nro","browser_download_url":")" +
+                          nroUrl + R"(","size":10,"digest":"md5:abc"}]})",
+                      badRel, err) &&
+                  !parseLatestReleaseJson(
+                      R"({"assets":[{"name":"desknx.nro","browser_download_url":")" + nroUrl + R"(","size":10}]})",
+                      badRel, err),
+              "update.release_json_rejects_bad");
+        char hex[65];
+        sha256Hex("abc", 3, hex);
+        char hexEmpty[65];
+        sha256Hex(nullptr, 0, hexEmpty);
+        check(std::string(hex) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+                  std::string(hexEmpty) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "update.sha256_vectors");
+        const std::string upDir = gCfgRoot + "/selftest_update";
+        std::error_code upEc;
+        fs::remove_all(upDir, upEc);
+        fs::create_directories(upDir, upEc);
+        std::vector<uint8_t> fakeNro(256, 0);
+        std::memcpy(&fakeNro[8], "HOMEBREW", 8);
+        std::memcpy(&fakeNro[0x10], "NRO0", 4);
+        {
+            std::ofstream f(upDir + "/good.nro", std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char *>(fakeNro.data()), static_cast<std::streamsize>(fakeNro.size()));
+        }
+        {
+            std::ofstream f(upDir + "/bad.nro", std::ios::binary | std::ios::trunc);
+            f << "not an nro";
+        }
+        std::string verr;
+        check(validateNroFile(upDir + "/good.nro", MaxNroBytes, verr) &&
+                  !validateNroFile(upDir + "/bad.nro", MaxNroBytes, verr) &&
+                  !validateNroFile(upDir + "/good.nro", 100, verr),
+              "update.validate_nro_file");
+        const std::string validNsp = mkPfs({{"main", mainData}, {"main.npdm", npdmData}});
+        const std::string missingNsp = mkPfs({{"main", mainData}});
+        {
+            std::ofstream f(upDir + "/good.nsp", std::ios::binary | std::ios::trunc);
+            f.write(validNsp.data(), static_cast<std::streamsize>(validNsp.size()));
+        }
+        {
+            std::ofstream f(upDir + "/missing.nsp", std::ios::binary | std::ios::trunc);
+            f.write(missingNsp.data(), static_cast<std::streamsize>(missingNsp.size()));
+        }
+        {
+            std::ofstream f(upDir + "/trunc.nsp", std::ios::binary | std::ios::trunc);
+            f.write(validNsp.data(), static_cast<std::streamsize>(validNsp.size() - 5));
+        }
+        check(validateNspFile(upDir + "/good.nsp", MaxNspBytes, verr) &&
+                  !validateNspFile(upDir + "/missing.nsp", MaxNspBytes, verr) &&
+                  !validateNspFile(upDir + "/trunc.nsp", MaxNspBytes, verr),
+              "update.validate_nsp_file");
+    }
+
+    // --- Console serial (PRODINFO blanking) classification --------------------------------------
+    {
+        using namespace desknx::serial;
+        const Result ok = classify("XAW10075273452");
+        check(ok.status == Status::Ok && ok.display == "XAW\xE2\x80\xA6" "452", "serial.ok_masks_number");
+        check(classify("").status == Status::Blanked && classify("XAW00000000000").status == Status::Blanked &&
+                  classify("00000000000000").status == Status::Blanked && classify("XXXX").status == Status::Blanked,
+              "serial.detects_blanked_prodinfo");
+        check(classify("XAW10075273453").status == Status::Invalid && classify("garbage").status == Status::Invalid &&
+                  classify("UNKNOWN").status == Status::Invalid,
+              "serial.detects_invalid");
     }
 
     // --- Boot guard / safe mode -----------------------------------------------------------------
@@ -1049,7 +1157,7 @@ static void scnConfirmReset() {
     s.boot();
     s.tap(926.0f, 38.0f); // top-bar settings gear
     s.tap(164.0f, 425.0f); // About
-    s.tap(1156.0f, 313.0f); // row 3 "Сбросить"
+    s.tap(1156.0f, 358.0f); // row 4 "Сбросить" (row 2 is Update from GitHub)
     s.shot("confirm_01_reset_appearance");
     s.press(Btn::Left);
     s.shot("confirm_02_reset_focus_ok");
@@ -2154,6 +2262,170 @@ static void scnHomeSpec() {
     }
 }
 
+static void scnUpdateSpec() {
+    Session s("upspec", kRichRu);
+    s.boot();
+    s.tap(926.0f, 38.0f); // settings gear
+    s.settle(12, 0.02f);
+    s.tap(164.0f, 293.0f); // System section
+    s.settle(12, 0.02f);
+    s.shot("upd_00_system_row");
+    // Row 2 is "Update from GitHub" (row 0 Refresh, row 1 Version, row 2 Update).
+    s.press(Btn::Down);
+    s.press(Btn::Down);
+    s.settle(4, 0.02f);
+    s.press(Btn::Confirm);
+    s.settle(12, 0.02f);
+    s.shot("upd_01_available");
+    const bool checked = s.plat.updateCheckCalls == 1;
+
+    // Install and finish.
+    s.press(Btn::Confirm);
+    s.settle(12, 0.02f);
+    s.shot("upd_02_done");
+    const bool installed = s.plat.updateInstallCalls == 1;
+    s.press(Btn::Confirm); // close Done overlay
+    s.settle(8, 0.02f);
+
+    // Up-to-date flow.
+    s.plat.updateAvailable = false;
+    s.plat.updateCheckCalls = 0;
+    s.press(Btn::Confirm); // reopen update overlay from the focused row
+    s.settle(10, 0.02f);
+    s.shot("upd_03_uptodate");
+    const bool upToDateChecked = s.plat.updateCheckCalls == 1 && s.app.quitRequested() == false;
+    s.press(Btn::Confirm); // "Check again"
+    s.settle(8, 0.02f);
+    const bool rechecked = s.plat.updateCheckCalls == 2;
+    s.press(Btn::Back);
+    s.settle(6, 0.02f);
+
+    // Check error + retry.
+    s.plat.updateCheckFails = true;
+    s.plat.updateAvailable = true;
+    s.plat.updateCheckCalls = 0;
+    s.press(Btn::Confirm);
+    s.settle(10, 0.02f);
+    s.shot("upd_04_check_error");
+    const bool checkFailedShown = s.plat.updateCheckCalls == 1;
+    s.plat.updateCheckFails = false;
+    s.press(Btn::Confirm); // retry check -> Available
+    s.settle(10, 0.02f);
+    const bool retriedCheck = s.plat.updateCheckCalls == 2;
+    s.shot("upd_05_retry_available");
+
+    // Install error + retry install.
+    s.plat.updateInstallFails = true;
+    s.plat.updateInstallCalls = 0;
+    s.press(Btn::Confirm);
+    s.settle(10, 0.02f);
+    s.shot("upd_06_install_error");
+    const bool installFailedShown = s.plat.updateInstallCalls == 1;
+    s.plat.updateInstallFails = false;
+    s.press(Btn::Confirm); // retry install -> Done
+    s.settle(10, 0.02f);
+    const bool retriedInstall = s.plat.updateInstallCalls == 2;
+    s.shot("upd_07_retry_done");
+    s.press(Btn::Confirm); // close Done
+    s.settle(6, 0.02f);
+
+    // Busy checking + cancel path.
+    s.plat.updateAutoComplete = false;
+    s.plat.updateCancelCalls = 0;
+    s.press(Btn::Confirm);
+    s.settle(8, 0.02f);
+    s.shot("upd_08_checking");
+    s.press(Btn::Back);
+    s.settle(8, 0.02f);
+    const bool cancelled = s.plat.updateCancelCalls == 1;
+    std::printf("[upspec] checked=%d installed=%d uptodate=%d rechecked=%d check_fail=%d retry_check=%d install_fail=%d "
+                "retry_install=%d cancelled=%d\n",
+                checked ? 1 : 0, installed ? 1 : 0, upToDateChecked ? 1 : 0, rechecked ? 1 : 0, checkFailedShown ? 1 : 0,
+                retriedCheck ? 1 : 0, installFailedShown ? 1 : 0, retriedInstall ? 1 : 0, cancelled ? 1 : 0);
+    check(checked && installed && upToDateChecked && rechecked && checkFailedShown && retriedCheck &&
+              installFailedShown && retriedInstall && cancelled,
+          "upspec.check_install_errors_and_cancel");
+}
+
+static void scnSerialSpec() {
+    // Normal serial: report is ok and masked (never logs the full serial).
+    {
+        Session s("serial_ok", kRichRu);
+        s.boot();
+        s.press(Btn::Tools);
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 4; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.press(Btn::Left); // Save report
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        std::string rep;
+        {
+            std::ifstream f(s.cfgDir + "/diagnostics.txt", std::ios::binary);
+            rep.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        const bool okReport = rep.find("serial_status=ok") != std::string::npos &&
+                              rep.find("serial_masked=XAW") != std::string::npos &&
+                              rep.find("73452") == std::string::npos;
+        std::printf("[serialspec] ok_report=%d\n", okReport ? 1 : 0);
+        check(okReport, "serialspec.report_normal_masked");
+    }
+    // Blanked PRODINFO: warning row in Settings -> System, Diagnostics row/report.
+    {
+        Session s("serial_blank", kRichRu);
+        s.plat.fakeSerial = "XAW00000000000";
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(12, 0.02f);
+        s.tap(164.0f, 293.0f); // System section
+        s.settle(12, 0.02f);
+        s.shot("serial_01_system_blanked");
+        s.press(Btn::Back);
+        s.settle(8, 0.02f);
+        s.press(Btn::Tools);
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 4; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.shot("serial_02_diag_blanked");
+        s.press(Btn::Left);
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        std::string rep;
+        {
+            std::ifstream f(s.cfgDir + "/diagnostics.txt", std::ios::binary);
+            rep.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        const bool blankReport = rep.find("serial_status=blanked") != std::string::npos &&
+                                 rep.find("serial_masked=XAW00000000000") != std::string::npos;
+        std::printf("[serialspec] blank_report=%d\n", blankReport ? 1 : 0);
+        check(blankReport, "serialspec.report_blanked_prodinfo");
+    }
+    // Invalid serial (bad check digit): report invalid.
+    {
+        Session s("serial_bad", kRichRu);
+        s.plat.fakeSerial = "XAW10075273453";
+        s.boot();
+        s.press(Btn::Tools);
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 4; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.press(Btn::Left);
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        std::string rep;
+        {
+            std::ifstream f(s.cfgDir + "/diagnostics.txt", std::ios::binary);
+            rep.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        const bool invalidReport = rep.find("serial_status=invalid") != std::string::npos;
+        std::printf("[serialspec] invalid_report=%d\n", invalidReport ? 1 : 0);
+        check(invalidReport, "serialspec.report_invalid_serial");
+    }
+}
+
 static void scnLifecycle() {
     Session s("lifecycle", kRichRu);
     s.boot();
@@ -2329,6 +2601,8 @@ int main(int argc, char **argv) {
     if (want("deletespec")) scnDeleteSpec();
     if (want("menuspec")) scnMenuSpec();
 if (want("homespec")) scnHomeSpec();
+if (want("upspec")) scnUpdateSpec();
+if (want("serialspec")) scnSerialSpec();
     if (want("lifecycle")) scnLifecycle();
     if (want("stress")) scnStress();
     if (want("parallax")) scnParallax();

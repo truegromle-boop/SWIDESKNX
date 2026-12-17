@@ -87,6 +87,10 @@ public:
     bool requestReboot() override;
     bool requestShutdown() override;
     bool requestSleep() override;
+    void updateCheck() override;
+    void updateInstall() override;
+    void updateCancel() override;
+    UpdateSnapshot updatePoll() override;
 
     bool isSimulated() const override { return true; }
     void logLine(const std::string &line) override;
@@ -132,6 +136,17 @@ public:
     std::string suspendedHomeApp;
     int sleepCalls = 0;
     bool sleepSucceeds = true;
+    // Simulated console serial (PRODINFO blanking check).
+    std::string fakeSerial = "XAW10075273452";
+    // Simulated GitHub updater.
+    bool updateAvailable = true;
+    std::string updateLatestVersion = "1.8.3";
+    bool updateCheckFails = false;
+    bool updateInstallFails = false;
+    bool updateAutoComplete = true; // false: updateCheck leaves a busy Checking phase
+    int updateCheckCalls = 0;
+    int updateInstallCalls = 0;
+    int updateCancelCalls = 0;
 
 private:
     std::string cfgPath(const char *file) const;
@@ -149,4 +164,6 @@ private:
     std::string scanHbError_;
     bool scanGameErrorState_ = false;
     bool scanHbErrorState_ = false;
+    UpdateSnapshot updateSnap_;
+    uint64_t updateRevision_ = 0;
 };

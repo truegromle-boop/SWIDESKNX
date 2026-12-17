@@ -1222,6 +1222,9 @@ std::vector<SettingRow> App::settingRows(int section) const {
                            "Re-query battery, memory, SD card, network, controllers and firmware from the console.")});
         rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true,
                         tr("Версия установленного homebrew-приложения DeskNX.", "Installed DeskNX homebrew version.")});
+        rows.push_back({SettingRow::Action, tr("Обновление из GitHub", "Update from GitHub"), updateSettingValue(), true,
+                        tr("Проверить последний релиз DeskNX на GitHub и установить desknx.nro и desknx_qlaunch.nsp. Нужна сеть; при ошибке текущая версия остаётся на месте.",
+                           "Check the latest DeskNX release on GitHub and install desknx.nro and desknx_qlaunch.nsp. Requires network access; on failure the current version stays intact.")});
         std::string fw = tr("Недоступно", "Unavailable");
         if (sysInfo_.firmwareKnown) fw = "Atmosphère " + sysInfo_.firmware;
         rows.push_back({SettingRow::Info, tr("Прошивка", "Firmware"), fw, true,
@@ -1237,6 +1240,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         statusText(sysInfo_.nicknameKnown, sysInfo_.nickname), true,
                         tr("Имя консоли из системных настроек. Недоступно, если сервис не вернул значение.",
                            "Console name from system settings. Unavailable when the service has no value.")});
+        rows.push_back({SettingRow::Info, tr("Серийный номер", "Console serial"), serialStatusValue(), true,
+                        tr("Проверка PRODINFO (cal0): «Затёрт» — серийный номер пуст или XAW00000000000 (Atmosphère blank_prodinfo / Incognito). С затёртым PRODINFO возможны сбои сети и онлайн-сервисов.",
+                           "PRODINFO (cal0) check: “Blanked” means the serial number is empty or XAW00000000000 (Atmosphère blank_prodinfo / Incognito). A blanked PRODINFO can break networking and online services."),
+                        serialStatusWarn()});
         rows.push_back({SettingRow::Info, tr("Память процесса", "Process memory"),
                         sysInfo_.memoryKnown ? formatSize(sysInfo_.memUsed) + " / " + formatSize(sysInfo_.memTotal)
                                              : tr("Недоступно", "Unavailable"),
@@ -1276,6 +1283,9 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         tr("Версия DeskNX и дата сборки приложения.", "DeskNX version and app build.")});
         rows.push_back({SettingRow::Info, tr("Репозиторий", "Repository"), "truegromle-boop/SWIDESKNX", true,
                         tr("Исходный код и релизы проекта на GitHub.", "Project source code and releases on GitHub.")});
+        rows.push_back({SettingRow::Action, tr("Обновление из GitHub", "Update from GitHub"), updateSettingValue(), true,
+                        tr("Проверить последний релиз DeskNX на GitHub и установить обновление без ручного копирования файлов.",
+                           "Check the latest DeskNX release on GitHub and install the update without copying files manually.")});
         rows.push_back({SettingRow::Info, tr("Сторонние компоненты", "Third-party components"),
                         "Inter · stb · nlohmann/json", true,
                         tr("Шрифт Inter, stb_image/stb_truetype и nlohmann/json; сведения об авторах — в README.",
@@ -1613,17 +1623,21 @@ void App::activateSetting() {
         if (row == 0) {
             refreshSystem(true);
             showToast(tr("Сведения обновлены", "Information refreshed"), 1);
-        } else if (row == 7) {
+        } else if (row == 2) {
+            openUpdateOverlay();
+        } else if (row == 9) {
             requestSteamGridDbKey();
-        } else if (row == 8) {
-            openDiagnostics();
         } else if (row == 10) {
+            openDiagnostics();
+        } else if (row == 12) {
             requestResetAllSettings();
         }
     } else if (settingsSection_ == 4) {
-        if (row == 3) {
-            requestResetAppearance();
+        if (row == 2) {
+            openUpdateOverlay();
         } else if (row == 4) {
+            requestResetAppearance();
+        } else if (row == 5) {
             if (platform_.isHomeMenuHost()) {
                 requestReturnToSystemLauncher(Overlay::None);
                 return;

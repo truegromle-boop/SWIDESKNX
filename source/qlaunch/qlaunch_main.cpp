@@ -22,10 +22,11 @@ size_t gGrantedHeapBytes = 0;
 
 extern "C" {
 
-// Provided by libnx's display/default_window.c; declared here because the
-// public headers do not expose these runtime hooks.
+// Provided by libnx's display/default_window.c and runtime/newlib.c; declared
+// here because the public headers do not expose these runtime hooks.
 void __nx_win_init(void);
 void __nx_win_exit(void);
+void __libnx_init_time(void);
 
 u32 __nx_applet_type = static_cast<u32>(AppletType_SystemApplet);
 
@@ -84,7 +85,16 @@ void __appInit(void) {
     rc = hidInitialize();
     if (R_FAILED(rc)) diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_HID));
 
-    // timeInitialize()/__libnx_init_time() are intentionally skipped.
+    // Initialize newlib's wall clock once (needed by libcurl/TLS certificate
+    // checks and diagnostics), then release the six time:u sessions right away:
+    // a persistent HOME menu must not hold them for the whole session. newlib's
+    // time()/gettimeofday() continue from the boot time + tick counter.
+    rc = timeInitialize();
+    if (R_SUCCEEDED(rc)) {
+        __libnx_init_time();
+        timeExit();
+    }
+
     rc = fsInitialize();
     if (R_FAILED(rc)) diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_FS));
 

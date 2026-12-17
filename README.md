@@ -200,6 +200,38 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.2** adds in-app updates and a console serial (PRODINFO) check:
+  - **Update from GitHub (Settings → System / About):** the new **«Обновление из
+    GitHub» / “Update from GitHub”** row opens an updater screen that queries the
+    latest DeskNX release on GitHub, compares versions and downloads
+    `desknx.nro` + `desknx_qlaunch.nsp` in the background with progress and
+    cancel support. The download is restricted to HTTPS release URLs of
+    `truegromle-boop/SWIDESKNX`, checked against size limits, NRO header/NACP
+    title and NSP PFS0 structure, and verified against the release asset's
+    SHA-256 digest when GitHub provides it. On success it atomically replaces
+    `sdmc:/switch/de/desknx.nro` and `desknx_qlaunch.nsp`; if `hbmenu.nro` is a
+    DeskNX copy it is updated too, and if the HOME-menu package is installed its
+    `atmosphere/contents/0100000000001000/exefs.nsp` is updated as well. Close
+    and relaunch DeskNX (or reboot in HOME-menu host mode) to use the new
+    version. Errors (offline, GitHub rate limit, corrupt download, digest
+    mismatch, SD write failure) are shown with a Retry action and leave the
+    previous version in place or clearly warn about partial updates.
+  - **Console serial / PRODINFO blanking check:** Settings → System now has a
+    **«Серийный номер» / “Console serial”** status row and the Runtime
+    Diagnostics panel/report include the same check (`serial_status`,
+    `serial_masked`). DeskNX reads `setsysGetSerialNumber` (cal0/PRODINFO) and
+    classifies it: a valid console serial is shown masked (`XAW…452`, never the
+    full number); an empty/all-zero number or the Atmosphère/Incognito
+    placeholder `XAW00000000000` is reported as **«Затёрт» / “Blanked”** in the
+    warning colour; a malformed serial or failed check digit is reported as
+    **«Некорректный» / “Invalid”**. A blanked PRODINFO can break networking and
+    online services, so the row warns about it.
+  - **Tests/build:** `selftest` covers version comparison, asset URL policy,
+    GitHub release JSON fixtures, SHA-256 vectors, NRO/NSP file validation and
+    serial status classification (ok/blanked/invalid); host `upspec` covers
+    check, install, up-to-date, check/install errors with retry and busy cancel;
+    `serialspec` covers normal/masked, blanked and invalid serial states in the
+    Settings row, Diagnostics panel and saved report.
 - **1.8.1** adds the optional **HOME-menu (qlaunch) replacement package**:
   - **DeskNX as the HOME menu:** Tools → **Меню и лаунчер / Menus & launcher**
     now also installs, updates and removes the Atmosphère ExeFS override
@@ -437,14 +469,16 @@ controls, atomic config persistence, and honest error/unavailable states.
   Reduced Motion, live wallpaper (glow & parallax), 24-hour clock, interface
   font, UI scale Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
   desktops, anchored context panels, bottom key hints, fixed 6×3 grid),
-  System (console/firmware/memory/SD, SteamGridDB key, Diagnostics, component
-  summary, reset all settings), Controls guide and About (version + build id,
-  reset appearance, Exit DeskNX). Lists longer than ten rows snap-scroll and
-  keep the focused row visible.
+  System (console/firmware/serial-number check, memory/SD, SteamGridDB key,
+  **Update from GitHub**, Diagnostics, component summary, reset all settings),
+  Controls guide and About (version + build id, repository, **Update from
+  GitHub**, reset appearance, Exit / Return to system launcher). Lists longer
+  than ten rows snap-scroll and keep the focused row visible.
 - **Runtime Diagnostics.** Two-column live view: build (version + git id),
   renderer, FPS with frame-work avg/p95/max and slow-frame counter, library and
   scan counters, process memory, SD space, network, controllers, firmware,
-  launch/profile mode, appearance/safe-mode status; cache inventory by
+  console serial status (ok/blanked/invalid, masked), launch/profile mode,
+  appearance/safe-mode status; cache inventory by
   category (icons, wallpaper thumbs, previews, user covers, metadata) with
   **Clear cache** (keeps user-applied covers) and **Save report**
   (`sdmc:/switch/DeskNX/diagnostics.txt` for bug reports). Controller: ←→ picks
@@ -679,7 +713,9 @@ Runtime paths and notes:
   render stages and fatal-signal markers; every line is flushed immediately and
   also mirrored to stdout, so `nxlink -s` shows the same output live). At
   512 KB the previous log is kept as `sdmc:/switch/DeskNX/desknx-prev.log`.
-- Metadata/icon caches: `sdmc:/switch/DeskNX/cache/`.
+- Metadata/icon caches: `sdmc:/switch/DeskNX/cache/`. Updater temporary files
+  live in `sdmc:/switch/DeskNX/cache/update/` and are removed after install or
+  cancel (stale `.tmp` files are cleaned at startup).
 - Downloaded SteamGridDB covers: `sdmc:/switch/DeskNX/covers/<titleid>.img`
   (`Grid/Hero` artwork selected by the user; reset removes the override).
 - If DeskNX closes because of an error, copy `desknx.log` from the SD card
@@ -723,7 +759,9 @@ profile picker/launch UID propagation, title-override notice,
 Tools/Quick Settings/Add Widgets/Power/Diagnostics/Menus & launcher,
 hbmenu install/restore/cancel/error (`menuspec`), HOME-menu
 install/update/remove/error, host-mode Sleep/return-to-system-launcher
-(`homespec`), resume/dock input safety
+(`homespec`), GitHub update check/install/error/retry/cancel (`upspec`),
+console serial ok/blanked/invalid in settings, Diagnostics and report
+(`serialspec`), resume/dock input safety
 (`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
 focus, touch drag/swipe, cross-desktop drag (touch + controller), wallpapers
 (album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
@@ -741,6 +779,10 @@ the device smoke-test checklist.
 - `source/qlaunch_assets.h` - pure PFS0/NSP parser and hbloader NPDM applet patch (contract-tested on host)
 - `source/qlaunch/qlaunch_main.cpp`, `source/qlaunch/desknx_qlaunch.json` - libnx SystemApplet entry point and NPDM for the optional HOME-menu package
 - `Makefile.qlaunch` - builds `desknx_qlaunch.nsp` (NSO + NPDM packed with `build_pfs0`)
+- `source/update_util.{h,cpp}` - pure GitHub updater helpers (semver, release JSON, URL allowlist, NRO/NSP validation, SHA-256; host-tested)
+- `source/github_updater.{h,cpp}` - libcurl HTTPS client for GitHub release checks and asset downloads
+- `source/update_ui.cpp` - updater overlay and settings status text
+- `source/serial_check.h` - console serial (PRODINFO/cal0) blanking classification
 - `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
   (4 columns), details drawer, settings panels; draw and hit-test code read the
   same values instead of duplicating coordinates
@@ -782,7 +824,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.1) are exercised by the host harness/CI and
+  newer releases (up to 1.8.2) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode, onboarding, and the new
@@ -807,6 +849,20 @@ the device smoke-test checklist.
 - Picking the system Album or controller applet is delegated to Nintendo's
   applets; if the current applet mode/state does not allow opening them, DeskNX
   reports that instead of pretending they opened.
+- **GitHub updates require network access** to `api.github.com` and
+  `github.com`/GitHub release CDN, and only official release assets named
+  `desknx.nro` and `desknx_qlaunch.nsp` are accepted. The updater verifies
+  HTTPS, the repository release URL, size limits, file structure and the
+  release asset's SHA-256 digest (when GitHub returns one); it never downloads
+  from arbitrary links. Updated files apply after relaunching DeskNX (NRO
+  mode) or rebooting (HOME-menu host mode). In HOME-menu host mode the GitHub
+  API request works through the system network stack; very old firmware/curl
+  versions may lack TLS 1.2 support for GitHub.
+- **Serial-number check** reports what `setsysGetSerialNumber` (PRODINFO/cal0)
+  exposes: normal serials are masked (`XAW…452`), blanked PRODINFO
+  (`XAW00000000000`, all-zeroes or empty) is flagged, and malformed/check-digit
+  failures are marked invalid. It is a status check, not a NAND/PRODINFO
+  diagnostic tool, and cannot restore a wiped serial.
 - SteamGridDB artwork requires a user-supplied API key and network access;
   DeskNX does not scrape metadata or download covers automatically.
 - The library scan is incremental and cached, but the very first scan of a

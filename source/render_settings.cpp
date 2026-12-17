@@ -340,9 +340,9 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         default: {
             float valMaxW = std::min(430.0f, rw * 0.52f);
             TextStyle vs;
-            vs.weight = FontWeight::Medium;
+            vs.weight = row.warn ? FontWeight::SemiBold : FontWeight::Medium;
             vs.size = 13.2f;
-            vs.color = en ? pal_.textDim : pal_.textFaint;
+            vs.color = row.warn ? pal_.warning : (en ? pal_.textDim : pal_.textFaint);
             std::string val = text_.ellipsize(valMaxW, vs, row.value);
             float lh = text_.lineHeight(vs.weight, vs.size);
             text_.drawRight(c, rr, ry + (rowH - lh) * 0.5f, vs, val);

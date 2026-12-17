@@ -142,6 +142,7 @@ void App::shutdown() {
         platform_.markBootHealthy();
         bootHealthyMarked_ = true;
     }
+    platform_.updateCancel();
     platform_.sgdbCancel();
     flushConfigSave();
     platform_.shutdown();
@@ -298,6 +299,7 @@ void App::refreshSystem(bool full) {
         }
         if (a.firmwareKnown != b.firmwareKnown || a.firmware != b.firmware) return false;
         if (a.nicknameKnown != b.nicknameKnown || a.nickname != b.nickname) return false;
+        if (a.serialStatus != b.serialStatus || a.serialDisplay != b.serialDisplay) return false;
         if (a.atmosphere != b.atmosphere || a.fullApplication != b.fullApplication) return false;
         return true;
     };
@@ -1334,6 +1336,9 @@ void App::navigate(uint32_t p) {
     case Overlay::MenuSetup:
         navigateMenuSetup(p);
         return;
+    case Overlay::Update:
+        navigateUpdate(p);
+        return;
     case Overlay::None:
         break;
     }
@@ -1549,6 +1554,15 @@ void App::handleAction(const std::string &action) {
                 }
             }
         }
+        return;
+    }
+    if (action == "update:outside" || action == "update:close") {
+        if (overlay_ == Overlay::Update) closeUpdateOverlay();
+        return;
+    }
+    if (action == "update:panel") return;
+    if (action == "update:action") {
+        if (overlay_ == Overlay::Update) activateUpdateAction();
         return;
     }
     if (action == "sgdb:close") {
@@ -2139,6 +2153,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     // 100+ ms JPEG decode never lands in the middle of an animation or scroll.
     if (!transActive_ && !focusAnimActive_ && inputQuiet_ > 0.30f) updateIcons(dt);
     pollSteamGrid();
+    pollUpdate();
     if (overlay_ == Overlay::Wallpapers && wpicker_.tab == 1) updateWallpaperThumbs();
 
     if (toast_.active) {

@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.1)
+# DeskNX — архитектура (v1.8.2)
 
-Документ описывает фактическое устройство проекта после релиза 1.8.1 и честно
+Документ описывает фактическое устройство проекта после релиза 1.8.2 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -231,8 +231,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   компилирует тот же UI с `-DDESKNX_QLAUNCH` и `source/qlaunch/qlaunch_main.cpp`:
   libnx-only SystemApplet (`__nx_applet_type = AppletType_SystemApplet`) со своим
   `__appInit` (sm, hosversion через setsys, appletAE, hid, fs/SD, `__nx_win_init`;
-  без `timeInitialize()` — время читается короткими сессиями `time:u` в
-  `qlReadUnixTime`/`qlReadCalendar`) и NPDM `source/qlaunch/desknx_qlaunch.json`
+  `timeInitialize()` + `__libnx_init_time()` вызываются один раз на старте, после
+  чего `timeExit()` сразу закрывает шесть сессий `time:u`, а newlib считает
+  `time()`/`gettimeofday()` от сохранённого boot time + тиков; время для UI
+  читается короткими сессиями в `qlReadUnixTime`/`qlReadCalendar`) и NPDM
+  `source/qlaunch/desknx_qlaunch.json`
   (Applet, applet pool, filesystem `*`, service `*`), упакованный в
   `desknx_qlaunch.nsp`. `desknxRunUi()` в host-режиме вместо `appletMainLoop()`
   вызывает `platform_->menuHostPoll()`/`menuHostWaitBackground()` и рисует кадры
@@ -259,6 +262,40 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   умолчанию) вызывает `restoreHomeMenu` (удаляет наш `exefs.nsp`, возвращает
   `.desknx-backup` при наличии), сохраняет конфиг и запрашивает перезагрузку
   (`ConfirmAction::ReturnToSystemLauncher`).
+- **Обновление из GitHub (1.8.2):** строки «Обновление из GitHub» в Settings →
+  System и About открывают `Overlay::Update` (`source/update_ui.cpp`).
+  `Platform::updateCheck/updateInstall/updateCancel/updatePoll` и
+  `UpdateSnapshot` (`UpdatePhase`: Idle/Checking/UpToDate/Available/Downloading/
+  Installing/Done/Error, прогресс, revision, флаги обновлённых целей). В
+  `SwitchPlatform` фоновый worker (`updateThread_`, статический стек
+  `gUpdateThreadStack` 512 КиБ) вызывает `source/github_updater.cpp` (libcurl,
+  HTTPS-only, redirect только HTTPS, User-Agent, лимит JSON 1 МиБ, лимит NRO/NSP
+  16 МиБ, один retry для transient-ошибок), а `source/update_util.cpp` проверяет
+  semver, JSON релиза, allowlist URL
+  (`https://github.com/truegromle-boop/SWIDESKNX/releases/download/<tag>/<asset>`),
+  заголовок NRO + NACP-имя `DeskNX`, структуру PFS0 (`main` + `main.npdm`) и
+  SHA-256 digest ассета (чистая реализация SHA-256, `selftest`). Установка
+  атомарная (`tmp` + `fsync` + rename + проверка хеша): обновляются
+  `sdmc:/switch/de/desknx.nro`, `desknx_qlaunch.nsp`, существующий DeskNX-клон
+  (`/switch/desknx.nro`), `hbmenu.nro` если это DeskNX, и
+  `atmosphere/contents/0100000000001000/exefs.nsp`, если HOME-меню установлено
+  (флаг обновляется). Временные файлы — в `sdmc:/switch/DeskNX/cache/update/`,
+  удаляются после установки/отмены и чистятся при старте. Логи: `update: check
+  http ...`, `update: check ok ...`, `update: download begin/ok ...`,
+  `update: digest ok ...`, `update: install ok ...`, `update: job finished ...`.
+  При busy-фазе оверлей перерисовывается (спиннер/прогресс-бар), B отменяет
+  worker; `shutdown()` отменяет и дожидается оба worker'а (update и SGDB) до
+  закрытия curl/socket.
+- **Проверка серийного номера (1.8.2):** `source/serial_check.h`
+  (`desknx::serial::classify`) классифицирует строку из
+  `setsysGetSerialNumber` (cal0/PRODINFO): `Ok` для стандартного формата
+  3 буквы + 11 цифр с корректной контрольной цифрой (в UI/отчёте только маска
+  `XAW…452`), `Blanked` для пустой строки, всех нулей, `XAW00000000000` и
+  placeholder-строк из `X`/`0`, `Invalid` для прочих/неверной контрольной цифры.
+  `SystemInfo.serialStatus/serialDisplay` заполняются при `init()`,
+  сравниваются в `refreshSystem()`, показываются строкой «Серийный номер» в
+  Settings → System (warning-цвет для Blanked/Invalid) и строкой в Diagnostics
+  (`drawKeyValue`) и в `diagnostics.txt` (`serial_status=... serial_masked=...`).
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -276,7 +313,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.1`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.2`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -288,9 +325,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
-  `cache_codec.*`, `scanner.*`, `qlaunch.*`); сценарии `menuspec`, `homespec`,
-  `lifecycle`, `stress` покрывают hbmenu/HOME-меню интеграцию, события
-  возврата/дока и лимиты библиотеки; код возврата ненулевой при любом провале.
+  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `update.*`, `serial.*`); сценарии
+  `menuspec`, `homespec`, `upspec`, `serialspec`, `lifecycle`, `stress`
+  покрывают hbmenu/HOME-меню интеграцию, GitHub-обновление, статус
+  серийного номера, события возврата/дока и лимиты библиотеки; код возврата
+  ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/
   new_handler/assert; диагностический отчёт `diagnostics.txt` пишется атомарно.

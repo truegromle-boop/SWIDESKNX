@@ -13,6 +13,9 @@
 #include "qlaunch_assets.h"
 #include "switch_cache_codec.h"
 #include "album_util.h"
+#include "update_util.h"
+#include "github_updater.h"
+#include "version.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbClient.hpp"
 
@@ -94,6 +97,12 @@ constexpr const char *kQlaunchSourceCandidates[] = {"sdmc:/switch/de/desknx_qlau
                                                      "sdmc:/switch/DeskNX/desknx_qlaunch.nsp"};
 constexpr const char *kFontFilesQl[] = {"fonts/Inter-Regular.ttf", "fonts/Inter-Medium.ttf",
                                         "fonts/Inter-SemiBold.ttf", "fonts/Inter-Bold.ttf"};
+// GitHub updater temporal files (removed after install or on cancel).
+constexpr const char *kUpdateTempDir = "sdmc:/switch/DeskNX/cache/update";
+constexpr const char *kUpdateTempNro = "sdmc:/switch/DeskNX/cache/update/desknx.nro.tmp";
+constexpr const char *kUpdateTempNsp = "sdmc:/switch/DeskNX/cache/update/desknx_qlaunch.nsp.tmp";
+constexpr const char *kUpdateNroTarget = "sdmc:/switch/de/desknx.nro";
+constexpr const char *kUpdateNspTarget = "sdmc:/switch/de/desknx_qlaunch.nsp";
 constexpr size_t kMaxNroEntries = 200;
 constexpr size_t kMaxIconBytes = 0x40000;
 
@@ -168,6 +177,7 @@ void cleanupStaleTempFiles() {
     wipe(kCacheIconsDir);
     wipe(kCacheWallpapersDir);
     wipe(kCoversDir);
+    wipe(kUpdateTempDir);
     if (removed) LOG_INFO("platform: removed stale tmp files=%zu", removed);
 }
 
@@ -691,41 +701,8 @@ bool findNroSource(std::string &path) {
 }
 
 bool validateNspHeaderFile(const std::string &path) {
-    struct stat st {};
-    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    if (st.st_size < 0x40 || st.st_size > 64ll * 1024ll * 1024ll) return false;
-    const uint64_t fileSize = static_cast<uint64_t>(st.st_size);
-    FILE *f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    unsigned char hdr[16] = {};
-    bool ok = std::fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr) && std::memcmp(hdr, "PFS0", 4) == 0;
-    auto le32 = [&](int off) -> uint32_t {
-        return static_cast<uint32_t>(hdr[off]) | (static_cast<uint32_t>(hdr[off + 1]) << 8) |
-               (static_cast<uint32_t>(hdr[off + 2]) << 16) | (static_cast<uint32_t>(hdr[off + 3]) << 24);
-    };
-    if (ok) {
-        const uint32_t count = le32(4);
-        const uint32_t strings = le32(8);
-        const uint64_t entriesEnd = 0x10ull + static_cast<uint64_t>(count) * 0x18ull;
-        if (count == 0 || count > 64 || entriesEnd > fileSize || strings > fileSize - entriesEnd) ok = false;
-        const uint64_t dataBase = entriesEnd + strings;
-        for (uint32_t i = 0; ok && i < count && i < 16; ++i) {
-            unsigned char e[0x18] = {};
-            if (std::fseek(f, static_cast<long>(0x10ull + static_cast<uint64_t>(i) * 0x18ull), SEEK_SET) != 0 ||
-                std::fread(e, 1, sizeof(e), f) != sizeof(e)) {
-                ok = false;
-                break;
-            }
-            uint64_t off = 0, size = 0;
-            for (int b = 0; b < 8; ++b) {
-                off |= static_cast<uint64_t>(e[b]) << (b * 8);
-                size |= static_cast<uint64_t>(e[8 + b]) << (b * 8);
-            }
-            if (off > fileSize - dataBase || size > fileSize - dataBase - off) ok = false;
-        }
-    }
-    std::fclose(f);
-    return ok;
+    std::string err;
+    return desknx::update::validateNspFile(path, desknx::update::MaxNspBytes, err);
 }
 
 bool findQlaunchSource(std::string &path) {
@@ -1216,6 +1193,248 @@ std::string localizedSgdbError(const std::string &raw, bool ru) {
     return raw;
 }
 
+// ---- GitHub release updater worker ----
+alignas(0x1000) u8 gUpdateThreadStack[0x80000];
+
+struct UpdateThreadState {
+    bool install = false;
+    UpdateSnapshot result;
+    std::shared_ptr<SgdbCancelToken> cancel = std::make_shared<SgdbCancelToken>();
+    int phase = static_cast<int>(UpdatePhase::Checking);
+    uint64_t downloaded = 0;
+    uint64_t total = 0;
+    int done = 0;
+};
+
+bool updateShouldCancel(void *opaque) {
+    auto *token = static_cast<SgdbCancelToken *>(opaque);
+    return token && __atomic_load_n(&token->cancelled, __ATOMIC_ACQUIRE) != 0;
+}
+
+struct UpdateProgressContext {
+    UpdateThreadState *state = nullptr;
+    uint64_t base = 0;
+    uint64_t combinedTotal = 0;
+};
+
+void updateProgressCallback(void *opaque, uint64_t got, uint64_t assetTotal) {
+    auto *ctx = static_cast<UpdateProgressContext *>(opaque);
+    if (!ctx || !ctx->state) return;
+    __atomic_store_n(&ctx->state->downloaded, ctx->base + got, __ATOMIC_RELEASE);
+    const uint64_t total = ctx->combinedTotal ? ctx->combinedTotal : ctx->base + assetTotal;
+    if (total > 0) __atomic_store_n(&ctx->state->total, total, __ATOMIC_RELEASE);
+}
+
+bool updateReplaceFile(const std::string &from, const std::string &dest, std::string &error) {
+    const size_t slash = dest.find_last_of('/');
+    if (slash != std::string::npos && !ensureDirTree(dest.substr(0, slash))) {
+        error = "Cannot create folder for " + dest;
+        return false;
+    }
+    uint64_t bytes = 0;
+    if (!copyFileAtomic(from, dest + ".upd.tmp", dest, &bytes)) {
+        error = "Cannot write " + dest;
+        return false;
+    }
+    if (!fileContentEquals(dest, from)) {
+        error = "Verification failed for " + dest;
+        return false;
+    }
+    return true;
+}
+
+bool updateQlaunchInstalledBeforeOverwrite() {
+    if (!pathIsFile(kQlaunchTargetNsp)) return false;
+    if (pathIsFile(kQlFlagPath)) return true;
+#ifdef DESKNX_QLAUNCH
+    return true;
+#endif
+    for (const char *cand : kQlaunchSourceCandidates) {
+        if (pathIsFile(cand) && fileContentEquals(kQlaunchTargetNsp, cand)) return true;
+    }
+    return false;
+}
+
+void updateInstallDownloaded(UpdateThreadState *state, const desknx::update::ReleaseInfo &info,
+                             const std::string &nroTemp, const std::string &nspTemp) {
+    UpdateSnapshot &res = state->result;
+    res.currentVersion = DESKNX_VERSION;
+    res.latestVersion = info.version;
+    res.releaseUrl = info.htmlUrl;
+    res.notes = info.notes;
+    res.hasNro = info.hasNro;
+    res.hasNsp = info.hasNsp;
+    res.updateAvailable = true;
+    auto fail = [&](const std::string &code, const std::string &msg) {
+        res.phase = UpdatePhase::Error;
+        res.errorCode = code;
+        res.error = msg;
+    };
+    if (updateShouldCancel(state->cancel.get())) {
+        fail("cancelled", "Request cancelled");
+        return;
+    }
+    // Must be decided before the source NSP is replaced.
+    const bool qlaunchInstalled = info.hasNsp && updateQlaunchInstalledBeforeOverwrite();
+    __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Installing), __ATOMIC_RELEASE);
+    std::string err;
+    if (!updateReplaceFile(nroTemp, kUpdateNroTarget, err)) {
+        fail("write_failed", err);
+        return;
+    }
+    res.updatedNro = true;
+    for (const char *cand : kNroSourceCandidates) {
+        const std::string path = cand;
+        if (path == kUpdateNroTarget || !pathIsFile(path) || !nroLooksLikeDeskNx(path)) continue;
+        if (!updateReplaceFile(nroTemp, path, err)) {
+            fail("write_failed", err);
+            return;
+        }
+    }
+    if (pathIsFile(kHbmenuPath) && nroLooksLikeDeskNx(kHbmenuPath)) {
+        if (!updateReplaceFile(nroTemp, kHbmenuPath, err)) {
+            fail("write_failed", err);
+            return;
+        }
+        res.updatedHbmenu = true;
+    }
+    if (info.hasNsp) {
+        if (!updateReplaceFile(nspTemp, kUpdateNspTarget, err)) {
+            fail("write_failed", err);
+            return;
+        }
+        res.updatedNsp = true;
+        for (const char *cand : kQlaunchSourceCandidates) {
+            const std::string path = cand;
+            if (path == kUpdateNspTarget || !pathIsFile(path)) continue;
+            (void)updateReplaceFile(nspTemp, path, err); // legacy copy: best effort
+        }
+        if (qlaunchInstalled) {
+            if (!updateReplaceFile(nspTemp, kQlaunchTargetNsp, err)) {
+                fail("write_failed", err);
+                return;
+            }
+            if (!writeTextAtomic(kQlFlagPath, "DeskNX qlaunch\n"))
+                LOG_WARN("update: could not refresh qlaunch flag");
+            res.updatedQlaunch = true;
+        }
+    }
+    res.phase = UpdatePhase::Done;
+    res.updateAvailable = false;
+    res.error.clear();
+    res.errorCode.clear();
+    LOG_INFO("update: install ok latest=%s nro=%d nsp=%d hbmenu=%d qlaunch=%d", info.version.c_str(),
+             res.updatedNro ? 1 : 0, res.updatedNsp ? 1 : 0, res.updatedHbmenu ? 1 : 0, res.updatedQlaunch ? 1 : 0);
+}
+
+void runUpdateJob(UpdateThreadState *state) {
+    using namespace desknx::update;
+    UpdateSnapshot &res = state->result;
+    res = UpdateSnapshot{};
+    res.currentVersion = DESKNX_VERSION;
+    auto fail = [&](const std::string &code, const std::string &msg) {
+        res.phase = UpdatePhase::Error;
+        res.errorCode = code;
+        res.error = msg;
+    };
+    SgdbCancelToken *cancel = state->cancel.get();
+    ReleaseInfo info;
+    std::string err, code;
+    LOG_INFO("update: job begin kind=%s", state->install ? "install" : "check");
+    if (!state->install) {
+        __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Checking), __ATOMIC_RELEASE);
+        if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel)) {
+            fail(code == "cancelled" ? "cancelled" : code, code == "cancelled" ? "Request cancelled" : err);
+            LOG_WARN("update: check failed code=%s err=%s", res.errorCode.c_str(), res.error.c_str());
+            return;
+        }
+        res.latestVersion = info.version;
+        res.releaseUrl = info.htmlUrl;
+        res.notes = info.notes;
+        res.hasNro = info.hasNro;
+        res.hasNsp = info.hasNsp;
+        res.total = info.nroSize + info.nspSize;
+        res.updateAvailable = isNewerVersion(info.version, DESKNX_VERSION);
+        res.phase = res.updateAvailable ? UpdatePhase::Available : UpdatePhase::UpToDate;
+        LOG_INFO("update: check done current=%s latest=%s available=%d", DESKNX_VERSION, info.version.c_str(),
+                 res.updateAvailable ? 1 : 0);
+        return;
+    }
+    __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Downloading), __ATOMIC_RELEASE);
+    if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel)) {
+        fail(code == "cancelled" ? "cancelled" : code, code == "cancelled" ? "Request cancelled" : err);
+        return;
+    }
+    res.latestVersion = info.version;
+    res.releaseUrl = info.htmlUrl;
+    res.notes = info.notes;
+    res.hasNro = info.hasNro;
+    res.hasNsp = info.hasNsp;
+    res.updateAvailable = isNewerVersion(info.version, DESKNX_VERSION);
+    if (!res.updateAvailable) {
+        res.phase = UpdatePhase::UpToDate;
+        res.updateAvailable = false;
+        return;
+    }
+    const uint64_t combined = info.nroSize + info.nspSize;
+    __atomic_store_n(&state->downloaded, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&state->total, combined, __ATOMIC_RELEASE);
+    if (!ensureDirTree(kUpdateTempDir)) {
+        fail("write_failed", "Cannot create update folder");
+        return;
+    }
+    remove(kUpdateTempNro);
+    remove(kUpdateTempNsp);
+    uint64_t gotNro = 0;
+    UpdateProgressContext pctx{state, 0, combined};
+    if (!downloadAsset(info.nroUrl, "desknx.nro", kUpdateTempNro, MaxNroBytes, info.nroSize, info.nroDigest,
+                       gotNro, err, code, updateProgressCallback, &pctx, updateShouldCancel, cancel)) {
+        remove(kUpdateTempNro);
+        fail(code, err);
+        return;
+    }
+    std::string verr;
+    if (!validateNroFile(kUpdateTempNro, MaxNroBytes, verr) || !nroLooksLikeDeskNx(kUpdateTempNro)) {
+        remove(kUpdateTempNro);
+        fail("invalid_nro", verr.empty() ? "Downloaded NRO is not DeskNX" : verr);
+        return;
+    }
+    if (updateShouldCancel(cancel)) {
+        remove(kUpdateTempNro);
+        fail("cancelled", "Request cancelled");
+        return;
+    }
+    if (info.hasNsp) {
+        uint64_t gotNsp = 0;
+        UpdateProgressContext pctx2{state, gotNro, combined};
+        if (!downloadAsset(info.nspUrl, "desknx_qlaunch.nsp", kUpdateTempNsp, MaxNspBytes, info.nspSize,
+                           info.nspDigest, gotNsp, err, code, updateProgressCallback, &pctx2, updateShouldCancel,
+                           cancel)) {
+            remove(kUpdateTempNro);
+            remove(kUpdateTempNsp);
+            fail(code, err);
+            return;
+        }
+        std::string nerr;
+        if (!validateNspFile(kUpdateTempNsp, MaxNspBytes, nerr)) {
+            remove(kUpdateTempNro);
+            remove(kUpdateTempNsp);
+            fail("invalid_nsp", nerr);
+            return;
+        }
+    }
+    if (updateShouldCancel(cancel)) {
+        remove(kUpdateTempNro);
+        remove(kUpdateTempNsp);
+        fail("cancelled", "Request cancelled");
+        return;
+    }
+    updateInstallDownloaded(state, info, kUpdateTempNro, kUpdateTempNsp);
+    remove(kUpdateTempNro);
+    remove(kUpdateTempNsp);
+    rmdir(kUpdateTempDir);
+}
+
 // Smallest legal controller count is 0; each physical controller adds one.
 class SwitchPlatform final : public Platform {
 public:
@@ -1264,6 +1483,20 @@ public:
                 LOG_INFO("platform: nickname read (len=%zu)", fw_.nickname.size());
             } else {
                 LOG_WARN("platform: setsysGetDeviceNickname failed");
+            }
+            // Serial number / PRODINFO blanking check. Do not log the serial
+            // itself: only the classification, length and masked/placeholder.
+            SetSysSerialNumber sn {};
+            if (R_SUCCEEDED(setsysGetSerialNumber(&sn))) {
+                const std::string raw = boundedField(sn.number, sizeof(sn.number));
+                const desknx::serial::Result serialInfo = desknx::serial::classify(raw);
+                fw_.serialStatus = serialInfo.status;
+                fw_.serialDisplay = serialInfo.display;
+                LOG_INFO("platform: serial check state=%d raw_len=%zu display=%s",
+                         static_cast<int>(serialInfo.status), raw.size(), serialInfo.display.c_str());
+            } else {
+                fw_.serialStatus = desknx::serial::Status::Unknown;
+                LOG_WARN("platform: setsysGetSerialNumber failed");
             }
         }
 
@@ -1379,6 +1612,7 @@ public:
             hidStopSixAxisSensor(sixFullKey_);
             sixFullKeyOk_ = false;
         }
+        cancelAndJoinUpdateWorker();
         cancelAndJoinSgdbWorker();
         if (sgdbCurlInited_) {
             curl_global_cleanup();
@@ -1677,10 +1911,13 @@ public:
         si.firmware = fw_.firmware;
         si.nicknameKnown = fw_.nicknameKnown;
         si.nickname = fw_.nickname;
+        si.serialStatus = fw_.serialStatus;
+        si.serialDisplay = fw_.serialDisplay;
         if (full) {
-            LOG_INFO("platform: system info net=%d battery=%d mem=%d storage=%d controllers=%d firmware=%d nickname=%d",
+            LOG_INFO("platform: system info net=%d battery=%d mem=%d storage=%d controllers=%d firmware=%d nickname=%d serial=%d",
                      si.netKnown ? 1 : 0, si.batteryKnown ? 1 : 0, si.memoryKnown ? 1 : 0, si.storageKnown ? 1 : 0,
-                     si.controllersKnown ? 1 : 0, si.firmwareKnown ? 1 : 0, si.nicknameKnown ? 1 : 0);
+                     si.controllersKnown ? 1 : 0, si.firmwareKnown ? 1 : 0, si.nicknameKnown ? 1 : 0,
+                     static_cast<int>(si.serialStatus));
         }
         return si;
     }
@@ -3075,6 +3312,53 @@ public:
         if (!path.empty()) remove(path.c_str());
     }
 
+    // ----- GitHub release updater -----
+
+    void updateCheck() override {
+        cancelAndJoinUpdateWorker();
+        UpdateSnapshot base;
+        base.currentVersion = DESKNX_VERSION;
+        base.phase = UpdatePhase::Checking;
+        if (startUpdateWorker(false, std::move(base))) LOG_INFO("update: check requested");
+    }
+
+    void updateInstall() override {
+        if (updateActive_) return;
+        UpdateSnapshot base = updateSnap_;
+        base.phase = UpdatePhase::Downloading;
+        base.downloaded = 0;
+        base.updatedNro = base.updatedNsp = base.updatedHbmenu = base.updatedQlaunch = false;
+        base.error.clear();
+        base.errorCode.clear();
+        if (startUpdateWorker(true, std::move(base))) LOG_INFO("update: install requested");
+    }
+
+    void updateCancel() override {
+        if (updateActive_) __atomic_store_n(&updateActive_->cancel->cancelled, 1, __ATOMIC_RELEASE);
+    }
+
+    UpdateSnapshot updatePoll() override {
+        if (updateActive_) {
+            UpdateThreadState *st = updateActive_.get();
+            if (__atomic_load_n(&st->done, __ATOMIC_ACQUIRE) != 0) {
+                threadWaitForExit(&updateThread_);
+                threadClose(&updateThread_);
+                UpdateSnapshot res = st->result;
+                res.revision = ++updateRevision_;
+                updateSnap_ = std::move(res);
+                updateActive_.reset();
+                LOG_INFO("update: job finished phase=%d code=%s", static_cast<int>(updateSnap_.phase),
+                         updateSnap_.errorCode.c_str());
+            } else {
+                const int ph = __atomic_load_n(&st->phase, __ATOMIC_ACQUIRE);
+                updateSnap_.phase = static_cast<UpdatePhase>(ph);
+                updateSnap_.downloaded = __atomic_load_n(&st->downloaded, __ATOMIC_ACQUIRE);
+                updateSnap_.total = __atomic_load_n(&st->total, __ATOMIC_ACQUIRE);
+            }
+        }
+        return updateSnap_;
+    }
+
     // ----- DeskNX as the HOME menu (qlaunch replacement package) -----
 
     HomeMenuState queryHomeMenuState() override {
@@ -3929,6 +4213,57 @@ private:
         LOG_INFO("platform: sgdb worker stopped");
     }
 
+    static void updateThreadEntry(void *arg) {
+        auto *state = static_cast<UpdateThreadState *>(arg);
+        runUpdateJob(state);
+        __atomic_store_n(&state->done, 1, __ATOMIC_RELEASE);
+    }
+
+    void cancelAndJoinUpdateWorker() {
+        if (!updateActive_) return;
+        __atomic_store_n(&updateActive_->cancel->cancelled, 1, __ATOMIC_RELEASE);
+        threadWaitForExit(&updateThread_);
+        threadClose(&updateThread_);
+        updateActive_.reset();
+        LOG_INFO("update: worker stopped");
+    }
+
+    bool startUpdateWorker(bool install, UpdateSnapshot base) {
+        base.revision = ++updateRevision_;
+        if (!ensureSgdbNetwork()) {
+            base.phase = UpdatePhase::Error;
+            base.errorCode = "network";
+            base.error = "Network unavailable";
+            base.revision = ++updateRevision_;
+            updateSnap_ = std::move(base);
+            return false;
+        }
+        auto state = std::make_shared<UpdateThreadState>();
+        state->install = install;
+        state->phase = static_cast<int>(install ? UpdatePhase::Downloading : UpdatePhase::Checking);
+        Result rc = threadCreate(&updateThread_, &SwitchPlatform::updateThreadEntry, state.get(), gUpdateThreadStack,
+                                 sizeof(gUpdateThreadStack), 0x30, -2);
+        if (R_SUCCEEDED(rc)) {
+            updateActive_ = state;
+            rc = threadStart(&updateThread_);
+        }
+        if (R_FAILED(rc)) {
+            if (updateActive_) {
+                threadClose(&updateThread_);
+                updateActive_.reset();
+            }
+            base.phase = UpdatePhase::Error;
+            base.errorCode = "worker_start_failed";
+            base.error = "Could not start update worker";
+            base.revision = ++updateRevision_;
+            updateSnap_ = std::move(base);
+            logWriteResult(LogLevel::Warn, "update: worker start failed", rc);
+            return false;
+        }
+        updateSnap_ = std::move(base);
+        return true;
+    }
+
     bool startSgdbJob(SgdbJob job, SgdbPhase phase, uint64_t, int kind, int assetIndex, int previewToken) {
         // Supersede semantics: a new request cancels and reaps any previous
         // worker before touching shared state, instead of rejecting the user.
@@ -4166,6 +4501,11 @@ private:
     bool sgdbCurlInited_ = false;
     int sgdbPreviewToken_ = 0;
     uint64_t sgdbRevision_ = 0;
+
+    UpdateSnapshot updateSnap_;
+    std::shared_ptr<UpdateThreadState> updateActive_;
+    Thread updateThread_ {};
+    uint64_t updateRevision_ = 0;
 
     std::vector<ConsoleProfile> profiles_;
     bool profilesLoaded_ = false;

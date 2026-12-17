@@ -148,6 +148,7 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::MenuSetup: drawMenuSetupOverlay(c); break;
     case Overlay::Wallpapers: drawWallpapersOverlay(c); break;
     case Overlay::Onboarding: drawOnboardingOverlay(c); break;
+    case Overlay::Update: drawUpdateOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }

@@ -16,7 +16,7 @@
 
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
-                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup };
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup, Update };
 enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
@@ -125,6 +125,7 @@ struct SettingRow {
     std::string value;
     bool enabled = true;
     std::string description;
+    bool warn = false; // Info rows: draw the value in the warning colour
 };
 
 struct SgdbUiState {
@@ -328,6 +329,8 @@ private:
     int menuSetupFocus_ = 0; // 0 hbmenu install, 1 hbmenu restore, 2 HOME install, 3 HOME restore/return, 4 close
     HomebrewMenuState menuState_;
     HomeMenuState homeMenuState_;
+    // GitHub updater overlay state.
+    UpdateSnapshot update_;
 
     // settings
     int settingsSection_ = 0;
@@ -511,6 +514,17 @@ private:
     void navigateMenuSetup(uint32_t p);
     void activateMenuSetupItem(int index);
     void drawMenuSetupOverlay(Canvas &c);
+    // GitHub release updater overlay + settings helpers.
+    void openUpdateOverlay();
+    void closeUpdateOverlay();
+    void navigateUpdate(uint32_t p);
+    void pollUpdate();
+    void activateUpdateAction();
+    void drawUpdateOverlay(Canvas &c);
+    std::string updateErrorText() const;
+    std::string updateSettingValue() const;
+    std::string serialStatusValue() const;
+    bool serialStatusWarn() const;
 
     // ----- overlays: menus & actions -----
     template <class F> void buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool anchored, float ax, float ay);

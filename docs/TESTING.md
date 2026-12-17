@@ -83,6 +83,11 @@ and homebrew file deletion via library context menu/confirm), `menuspec` (шес
 строки 2–3, отмена по умолчанию, ошибка обновления, а в host-режиме — кнопка
 «Вернуться в системный лаунчер» в экране меню и Power-меню: отключение
 автозапуска, запрос перезагрузки, сон и отсутствие строки Exit),
+`upspec` (Settings → System → «Обновление из GitHub»: проверка, установка,
+«последняя версия», ошибки проверки/установки с повтором, отмена в busy-фазе),
+`serialspec` (серийный номер: нормальный маскируется в отчёте, затёртый
+`XAW00000000000` даёт warning-строку в Settings и `serial_status=blanked` в
+Diagnostics/отчёте, неверная контрольная цифра — `invalid`),
 `lifecycle` (события focus/dock/perf: удержанная A не запускает игру после
 возврата, системная информация обновляется, ввод снова работает), `stress`
 (600 игр + 300 Homebrew: лимиты 512/256 и итог 774 элемента в отчёте),
@@ -96,7 +101,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.1)
+## 2. Чек-лист проверки на консоли (1.8.2)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -174,7 +179,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     восстановление) → Right + A. В логе `qlaunch: hbl-applet prepared`,
     `qlaunch: hbmenu backup created` (при необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.1 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.2 ... (HOME menu host)`,
     `qlaunch: host ready (Home menu host)`, `qlaunch: foreground`.
     Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`),
     возврат по HOME (`qlaunch: request foreground`, `qlaunch: foreground`,
@@ -199,7 +204,34 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `sdmc:/atmosphere/contents/0100000000001000` (при необходимости вернуть
     `.desknx-backup` → `0100000000001000`) и, если Album открывает hbloader,
     удалить `sdmc:/atmosphere/contents/010000000000100D/exefs`.
-15. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+15. **Обновление из GitHub (1.8.2):** Settings → System (и About) → «Обновление
+    из GitHub» (A). Оверлей показывает «Проверка обновлений…», затем либо
+    «Установлена последняя версия» (A — проверить снова), либо «Доступно
+    обновление» с версиями и файлами. В логе `update: check http begin/ok`,
+    `update: check ok version=...`. Нажать A («Установить»): прогресс
+    скачивания/установки (`update: download begin ...`, `update: download ok ...`,
+    `update: digest ok ...`, `update: install ok ...`), затем экран «Обновление
+    установлено» со списком обновлённых файлов. Проверить: `sdmc:/switch/de/desknx.nro`
+    и `desknx_qlaunch.nsp` заменены, `hbmenu.nro` обновлён если это DeskNX,
+    `atmosphere/contents/0100000000001000/exefs.nsp` обновлён если HOME-меню
+    установлено. Закрыть DeskNX и запустить снова (в host-режиме перезагрузить
+    консоль) — версия в About/Diagnostics и логе `main: start version=...` новая.
+    Проверить отмену (B во время скачивания/проверки — `update: worker stopped`)
+    и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
+    файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
+    **Важно:** обновляться можно только на релиз новее текущей версии; после
+    выхода 1.8.2 кнопка проверит v1.8.2 и покажет «последняя версия».
+16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
+    номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
+    показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
+    «Затёрт · XAW00000000000» (или «пусто») цветом предупреждения; при
+    неверном формате/контрольной цифре — «Некорректный». В логе
+    `platform: serial check state=0|1|2|3 raw_len=...`. Tools → Diagnostics:
+    строка «Серийный номер» и «Сохранить отчёт» → в
+    `sdmc:/switch/DeskNX/diagnostics.txt` поля `serial_status=ok|blanked|invalid|unknown`
+    и `serial_masked=...`. Проверить на консоли с `blank_prodinfo_emummc=1`
+    (или `exosphere.ini`/Incognito) и без него.
+17. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
@@ -212,8 +244,10 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.1 log start`, `main: start version=1.8.1
-  build=...`, `qlaunch: start version=1.8.1`, `qlaunch: host ready`,
+- Полезные маркеры: `=== DeskNX 1.8.2 log start`, `main: start version=1.8.2
+  build=...`, `qlaunch: start version=1.8.2`, `qlaunch: host ready`,
+  `platform: serial check state=`, `update: check ok`, `update: download ok`,
+  `update: digest ok`, `update: install ok`, `update: job finished`,
   `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,
   `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
   `qlaunch: applet finished`, `qlaunch: install ok`, `qlaunch: restore ok`,

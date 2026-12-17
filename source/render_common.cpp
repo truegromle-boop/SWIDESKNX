@@ -356,18 +356,8 @@ void App::drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, 
     const int h = std::max(2, static_cast<int>(std::lround(r.h)));
     const float scale = std::max(0.05f, gUiStyle.cornerScale);
     const float rawR = std::clamp(radius * scale, 0.0f, static_cast<float>(std::min(w, h)) * 0.5f);
-    if (gUiStyle.noShadows) {
-        // Win98 / flat bevel themes keep a crisp thin classic outline (no glow);
-        // still scaled by focusPhase for consistency.
-        const uint8_t a = static_cast<uint8_t>(std::clamp(255.0f * intensity, 0.0f, 255.0f));
-        c.strokeRoundRect(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
-                          static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f, radius, 2.0f,
-                          alphaOf(colA, a));
-        c.strokeRoundRect(static_cast<float>(x) + 2.0f, static_cast<float>(y) + 2.0f,
-                          static_cast<float>(w) - 4.0f, static_cast<float>(h) - 4.0f, std::max(0.0f, radius - 1.5f),
-                          1.0f, rgba255(255, 255, 255, static_cast<uint8_t>(90.0f * intensity)));
-        return;
-    }
+    // The glow overlay is used consistently on every theme (including Win98,
+    // where it is a deliberate focus-state highlight over the flat chrome).
     const auto &mask = selectionGlowMask(w, h, rawR, spread);
     const float maxA = 232.0f * intensity;
     for (const GlowMaskPixel &p : mask) {

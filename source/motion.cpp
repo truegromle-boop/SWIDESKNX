@@ -39,7 +39,10 @@ void App::updateParallax(float dt) {
     // "Live wallpaper" combines the decorative wallpaper glows/waves with a
     // subtle tilt parallax driven by the console accelerometer. Reduced Motion,
     // animations off, or the toggle off keep the background static.
-    const bool enabled = config_.wallpaperEffects && config_.animations && !config_.reduceMotion;
+    // Reduced Motion keeps a gentler parallax (smaller amplitude, slower
+    // smoothing) instead of removing it completely; the live-wallpaper toggle
+    // or Animations off disables it.
+    const bool enabled = config_.wallpaperEffects && config_.animations;
     float targetX = 0.0f, targetY = 0.0f;
     MotionSample sample;
     const bool got = enabled && platform_.readMotion(sample) && sample.valid;
@@ -89,13 +92,14 @@ void App::updateParallax(float dt) {
         targetX = targetY = 0.0f;
     }
     // Instant snap when motion is disabled/animations are off; otherwise a
-    // gentle ~0.16 s low-pass so the background never feels twitchy.
-    const bool snap = !config_.animations || config_.reduceMotion || !config_.wallpaperEffects;
-    const float k = snap ? 1.0f : (1.0f - std::exp(-dt * 6.5f));
+    // gentle low-pass so the background never feels twitchy.
+    const bool snap = !config_.animations || !config_.wallpaperEffects;
+    const float k = snap ? 1.0f : (1.0f - std::exp(-dt * (config_.reduceMotion ? 4.2f : 6.5f)));
     gyroSmoothX_ += (targetX - gyroSmoothX_) * k;
     gyroSmoothY_ += (targetY - gyroSmoothY_) * k;
-    const float nx = std::clamp(gyroSmoothX_, -1.0f, 1.0f) * ui_layout::kParallaxMaxX;
-    const float ny = std::clamp(gyroSmoothY_, -1.0f, 1.0f) * ui_layout::kParallaxMaxY;
+    const float ampScale = config_.reduceMotion ? 0.72f : 1.0f;
+    const float nx = std::clamp(gyroSmoothX_, -1.0f, 1.0f) * ui_layout::kParallaxMaxX * ampScale;
+    const float ny = std::clamp(gyroSmoothY_, -1.0f, 1.0f) * ui_layout::kParallaxMaxY * ampScale;
     parallaxAnimating_ = std::fabs(nx - parallaxX_) > 0.20f || std::fabs(ny - parallaxY_) > 0.20f;
     // The cached background is sampled with integer offsets; only request a
     // redraw when a rounded pixel offset actually changes.

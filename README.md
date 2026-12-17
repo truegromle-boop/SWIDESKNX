@@ -153,6 +153,29 @@ controls, atomic config persistence, and honest error/unavailable states.
     `dnd.short_swipe_ignored` asserts a quick swipe neither launches nor moves
     a tile. Console verification of a full SteamGridDB cover apply and real
     six-axis motion is still required.
+- **1.7.3** follows the 1.7.2 console log and feedback:
+  - **Why glow/parallax were invisible in 1.7.2:** the log showed the console
+    was on the **Windows 98** theme with **Reduced Motion** enabled. Win98 used
+    the thin classic outline instead of the glow, and Reduced Motion disabled
+    parallax. Now the soft accent glow is drawn on **all themes including
+    Win98** (as a focus-state overlay over flat chrome), and parallax remains
+    available in Reduced Motion with a gentler 0.72× amplitude and slower
+    smoothing (still off when Animations are off or Live wallpaper is off).
+    The same log confirmed `sixaxis handheld ok` / `fullkey ok` and a fully
+    working SteamGridDB flow (search, 17–28 assets in ~0.4 s, previews, cover
+    applied).
+  - **Bluetooth in the Network widget:** every size now shows the Bluetooth
+    adapter state (`setsysGetBluetoothEnableFlag`: enabled/disabled/Unavailable)
+    and the count of controllers linked over Bluetooth
+    (`hidGetNpadInterfaceType`), alongside Wi-Fi/IP/connection state. Compact
+    1×1 combines them as `BT: вкл · 1`; larger sizes show explicit rows/blocks.
+  - **Plan progress — cache quotas:** added a pure eviction policy
+    (`source/cache_policy.h`, oldest mtime first, name tie-break, owned by host
+    tests) used by the Switch backend at startup to trim cached icons to
+    24 MiB and wallpaper thumbnails to 16 MiB; transient `_preview_*`
+    SteamGridDB previews in `covers/` are removed at startup. User-applied
+    covers are never touched by this policy. Self-test covers oldest-first,
+    under-quota, tie-break and zero-quota eviction.
 
 ## Features
 
@@ -189,10 +212,11 @@ controls, atomic config persistence, and honest error/unavailable states.
 - **Widgets.** Clock (digital, analogue, and a month calendar on the right
   starting from 2×1; 2×2/3×2/2×3 combine the clock, analogue face and a
   full-height month calendar), Battery (console % plus Joy-Con L/R charge and
-  charging state), Memory, Storage, Network (connection type, IP, Wi-Fi signal)
-  and Controllers (extra controllers with one Joy-Con L/R section — no duplicate
-  charge rows). Readings are shown as “Unavailable” rather than fabricated when
-  a service is missing.
+  charging state), Memory, Storage, Network (connection type, IP, Wi-Fi signal,
+  Bluetooth adapter state and Bluetooth controller count) and Controllers
+  (extra controllers with one Joy-Con L/R section — no duplicate charge rows).
+  Readings are shown as “Unavailable” rather than fabricated when a service is
+  missing.
 - **Motion & focus.** The main loop is capped at 60 Hz. Transitions render the
   target frame once and composite two pre-rendered buffers: during slides only
   the content area (tiles/wallpaper) slides while the top bar, profile chip,
@@ -204,13 +228,15 @@ controls, atomic config persistence, and honest error/unavailable states.
   while the UI is quiet. Focus is reachable with a controller across
   cards/widgets, the top bar (Up from the top row) and the dock (Down from the
   bottom row / last settings row). **Animations off** makes everything instant;
-  **Reduced Motion** removes sliding, card morphs, focus scaling, scroll
-  animation and gyro parallax but keeps a short gentle crossfade on screen,
-  desktop, theme and overlay changes. **Live wallpaper (glow & parallax)** turns
-  the wallpaper glows/light waves on/off and enables the subtle six-axis
-  background parallax when on (plain static background when off). Holding a
-  finger on a desktop tile for ~2 seconds picks it up for drag-and-drop; shorter
-  swipes stay taps/no-ops.
+  **Reduced Motion** removes sliding, card morphs, focus scaling and scroll
+  animation but keeps a short gentle crossfade; gyro parallax remains available
+  at a gentler 0.72× amplitude and slower smoothing. **Live wallpaper (glow &
+  parallax)** turns the wallpaper glows/light waves on/off and enables the
+  subtle six-axis background parallax when on (plain static background when
+  off; Animations off also disables parallax). Selection uses a soft accent glow
+  on every theme, including Win98 (overlay highlight over flat chrome). Holding
+  a finger on a desktop tile for ~2 seconds picks it up for drag-and-drop;
+  shorter swipes stay taps/no-ops.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
   - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
@@ -322,8 +348,10 @@ controls, atomic config persistence, and honest error/unavailable states.
   back to `.bak`, then to defaults with a `.corrupt` copy. A boot guard counts
   unfinished starts and after three in a row enters safe mode (quarantines the
   config as `config.json.crash` and loads defaults with a toast). Abandoned
-  `.tmp` cache files are cleaned on startup and icon caches are written
-  atomically. Layout, sizes, favourites, theme, motion and workspace
+  `.tmp` cache files are cleaned on startup, cached icons/wallpaper thumbnails
+  are automatically trimmed to 24 MiB/16 MiB (oldest first) and transient
+  SteamGridDB previews are dropped at startup (user covers are never touched);
+  icon caches are written atomically. Layout, sizes, favourites, theme, motion and workspace
   preferences, filter/sort, profile and covers survive restarts. Launch
   failures open an explanatory modal instead of hanging or changing the layout.
 - **SteamGridDB worker.** Requests run on a dedicated libnx worker with
@@ -551,7 +579,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.7.2) are exercised by the host harness/CI and
+  newer releases (up to 1.7.3) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode and onboarding).

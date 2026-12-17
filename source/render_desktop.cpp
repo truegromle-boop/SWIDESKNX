@@ -1071,6 +1071,20 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                                            : tr("Проверьте подключение Wi-Fi", "Check the Wi-Fi connection"));
         const std::string connType = sysInfo_.netType == 1 ? "Wi-Fi" : (sysInfo_.netType == 2 ? tr("Ethernet", "Ethernet") : tr("Неизвестно", "Unknown"));
         const int strength = online ? std::clamp(sysInfo_.wifiStrength, 0, 3) : 0;
+        const bool btKnown = sysInfo_.btKnown;
+        const bool btOn = btKnown && sysInfo_.btEnabled;
+        const std::string btState = !btKnown ? tr("Недоступно", "Unavailable")
+                                             : (btOn ? tr("включён", "on") : tr("выключен", "off"));
+        const bool btCtrlKnown = sysInfo_.btControllersKnown;
+        const int btCtrl = std::max(0, sysInfo_.btControllerCount);
+        const std::string btCtrlShort = !btCtrlKnown ? std::string("—")
+                                                     : (btCtrl > 0 ? std::to_string(btCtrl) : std::string(tr("нет", "none")));
+        const std::string btLine = std::string("Bluetooth: ") + btState;
+        const std::string btCtrlLine = tr("BT-контроллеры: ", "BT controllers: ") + btCtrlShort;
+        const std::string btCompact = !btKnown ? std::string(tr("BT: —", "BT: —"))
+                                               : (std::string("BT: ") + (btOn ? tr("вкл", "on") : tr("выкл", "off")) +
+                                                  (btCtrlKnown ? " · " + btCtrlShort : std::string()));
+        const RGBA btIconCol = btOn ? accentCol : (light || accent ? dim : pal_.textFaint);
         auto drawWifi = [&](float cx, float cy, float size) {
             drawIcon(c, Icon::Wifi, cx, cy, size, iconCol);
             if (known && !online) c.line(cx - size * 0.42f, cy + size * 0.42f, cx + size * 0.42f, cy - size * 0.42f, 2.2f, pal_.danger);
@@ -1078,91 +1092,116 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         const int cw = card.w, chh = card.h;
         if (chh == 1) {
             if (cw == 1) {
-                drawWifi(r.cx(), cTop + 20.0f, 30.0f);
-                TextStyle sts{FontWeight::SemiBold, 12.5f, online ? ink : dim};
-                textVC(c, r.cx(), cTop + 40.0f, 20.0f, sts, ell(state, sts, innerW));
+                drawWifi(r.cx(), cTop + 15.0f, 27.0f);
+                TextStyle sts{FontWeight::SemiBold, 12.2f, online ? ink : dim};
+                textVC(c, r.cx(), cTop + 30.0f, 19.0f, sts, ell(state, sts, innerW));
                 if (online && !sysInfo_.ip.empty()) {
-                    TextStyle ipTs{FontWeight::Regular, 10.5f, dim};
-                    textVC(c, r.cx(), cTop + 62.0f, 18.0f, ipTs, ell(sub, ipTs, innerW));
+                    TextStyle ipTs{FontWeight::Regular, 10.4f, dim};
+                    textVC(c, r.cx(), cTop + 49.0f, 16.0f, ipTs, ell(sub, ipTs, innerW));
                 }
+                TextStyle bts{FontWeight::Medium, 10.2f, btKnown ? dim : pal_.textFaint};
+                textVC(c, r.cx(), cTop + 66.0f, 17.0f, bts, ell(btCompact, bts, innerW));
             } else if (cw == 2) {
-                drawWifi(leftX + 20.0f, cTop + cH * 0.5f, 36.0f);
+                drawWifi(leftX + 20.0f, cTop + cH * 0.5f - 4.0f, 36.0f);
                 const float tx = leftX + 54.0f;
                 TextStyle bigTs{FontWeight::SemiBold, 20.0f, online ? ink : dim};
-                textVL(c, tx, cTop + 8.0f, 28.0f, bigTs, ell(state, bigTs, 170.0f));
+                textVL(c, tx, cTop + 6.0f, 28.0f, bigTs, ell(state, bigTs, 170.0f));
                 TextStyle sts{FontWeight::Regular, 12.5f, dim};
-                textVL(c, tx, cTop + 40.0f, 22.0f, sts, ell(sub, sts, 170.0f));
+                textVL(c, tx, cTop + 36.0f, 22.0f, sts, ell(sub, sts, 170.0f));
                 const float bx = rightX - 112.0f;
-                signalBars(bx, cTop + 36.0f, strength, iconCol, track, 1.0f);
+                signalBars(bx, cTop + 34.0f, strength, iconCol, track, 1.0f);
                 TextStyle nts{FontWeight::Regular, 11.5f, dim};
-                textVR(c, rightX, cTop + 14.0f, 20.0f, nts, online ? connType : "");
+                textVR(c, rightX, cTop + 12.0f, 20.0f, nts, online ? connType : "");
+                const float rowY = cTop + 68.0f;
+                drawIcon(c, Icon::Bluetooth, leftX + 7.0f, rowY + 9.0f, 13.0f, btIconCol);
+                TextStyle bts{FontWeight::Regular, 11.4f, dim};
+                textVL(c, leftX + 21.0f, rowY, 18.0f, bts, ell(btLine, bts, innerW - 138.0f));
+                textVR(c, rightX, rowY, 18.0f, bts, ell(btCtrlLine, bts, 128.0f));
             } else {
-                drawWifi(leftX + 22.0f, cTop + cH * 0.5f, 42.0f);
-                const float tx = leftX + 62.0f;
-                TextStyle bigTs{FontWeight::SemiBold, 22.0f, online ? ink : dim};
-                textVL(c, tx, cTop + 6.0f, 30.0f, bigTs, ell(state, bigTs, 190.0f));
-                TextStyle sts{FontWeight::Regular, 13.5f, dim};
-                textVL(c, tx, cTop + 40.0f, 22.0f, sts, ell(sub, sts, 200.0f));
-                const float bx = rightX - 190.0f;
-                signalBars(bx, cTop + 36.0f, strength, iconCol, track, 1.15f);
+                drawWifi(leftX + 20.0f, cTop + cH * 0.5f, 40.0f);
+                const float tx = leftX + 58.0f;
+                const float midX = leftX + 218.0f;
+                const float btX = rightX - 168.0f;
+                TextStyle bigTs{FontWeight::SemiBold, 21.0f, online ? ink : dim};
+                textVL(c, tx, cTop + 6.0f, 30.0f, bigTs, ell(state, bigTs, midX - tx - 10.0f));
+                TextStyle sts{FontWeight::Regular, 12.8f, dim};
+                textVL(c, tx, cTop + 40.0f, 22.0f, sts, ell(sub, sts, midX - tx - 10.0f));
+                signalBars(midX, cTop + 24.0f, strength, iconCol, track, 1.2f);
                 TextStyle nts{FontWeight::Regular, 12.0f, dim};
-                textVL(c, bx + 30.0f, cTop + 10.0f, 20.0f, nts, online ? connType + " · " + std::to_string(strength) + "/3" : connType);
-                textVL(c, bx + 30.0f, cTop + 44.0f, 20.0f, nts,
-                       std::string("Wi-Fi: ") + (sysInfo_.wirelessEnabled ? tr("вкл", "on") : tr("выкл", "off")));
+                const float midTW = std::max(40.0f, btX - (midX + 30.0f) - 10.0f);
+                textVL(c, midX + 30.0f, cTop + 12.0f, 20.0f, nts,
+                       ell(online ? connType + " · " + std::to_string(strength) + "/3" : connType, nts, midTW));
+                TextStyle nts2{FontWeight::Regular, 11.5f, dim};
+                textVL(c, midX + 30.0f, cTop + 44.0f, 20.0f, nts2,
+                       ell(std::string("Wi-Fi: ") + (sysInfo_.wirelessEnabled ? tr("вкл", "on") : tr("выкл", "off")), nts2, midTW));
+                drawIcon(c, Icon::Bluetooth, btX + 7.0f, cTop + 23.0f, 15.0f, btIconCol);
+                TextStyle bts{FontWeight::Medium, 12.0f, dim};
+                const float btTW = rightX - (btX + 21.0f);
+                textVL(c, btX + 21.0f, cTop + 12.0f, 20.0f, bts, ell(btLine, bts, btTW));
+                textVL(c, btX + 21.0f, cTop + 44.0f, 20.0f, nts2, ell(btCtrlLine, nts2, btTW));
             }
         } else if (chh == 2 && cw == 2) {
-            const float circleR = 48.0f, cx = r.cx(), cy = cTop + 62.0f;
+            const float circleR = 42.0f, cx = r.cx(), cy = cTop + 50.0f;
             c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
             c.strokeCircle(cx, cy, circleR, 1.4f, track);
             drawWifi(cx, cy, circleR * 1.02f);
-            TextStyle sts{FontWeight::SemiBold, 22.0f, online ? ink : dim};
-            textVC(c, cx, cTop + 120.0f, 30.0f, sts, ell(state, sts, innerW));
-            TextStyle subTs{FontWeight::Regular, 13.5f, dim};
-            textVC(c, cx, cTop + 152.0f, 22.0f, subTs, ell(sub, subTs, innerW));
-            const float rowY = cTop + 190.0f;
-            TextStyle lts{FontWeight::Regular, 13.0f, dim};
-            TextStyle vts{FontWeight::Medium, 13.0f, ink};
-            infoRow(leftX, rowY, innerW, 20.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
-            infoRow(leftX, rowY + 26.0f, innerW, 20.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
-            infoRow(leftX, rowY + 52.0f, innerW, 20.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            TextStyle sts{FontWeight::SemiBold, 21.0f, online ? ink : dim};
+            textVC(c, cx, cTop + 100.0f, 28.0f, sts, ell(state, sts, innerW));
+            TextStyle subTs{FontWeight::Regular, 13.0f, dim};
+            textVC(c, cx, cTop + 128.0f, 21.0f, subTs, ell(sub, subTs, innerW));
+            const float rowY = cTop + 156.0f;
+            TextStyle lts{FontWeight::Regular, 12.6f, dim};
+            TextStyle vts{FontWeight::Medium, 12.6f, ink};
+            infoRow(leftX, rowY, innerW, 19.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 22.0f, innerW, 19.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(leftX, rowY + 44.0f, innerW, 19.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            infoRow(leftX, rowY + 66.0f, innerW, 19.0f, "Bluetooth", btState, lts, vts);
+            infoRow(leftX, rowY + 88.0f, innerW, 19.0f, tr("BT-контроллеры", "BT controllers"), btCtrlShort, lts, vts);
         } else if (chh == 2 && cw == 3) {
-            const float circleR = 60.0f, cx = leftX + circleR, cy = cTop + 74.0f;
+            const float circleR = 54.0f, cx = leftX + circleR + 2.0f, cy = cTop + 64.0f;
             c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
             c.strokeCircle(cx, cy, circleR, 1.4f, track);
             drawWifi(cx, cy, circleR * 1.03f);
-            const float tx = cx + circleR + 24.0f;
+            const float tx = cx + circleR + 22.0f;
             TextStyle sts{FontWeight::SemiBold, 24.0f, online ? ink : dim};
-            textVL(c, tx, cTop + 6.0f, 32.0f, sts, ell(state, sts, rightX - tx));
+            textVL(c, tx, cTop + 4.0f, 32.0f, sts, ell(state, sts, rightX - tx));
             TextStyle subTs{FontWeight::Regular, 14.0f, dim};
-            textVL(c, tx, cTop + 42.0f, 22.0f, subTs, ell(sub, subTs, rightX - tx));
-            signalBars(tx, cTop + 96.0f, strength, iconCol, track, 1.35f);
-            TextStyle nts{FontWeight::Medium, 13.0f, dim};
-            textVL(c, tx + 36.0f, cTop + 84.0f, 22.0f, nts, tr("Сигнал: ", "Signal: ") + std::to_string(strength) + "/3 · " + connType);
-            const float rowY = cTop + 146.0f;
-            TextStyle lts{FontWeight::Regular, 13.5f, dim};
-            TextStyle vts{FontWeight::Medium, 13.5f, ink};
-            infoRow(leftX, rowY, innerW, 22.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
-            infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
-            infoRow(leftX, rowY + 52.0f, innerW, 22.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
-            infoRow(leftX, rowY + 78.0f, innerW, 22.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            textVL(c, tx, cTop + 40.0f, 22.0f, subTs, ell(sub, subTs, rightX - tx));
+            signalBars(tx, cTop + 90.0f, strength, iconCol, track, 1.3f);
+            TextStyle nts{FontWeight::Medium, 12.8f, dim};
+            textVL(c, tx + 36.0f, cTop + 78.0f, 22.0f, nts,
+                   ell(tr("Сигнал: ", "Signal: ") + std::to_string(strength) + "/3 · " + connType, nts, rightX - (tx + 36.0f)));
+            const float rowY = cTop + 148.0f;
+            TextStyle lts{FontWeight::Regular, 12.6f, dim};
+            TextStyle vts{FontWeight::Medium, 12.6f, ink};
+            const float colW = innerW * 0.48f;
+            const float rx = leftX + innerW * 0.52f, rw = rightX - rx;
+            infoRow(leftX, rowY, colW, 20.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
+            infoRow(leftX, rowY + 27.0f, colW, 20.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 54.0f, colW, 20.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(rx, rowY, rw, 20.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            infoRow(rx, rowY + 27.0f, rw, 20.0f, "Bluetooth", btState, lts, vts);
+            infoRow(rx, rowY + 54.0f, rw, 20.0f, tr("BT-контроллеры", "BT controllers"), btCtrlShort, lts, vts);
         } else {
-            const float circleR = 68.0f, cx = r.cx(), cy = cTop + 82.0f;
+            const float circleR = 60.0f, cx = r.cx(), cy = cTop + 68.0f;
             c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
             c.strokeCircle(cx, cy, circleR, 1.4f, track);
             drawWifi(cx, cy, circleR * 1.03f);
-            TextStyle sts{FontWeight::SemiBold, 24.0f, online ? ink : dim};
-            textVC(c, cx, cTop + 166.0f, 32.0f, sts, ell(state, sts, innerW));
+            TextStyle sts{FontWeight::SemiBold, 23.0f, online ? ink : dim};
+            textVC(c, cx, cTop + 134.0f, 30.0f, sts, ell(state, sts, innerW));
             TextStyle subTs{FontWeight::Regular, 14.0f, dim};
-            textVC(c, cx, cTop + 200.0f, 22.0f, subTs, ell(sub, subTs, innerW));
-            const float rowY = cTop + 246.0f;
-            TextStyle lts{FontWeight::Regular, 13.5f, dim};
-            TextStyle vts{FontWeight::Medium, 13.5f, ink};
-            infoRow(leftX, rowY, innerW, 22.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
-            infoRow(leftX, rowY + 32.0f, innerW, 22.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
-            infoRow(leftX, rowY + 64.0f, innerW, 22.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
-            infoRow(leftX, rowY + 96.0f, innerW, 22.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            textVC(c, cx, cTop + 164.0f, 22.0f, subTs, ell(sub, subTs, innerW));
+            const float rowY = cTop + 198.0f;
+            TextStyle lts{FontWeight::Regular, 13.2f, dim};
+            TextStyle vts{FontWeight::Medium, 13.2f, ink};
+            infoRow(leftX, rowY, innerW, 21.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
+            infoRow(leftX, rowY + 31.0f, innerW, 21.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 62.0f, innerW, 21.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(leftX, rowY + 93.0f, innerW, 21.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            infoRow(leftX, rowY + 124.0f, innerW, 21.0f, "Bluetooth", btState, lts, vts);
+            infoRow(leftX, rowY + 155.0f, innerW, 21.0f, tr("BT-контроллеры", "BT controllers"), btCtrlShort, lts, vts);
             TextStyle note{FontWeight::Regular, 12.0f, dim};
-            textVL(c, leftX, cBot - 26.0f, 18.0f, note, tr("Состояние сетевого сервиса консоли", "Console network service state"));
+            textVL(c, leftX, cBot - 24.0f, 18.0f, note, tr("Состояние сетевого сервиса консоли", "Console network service state"));
         }
         break;
     }
@@ -1830,6 +1869,10 @@ std::string App::desktopSceneCacheKey(int di) const {
     add(sysInfo_.netConnected ? "nc1" : "nc0");
     add(sysInfo_.wirelessEnabled ? "w1" : "w0");
     add(std::to_string(sysInfo_.wifiStrength) + "." + std::to_string(sysInfo_.netType) + "|" + sysInfo_.ip);
+    add(sysInfo_.btKnown ? "bt1" : "bt0");
+    add(sysInfo_.btEnabled ? "bte1" : "bte0");
+    add(sysInfo_.btControllersKnown ? "btc1" : "btc0");
+    add(std::to_string(sysInfo_.btControllerCount));
     add(sysInfo_.controllersKnown ? "k1" : "k0");
     add(std::to_string(sysInfo_.controllerCount) + "|" + sysInfo_.controllerNames);
     for (const auto &cp : sysInfo_.controllerPower) {

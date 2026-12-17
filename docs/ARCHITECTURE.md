@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.7.2)
+# DeskNX — архитектура (v1.7.3)
 
-Документ описывает фактическое устройство проекта после релиза 1.7.2 и честно
+Документ описывает фактическое устройство проекта после релиза 1.7.3 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -137,7 +137,8 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   в `render_desktop.cpp`, это запланированный долг.
 - `drawSelectionGlow`: кэшируемая маска мягкого гало вокруг скруглённой
   карточки (акцент → accent2), заменяет толстую обводку фокуса на карточках,
-  виджетах, библиотеке и топбаре; Win98 сохраняет тонкую классическую рамку.
+  виджетах, библиотеке и топбаре, включая Win98 (там свечение — оверлей состояния
+  фокуса поверх плоского хрома).
   `drawTopBar`: компактные поверхности 44 px, быстрые кнопки 40 px, пассивные
   часы/статус без кликабельных пилюль; для светлых тем (macOS/Vita) —
   полноширинная матовая полоса 62 px с контентом, центрированным по вертикали,
@@ -158,8 +159,9 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   оверсканом `kBgPad=28` и сдвигается на ±14/±8 px по наклону из
   `Platform::readMotion`. В `SwitchPlatform::init` стартуют six-axis хэндлы
   Handheld/FullKey, в `shutdown` — останавливаются; при недоступности сенсора
-  фон статичен. Параллакс выключен в Reduced Motion / Анимации выкл / при
-  выключенных «Живых обоях».
+  фон статичен. В Reduced Motion параллакс остаётся, но мягче (0.72 амплитуды и
+  медленнее сглаживание); полностью выключен при Анимации выкл или выключенных
+  «Живых обоях».
 - **Библиотека:** сетка 4×3 (12 карточек), спрайты карточек кэшируются по ключу
   (тема/акцент/язык/данные/иконка/размер), выделение рисуется поверх; шторка
   деталей (`config.libraryDetails`) — непрозрачная панель справа, открывается
@@ -177,12 +179,33 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   профиля → 316 px); Diagnostics — 1060×564, две колонки (система/кадры и
   кэш/конфиг), кнопки «Очистить кэш», «Сохранить отчёт», «Закрыть» (фокус по
   умолчанию — «Закрыть», чтобы A/B закрывали, ←→ выбирают).
+- **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
+  `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
+  подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
+  «Сеть» показывает их во всех размерах. При старте `pruneCaches()` в
+  `SwitchPlatform` удаляет временные `_preview_*` и по `cache_policy.h` режет
+  `cache/icons` до 24 МиБ и `cache/wallpapers` до 16 МиБ (сначала старые по
+  mtime); пользовательские обложки не затрагиваются.
+- **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
+  `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
+  подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
+  «Сеть» показывает их во всех размерах. При старте `pruneCaches()` в
+  `SwitchPlatform` удаляет временные `_preview_*` и по `cache_policy.h` режет
+  `cache/icons` до 24 МиБ и `cache/wallpapers` до 16 МиБ (сначала старые по
+  mtime); пользовательские обложки не затрагиваются.
+- **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
+  `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
+  подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
+  «Сеть» показывает их во всех размерах. При старте `pruneCaches()` в
+  `SwitchPlatform` удаляет временные `_preview_*` и по `cache_policy.h` режет
+  `cache/icons` до 24 МиБ и `cache/wallpapers` до 16 МиБ (сначала старые по
+  mtime); пользовательские обложки не затрагиваются.
 - **Первый запуск:** `Overlay::Onboarding` — язык, тема, масштаб UI; закрытие
   оставляет `firstRun=true` до автонаполнения стола играми после скана.
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.7.2`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.7.3`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
 - CI (`.github/workflows/build.yml`): `host-tests` (Ubuntu, `bash
   tools/run_host_tests.sh` + артефакт review-скриншотов), `host-sanitizers`

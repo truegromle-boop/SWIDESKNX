@@ -127,6 +127,10 @@ SystemInfo HostPlatform::querySystemInfo(bool full) {
     si.joyconLeft = JoyConPower{true, 3, false};
     si.joyconRight = JoyConPower{true, 4, true};
     si.controllerPower = {{"Joy-Con (L)", 3, false}, {"Joy-Con (R)", 4, true}};
+    si.btKnown = true;
+    si.btEnabled = true;
+    si.btControllersKnown = true;
+    si.btControllerCount = 1; // e.g. paired Bluetooth controller / detached Joy-Con
 
     si.firmwareKnown = true;
     si.firmware = "1.8.0";

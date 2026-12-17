@@ -285,6 +285,9 @@ void App::refreshSystem(bool full) {
         if (a.storageKnown != b.storageKnown || formatSize(a.sdFree) != formatSize(b.sdFree) ||
             formatSize(a.sdTotal) != formatSize(b.sdTotal))
             return false;
+        if (a.btKnown != b.btKnown || a.btEnabled != b.btEnabled || a.btControllersKnown != b.btControllersKnown ||
+            a.btControllerCount != b.btControllerCount)
+            return false;
         if (a.controllersKnown != b.controllersKnown || a.controllerCount != b.controllerCount ||
             a.controllerNames != b.controllerNames || a.controllerPower.size() != b.controllerPower.size())
             return false;
@@ -329,7 +332,7 @@ std::string App::widgetDescription(WidgetKind k) const {
     case WidgetKind::Storage:
         return tr("Свободное место на SD-карте консоли.", "Free space on the console SD card.");
     case WidgetKind::Network:
-        return tr("Состояние подключения к сети и IP-адрес.", "Network connection state and IP address.");
+        return tr("Сеть, IP-адрес, Wi-Fi и статус Bluetooth.", "Network, IP address, Wi-Fi and Bluetooth status.");
     case WidgetKind::Controllers:
         return tr("Подключённые контроллеры и режим ввода.", "Connected controllers and input mode.");
     default:

@@ -103,6 +103,12 @@ struct SystemInfo {
     int controllerCount = 0;
     std::string controllerNames;
 
+    // Bluetooth adapter state / controllers currently linked over Bluetooth.
+    bool btKnown = false;
+    bool btEnabled = false;
+    bool btControllersKnown = false;
+    int btControllerCount = 0;
+
     bool firmwareKnown = false;
     std::string firmware;
     bool nicknameKnown = false;

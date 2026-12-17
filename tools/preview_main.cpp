@@ -6,6 +6,7 @@
 #include "host_platform.h"
 #include "album_fixtures.h"
 #include "../source/album_util.h"
+#include "../source/cache_policy.h"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
 
@@ -385,6 +386,20 @@ static void scnSelfTest() {
         std::ifstream report(dir + "/diagnostics.txt");
         const std::string reportText((std::istreambuf_iterator<char>(report)), std::istreambuf_iterator<char>());
         check(reportText == "report\n", "host.report_content");
+    }
+
+    // --- Cache eviction policy (oldest-first LRU quota) ------------------------------------------
+    {
+        std::vector<desknx::CacheFileInfo> files = {
+            {"mid.bin", 100, 20}, {"old.bin", 100, 10}, {"new.bin", 100, 30}};
+        const auto ev1 = desknx::cacheFilesToEvict(files, 250);
+        check(ev1.size() == 1 && ev1[0] == "old.bin", "cache_policy.evicts_oldest_first");
+        const auto evAll = desknx::cacheFilesToEvict(files, 0);
+        check(evAll.size() == 3 && evAll[0] == "old.bin" && evAll[2] == "new.bin",
+              "cache_policy.zero_quota_evicts_all");
+        const auto evTie = desknx::cacheFilesToEvict({{"b.bin", 10, 5}, {"a.bin", 10, 5}}, 10);
+        check(evTie.size() == 1 && evTie[0] == "a.bin", "cache_policy.mtime_tie_by_name");
+        check(desknx::cacheFilesToEvict(files, 300).empty(), "cache_policy.under_quota_keeps_all");
     }
 
     // --- Boot guard / safe mode -----------------------------------------------------------------
@@ -1644,34 +1659,40 @@ static void scnCorruptConfig() {
 }
 
 static void scnParallax() {
-    const char *cfg = R"JSON({
-      "version":1,"theme":"aurora","accent":"auto","language":"ru","animations":true,"reduceMotion":false,
-      "wallpaperEffects":true,"clock24":true,"activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
-      "desktops":[{"name":"Desk A","wallpaper":"aurora","cards":[
-        {"item":"game:0100a1b2c3d4e501","col":4,"row":1,"w":2,"h":1,"title":"Zelda","type":"game"}
-      ]}]
-    })JSON";
-    Session s("parallax", cfg);
-    s.boot(100);
-    auto px = [&](int x, int y) { return s.canvas.px[static_cast<size_t>(y) * 1280 + static_cast<size_t>(x)]; };
-    auto diff = [](RGBA a, RGBA b) {
-        return std::abs(int(a.r) - int(b.r)) + std::abs(int(a.g) - int(b.g)) + std::abs(int(a.b) - int(b.b));
-    };
-    const RGBA bg0 = px(20, 300);
-    const RGBA card0 = px(1000, 350);
-    // Establish the neutral posture, then tilt horizontally.
-    s.plat.motionValid = true;
-    s.plat.motionAx = 0.0f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
-    s.settle(15, 0.03f);
-    s.plat.motionAx = 0.35f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
-    s.settle(40, 0.03f);
-    const RGBA bgTilt = px(20, 300);
-    const RGBA cardTilt = px(1000, 350);
-    const int bgDelta = diff(bg0, bgTilt);
-    const int cardDelta = diff(card0, cardTilt);
-    std::printf("[parallax] bg_delta=%d card_delta=%d bg_a=%d\n", bgDelta, cardDelta, static_cast<int>(bgTilt.a));
-    check(bgDelta >= 3 && bgTilt.a == 255, "parallax.gyro_shifts_background");
-    check(cardDelta == 0, "parallax.cards_stay_static");
+    for (int rm = 0; rm < 2; ++rm) {
+        const std::string name = rm ? "parallax_reduced" : "parallax";
+        const std::string cfg = std::string(R"JSON({
+          "version":1,"theme":"aurora","accent":"auto","language":"ru","animations":true,"reduceMotion":)JSON") +
+                                (rm ? "true" : "false") + R"JSON(,
+          "wallpaperEffects":true,"clock24":true,"activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
+          "desktops":[{"name":"Desk A","wallpaper":"aurora","cards":[
+            {"item":"game:0100a1b2c3d4e501","col":4,"row":1,"w":2,"h":1,"title":"Zelda","type":"game"}
+          ]}]
+        })JSON";
+        Session s(name, cfg);
+        s.boot(100);
+        auto px = [&](int x, int y) { return s.canvas.px[static_cast<size_t>(y) * 1280 + static_cast<size_t>(x)]; };
+        auto diff = [](RGBA a, RGBA b) {
+            return std::abs(int(a.r) - int(b.r)) + std::abs(int(a.g) - int(b.g)) + std::abs(int(a.b) - int(b.b));
+        };
+        const RGBA bg0 = px(20, 300);
+        const RGBA card0 = px(1000, 350);
+        // Establish the neutral posture, then tilt horizontally.
+        s.plat.motionValid = true;
+        s.plat.motionAx = 0.0f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
+        s.settle(15, 0.03f);
+        s.plat.motionAx = 0.35f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
+        s.settle(40, 0.03f);
+        const RGBA bgTilt = px(20, 300);
+        const RGBA cardTilt = px(1000, 350);
+        const int bgDelta = diff(bg0, bgTilt);
+        const int cardDelta = diff(card0, cardTilt);
+        std::printf("[parallax] mode=%s bg_delta=%d card_delta=%d bg_a=%d\n", rm ? "reduced" : "normal", bgDelta,
+                    cardDelta, static_cast<int>(bgTilt.a));
+        check(bgDelta >= 3 && bgTilt.a == 255,
+              rm ? "parallax.reduced_motion_shifts_background" : "parallax.gyro_shifts_background");
+        check(cardDelta == 0, rm ? "parallax.reduced_cards_stay_static" : "parallax.cards_stay_static");
+    }
 }
 
 int main(int argc, char **argv) {

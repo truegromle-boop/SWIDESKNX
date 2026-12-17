@@ -10,6 +10,7 @@ enum class Icon {
     Clock,
     Battery,
     Wifi,
+    Bluetooth,
     Gamepad,
     Star,
     StarFilled,

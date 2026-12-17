@@ -7,6 +7,7 @@
 // "unknown" state instead of inventing values.
 
 #include "platform.h"
+#include "cache_policy.h"
 #include "log.h"
 #include "model.h"
 #include "album_util.h"
@@ -120,6 +121,73 @@ void cleanupStaleTempFiles() {
     wipe(kCacheWallpapersDir);
     wipe(kCoversDir);
     if (removed) LOG_INFO("platform: removed stale tmp files=%zu", removed);
+}
+
+// Automatic cache quotas: evict oldest cached icons / wallpaper thumbnails over
+// their byte budgets and drop transient SteamGridDB preview images at startup.
+// User-applied covers (covers/<titleid>.img) are never touched here.
+void pruneCaches() {
+    auto trimDir = [](const std::string &dir, uint64_t maxBytes, const char *label) {
+        DIR *d = opendir(dir.c_str());
+        if (!d) return;
+        std::vector<desknx::CacheFileInfo> files;
+        files.reserve(64);
+        while (struct dirent *ent = readdir(d)) {
+            const std::string name = ent->d_name;
+            if (name.empty() || name[0] == '.') continue;
+            const std::string full = dir + "/" + name;
+            struct stat st {};
+            if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
+            files.push_back(desknx::CacheFileInfo{name, static_cast<uint64_t>(st.st_size),
+                                                  static_cast<int64_t>(st.st_mtime)});
+        }
+        closedir(d);
+        const std::vector<std::string> evict = desknx::cacheFilesToEvict(std::move(files), maxBytes);
+        size_t removed = 0;
+        uint64_t freed = 0;
+        for (const std::string &name : evict) {
+            const std::string full = dir + "/" + name;
+            struct stat st {};
+            const bool haveStat = stat(full.c_str(), &st) == 0;
+            const uint64_t sz = haveStat && st.st_size > 0 ? static_cast<uint64_t>(st.st_size) : 0;
+            if (remove(full.c_str()) == 0) {
+                ++removed;
+                freed += sz;
+            }
+        }
+        if (removed) {
+            LOG_INFO("platform: cache trimmed category=%s removed=%zu freed=%llu bytes quota=%llu", label, removed,
+                     static_cast<unsigned long long>(freed), static_cast<unsigned long long>(maxBytes));
+        }
+    };
+    trimDir(kCacheIconsDir, 24ull * 1024ull * 1024ull, "icons");
+    trimDir(kCacheWallpapersDir, 16ull * 1024ull * 1024ull, "wallpapers");
+
+    // SteamGridDB previews are always regenerated on demand; keeping them only
+    // wastes space in covers/.
+    DIR *d = opendir(kCoversDir);
+    if (d) {
+        size_t removed = 0;
+        uint64_t freed = 0;
+        while (struct dirent *ent = readdir(d)) {
+            const std::string name = ent->d_name;
+            if (name.rfind("_preview_", 0) != 0) continue;
+            const std::string full = std::string(kCoversDir) + "/" + name;
+            struct stat st {};
+            const bool haveStat = stat(full.c_str(), &st) == 0;
+            if (haveStat && !S_ISREG(st.st_mode)) continue;
+            const uint64_t sz = haveStat && st.st_size > 0 ? static_cast<uint64_t>(st.st_size) : 0;
+            if (remove(full.c_str()) == 0) {
+                ++removed;
+                freed += sz;
+            }
+        }
+        closedir(d);
+        if (removed) {
+            LOG_INFO("platform: cache trimmed category=previews removed=%zu freed=%llu bytes", removed,
+                     static_cast<unsigned long long>(freed));
+        }
+    }
 }
 
 std::string tsvClean(const std::string &s) {
@@ -622,6 +690,7 @@ public:
         else {
             ensureCacheDirs();
             cleanupStaleTempFiles();
+            pruneCaches();
         }
 
         LOG_INFO("platform: setsysInitialize");
@@ -985,6 +1054,28 @@ public:
                 if (i) si.controllerNames += ", ";
                 si.controllerNames += names[i];
             }
+        }
+
+        // Bluetooth adapter state and how many connected controllers are linked
+        // over Bluetooth (as opposed to USB or the console rail).
+        if (setsysOk_) {
+            bool bt = false;
+            if (R_SUCCEEDED(setsysGetBluetoothEnableFlag(&bt))) {
+                si.btKnown = true;
+                si.btEnabled = bt;
+            }
+        }
+        {
+            int btCount = 0;
+            for (int id = static_cast<int>(HidNpadIdType_No1); id <= static_cast<int>(HidNpadIdType_No8); ++id) {
+                const HidNpadIdType nid = static_cast<HidNpadIdType>(id);
+                if (hidGetNpadStyleSet(nid) == 0) continue;
+                u8 iface = 0;
+                if (R_SUCCEEDED(hidGetNpadInterfaceType(nid, &iface)) && iface == HidNpadInterfaceType_Bluetooth)
+                    ++btCount;
+            }
+            si.btControllersKnown = si.controllersKnown;
+            si.btControllerCount = btCount;
         }
 
         si.firmwareKnown = fw_.firmwareKnown;

@@ -224,6 +224,16 @@ void drawIcon(Canvas &c, Icon icon, float cx, float cy, float size, RGBA color) 
             return d;
         });
         break;
+    case Icon::Bluetooth:
+        emit([](P p) {
+            float d = sdSegmentP(p, {0.0f, -0.68f}, {0.0f, 0.68f}, 0.082f);
+            d = opUnion(d, sdSegmentP(p, {0.0f, -0.68f}, {0.44f, -0.30f}, 0.082f));
+            d = opUnion(d, sdSegmentP(p, {0.44f, -0.30f}, {-0.34f, 0.28f}, 0.082f));
+            d = opUnion(d, sdSegmentP(p, {0.0f, 0.68f}, {0.44f, 0.30f}, 0.082f));
+            d = opUnion(d, sdSegmentP(p, {0.44f, 0.30f}, {-0.34f, -0.28f}, 0.082f));
+            return d;
+        });
+        break;
     case Icon::Gamepad:
         emit([](P p) {
             float d = std::fabs(sdRoundRect(p, 0.0f, 0.06f, 0.74f, 0.40f, 0.32f)) - 0.07f;

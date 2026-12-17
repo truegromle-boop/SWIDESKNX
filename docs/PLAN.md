@@ -287,3 +287,12 @@ DeskNX — домашний рабочий стол/лаунчер для CFW Ni
 - **Живые обои/параллакс:** заметная разница свечений/волн при включении; гиро-параллакс фона через `Platform::readMotion` и six-axis Switch (Handheld/FullKey), прозрачный кэш карточек + оверскан-кэш фона, отключение в Reduced Motion/Анимации выкл; сценарий `parallax`.
 - **SteamGridDB:** HTTP/1.1 + identity, fresh connect на retry, явные `limit/page/mimes`, логи `sgdb: http`, возврат к матчам с A = «Повторить» при ошибке ассетов; полное применение обложки ждёт проверки на консоли.
 - Проверка: host-набор + `review` + `parallax`, Switch-сборка `make -j4`, CI. Версия 1.7.2.
+
+
+## 17. 1.7.3 — свечение в Win98, параллакс в Reduced Motion, Bluetooth и квоты кэша
+
+- **По логу 1.7.2:** свечение/параллакс не были видны из-за темы Win98 (тонкая рамка) и `reduceMotion=true` (параллакс отключался); SGDB и six-axis в логе работают.
+- **Исправления:** свечение выделения включено и в Win98 (оверлей фокуса); параллакс в Reduced Motion — 0.72 амплитуды и медленнее сглаживание; тест `parallax` проверяет normal + Reduced Motion.
+- **Bluetooth:** виджет «Сеть» показывает Bluetooth вкл/выкл и число Bluetooth-контроллеров во всех размерах (setsysGetBluetoothEnableFlag + hidGetNpadInterfaceType), добавлена иконка Bluetooth.
+- **План:** чистая политика квот кэша `cache_policy.h` + стартовая обрезка icons 24 МиБ / wallpapers 16 МиБ и очистка временных `_preview_*`; self-test `cache_policy.*`; пользовательские обложки сохраняются.
+- **Проверка:** полный host-набор + `review` + `parallax`, Switch-сборка `make -j4`, CI. Версия 1.7.3.

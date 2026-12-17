@@ -44,8 +44,8 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
     if (gActivePalette && !gActivePalette->dark) {
         // Light themes (macOS, PS Vita): bright frosted panel so dark text stays readable.
         c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
-        RGBA ltop = rgba255(252, 253, 255, 244);
-        RGBA lbot = rgba255(232, 240, 252, 248);
+        RGBA ltop = rgba255(252, 253, 255, 252);
+        RGBA lbot = rgba255(236, 243, 253, 253);
         c.fillRoundRect(x, y, w, h, r, lbot);
         ui::roundVGrad(c, x, y, w, h, r, ltop, lbot);
         c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.2f,
@@ -161,6 +161,7 @@ void App::drawWallpapersOverlay(Canvas &c) {
     const float pw = 1136.0f, ph = 530.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("wp:panel", px, py, pw, ph);
 
     std::string currentWp = "aurora";
@@ -171,12 +172,14 @@ void App::drawWallpapersOverlay(Canvas &c) {
         deskName = config_.desktops[static_cast<size_t>(di)].name;
     }
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 32.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 32.0f, py + 18.0f, 34.0f, ts, tr("Обои стола", "Desktop wallpaper"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Обои стола", "Desktop wallpaper"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
     const std::string subLine = std::string(tr("Стол: ", "Desktop: ")) + deskName + " · " +
                                 tr("встроенные обои и скриншоты из галереи", "built-in wallpapers and gallery screenshots");
-    textVL(c, px + 32.0f, py + 52.0f, 22.0f, sub, text_.ellipsize(pw - 64.0f - 330.0f, sub, subLine));
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
+           text_.ellipsize(pw - (headX - px) - 32.0f - 330.0f, sub, subLine));
 
     // Tabs (top right).
     std::string tabLabels[2];
@@ -731,23 +734,25 @@ void App::drawDesktopManager(Canvas &c) {
     const float px = 110.0f, py = 76.0f, pw = 1060.0f, ph = 596.0f;
     drawOverlayPanel(c, px, py, pw, ph, 26.0f, rgba255(30, 36, 66, 250), rgba255(12, 15, 30, 250),
                      rgba255(0, 0, 0, 170));
+    drawTrafficLights(c, px + 36.0f, py + 34.0f);
     addHit("swallow", px, py, pw, ph);
 
     const int n = static_cast<int>(config_.desktops.size());
     const int active = config_.desktops.empty() ? 0 : std::clamp(config_.activeDesktop, 0, n - 1);
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 28.0f);
 
     TextStyle ts;
     ts.weight = FontWeight::SemiBold;
     ts.size = 24.0f;
     ts.color = pal_.text;
-    textVL(c, px + 28.0f, py + 16.0f, 34.0f, ts, tr("Рабочие столы", "Desktops"));
+    textVL(c, headX, py + 16.0f, 34.0f, ts, tr("Рабочие столы", "Desktops"));
 
     TextStyle sub;
     sub.weight = FontWeight::Medium;
     sub.size = 12.5f;
     sub.color = pal_.textDim;
     std::string cnt = (ru() ? "Столов: " : "Desktops: ") + std::to_string(n) + " / " + std::to_string(kMaxDesktops);
-    textVL(c, px + 28.0f, py + 48.0f, 20.0f, sub, cnt);
+    textVL(c, headX, py + 48.0f, 20.0f, sub, cnt);
 
     TextStyle leg;
     leg.weight = FontWeight::Regular;

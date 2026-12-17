@@ -58,6 +58,19 @@ controls, atomic config persistence, and honest error/unavailable states.
   panels now use flat dark translucent navy with thin blue rules), solid
   selection palette (no gradient accents) and a classic blue/cyan flowing XMB
   wave wallpaper. Other themes keep their documented adaptations.
+- **1.6.0** continues the reference-fidelity pass from the audit:
+  **Switch** now matches HOS HOME more closely (bare top bar without pills,
+  circular bottom-row icons with a cyan active ring, and the selected game's
+  title in neon cyan above the tile row on the flat Basic Black background);
+  **PS Vita LiveArea** gets a bright blue sky-and-clouds wallpaper, frosted
+  white cards with glossy circular pebble bubbles (cropped cover icon or
+  colourful gradient glyph, specular arc and rim) in the library and on desktop
+  covers, clean translucent white glass panels and a readable blue selected
+  profile row; **macOS** gets a full-width frosted menu bar, bare menu-bar
+  items, classic red/yellow/green traffic-light window controls on the settings
+  sidebar and overlays, and stronger frosted panels that eliminate ghosting.
+  Light-theme selected rows now use white text on the accent fill. Host
+  scenarios (`review`, full suite, `dndspec`) and Switch build pass.
 
 ## Features
 
@@ -116,18 +129,22 @@ controls, atomic config persistence, and honest error/unavailable states.
     Authentic Windows-style wallpapers: **Fields** (Bliss-like rolling green
     hills with clouds and sun, the theme default), **Clouds** (classic cloudy
     sky) and **Classic** (solid `#008080` teal desktop).
-  - **macOS** — light frosted rounded panels, Apple system accent colours and
-    pastel wallpaper.
-  - **PSP XMB** — glossy translucent blue glass chrome with specular top
-    highlights, bright blue rim glow, dark glossy widget cards and the flowing
-    multi-colour XMB wave wallpaper.
-  - **Switch (Nintendo Switch HOME-inspired)** — flat charcoal background,
-    nearly square game tiles and widgets with thin light frames, neon cyan
-    selection/tab pills, flat bordered top bar and dock, and solid Joy-Con
-    accents (Neon, Red, Blue, Green, Yellow, Purple).
-  - **PS Vita (LiveArea-inspired)** — vivid cyan→violet→pink gradient wallpaper
-    with translucent white waves and floating bubbles, white frosted glass
-    panels, very round cards, dark text and solid Apple-style accent colours.
+  - **macOS** — full-width frosted menu bar with bare items, light frosted
+    rounded panels and red/yellow/green window controls (traffic lights) on
+    settings and overlays, Apple system accent colours and pastel wallpaper.
+  - **PSP XMB** — flat dark translucent navy panels with thin blue rules and
+    solid selection colours (no invented glass gloss on chrome, no gradient
+    accents), dark flat widget cards and the classic blue/cyan flowing XMB
+    wave wallpaper (gradient and glow live only in the wave itself).
+  - **Switch (Nintendo Switch HOME-inspired)** — flat Basic Black charcoal
+    background, nearly square game tiles and widgets with thin light frames,
+    bare top bar without pills, circular bottom-row icons with a neon cyan
+    active ring, selected game title in neon cyan above the tile row, and solid
+    Joy-Con accents (Neon, Red, Blue, Green, Yellow, Purple).
+  - **PS Vita (LiveArea-inspired)** — bright blue sky-and-clouds wallpaper,
+    clean translucent white glass panels, frosted cards with glossy circular
+    pebble bubbles (cover icon or colourful gradient glyph, specular arc and
+    rim), dark readable text and solid Apple-style accent colours.
   - **Custom interface fonts** — drop `.ttf` files (for example free fonts
     from Google Fonts) into `sdmc:/switch/DeskNX/fonts` and pick one in
     Appearance → “Interface font”; Inter remains the built-in default and a

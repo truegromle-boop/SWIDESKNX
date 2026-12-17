@@ -537,6 +537,7 @@ private:
     void drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right);
     void drawToast(Canvas &c);
     void drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool strong = false, bool shadow = true);
+    void drawTrafficLights(Canvas &c, float x, float y);
     void drawChip(Canvas &c, float x, float y, float w, float h, const std::string &label, const TextStyle &st, RGBA fill, RGBA stroke, RGBA textColor);
     float drawChipAuto(Canvas &c, float x, float y, float h, const std::string &label, bool active, bool focused);
     float keyHintWidth(const std::string &key, const std::string &label) const;

@@ -120,13 +120,15 @@ std::vector<GuideCard> guideCards() {
 
 void App::drawSettingsSidebar(Canvas &c, float x, float y, float w, float h) {
     drawGlass(c, x, y, w, h, 24.0f, false, true);
+    drawTrafficLights(c, x + 26.0f, y + 28.0f);
     const int sec = std::clamp(settingsSection_, 0, kSectionCount - 1);
 
     TextStyle cap;
     cap.weight = FontWeight::SemiBold;
     cap.size = 11.0f;
     cap.color = pal_.textFaint;
-    textVL(c, x + 24.0f, y + 20.0f, 18.0f, cap, tr("РАЗДЕЛЫ", "SECTIONS"));
+    textVL(c, x + (pal_.chrome == ThemeChrome::MacOS ? 84.0f : 24.0f), y + 20.0f, 18.0f, cap,
+           tr("РАЗДЕЛЫ", "SECTIONS"));
 
     const float fx = x + 12.0f, fw = w - 24.0f, itemH = 70.0f, gap = 8.0f;
     float fy = y + 50.0f;

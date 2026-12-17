@@ -79,6 +79,34 @@ void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool
                           rgba255(110, 190, 255, 95));
         return;
     }
+    if (pal_.chrome == ThemeChrome::MacOS) {
+        // macOS frosted light panel: clean translucent white, hairline border and subtle top sheen.
+        if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
+        const uint8_t a = strong ? 255 : 224;
+        c.fillRoundRect(x, y, w, h, r, rgba255(250, 251, 254, a));
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.0f,
+                          rgba255(255, 255, 255, 210));
+        const float hlH = std::min(h * 0.42f, 26.0f);
+        if (hlH > 2.0f) {
+            ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, hlH, std::max(0.0f, r - 1.5f), rgba255(255, 255, 255, 80),
+                           rgba255(255, 255, 255, 0), 0.0f, 1.0f);
+        }
+        return;
+    }
+    if (pal_.chrome == ThemeChrome::Vita) {
+        // PS Vita LiveArea light glass: clean translucent white with a hairline and soft sheen.
+        if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
+        const uint8_t a = strong ? 255 : 218;
+        c.fillRoundRect(x, y, w, h, r, rgba255(250, 252, 255, a));
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.2f,
+                          rgba255(255, 255, 255, 236));
+        const float hlH = std::min(h * 0.42f, 26.0f);
+        if (hlH > 2.0f) {
+            ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, hlH, std::max(0.0f, r - 1.5f), rgba255(255, 255, 255, 74),
+                           rgba255(255, 255, 255, 0), 0.0f, 1.0f);
+        }
+        return;
+    }
     if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
     RGBA top = mixc(base, rgb(255, 255, 255), 0.10f);
     top.a = base.a;
@@ -293,9 +321,29 @@ void App::drawBackground(Canvas &c) {
 // Top bar
 // ---------------------------------------------------------------------------
 
+void App::drawTrafficLights(Canvas &c, float x, float y) {
+    if (pal_.chrome != ThemeChrome::MacOS) return;
+    const RGBA cols[3] = {rgb(255, 95, 87), rgb(254, 188, 46), rgb(40, 200, 64)};
+    for (int i = 0; i < 3; ++i) {
+        const float cx = x + static_cast<float>(i) * 18.0f;
+        c.fillCircle(cx, y, 5.6f, cols[i]);
+        c.strokeCircle(cx, y, 5.6f, 1.0f, rgba255(0, 0, 0, 42));
+    }
+}
+
 void App::drawTopBar(Canvas &c) {
+    const ThemeChrome chrome = pal_.chrome;
+    const bool switchBar = (chrome == ThemeChrome::SwitchHome);
+    const bool macBar = (chrome == ThemeChrome::MacOS);
+    const bool bareBar = switchBar || macBar;
+    if (macBar) {
+        // Full-width macOS menu bar: translucent light strip with a hairline and soft edge shadow.
+        c.fillRect(0.0f, 0.0f, kW, 62.0f, rgba255(248, 249, 252, 216));
+        c.fillRect(0.0f, 62.0f, kW, 1.0f, rgba255(0, 0, 0, 30));
+        c.fillVGradient(0.0f, 63.0f, kW, 8.0f, rgba255(0, 0, 0, 24), rgba255(0, 0, 0, 0));
+    }
     // Profile chip on the left (replaces the old DeskNX brand pill).
-    drawGlass(c, 24.0f, 14.0f, 214.0f, 48.0f, 24.0f, false, true);
+    if (!bareBar) drawGlass(c, 24.0f, 14.0f, 214.0f, 48.0f, 24.0f, false, true);
     const ConsoleProfile *sp = selectedProfile();
     const float ax = 50.0f, ay = 38.0f;
     if (sp) {
@@ -338,21 +386,32 @@ void App::drawTopBar(Canvas &c) {
         const float cxq = bx + 22.0f, cyq = 38.0f;
         const bool active = (i == 2 && screen_ == Screen::Settings && overlay_ == Overlay::None);
         if (active) {
-            if (!gUiStyle.noShadows)
-                c.softShadow(bx, 17.0f, 44.0f, 44.0f, 22.0f, 14.0f, 2.0f, alphaOf(pal_.accent, 92));
-            ui::roundVGrad(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, pal_.accent, pal_.accent2);
-            if (pal_.chrome != ThemeChrome::SwitchHome && pal_.chrome != ThemeChrome::Win98 &&
-                pal_.chrome != ThemeChrome::PSP) {
-                c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 92));
-                ui::roundVGrad(c, bx + 2.0f, 18.0f, 40.0f, 19.0f, 19.0f, alphaOf(rgb(255, 255, 255), 48),
-                               alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
-            } else if (pal_.chrome == ThemeChrome::SwitchHome) {
-                c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.2f, alphaOf(rgb(255, 255, 255), 90));
+            if (bareBar) {
+                // Switch: flat accent circle; macOS: accent-filled menu-bar item.
+                c.fillCircle(cxq, cyq, switchBar ? 21.0f : 19.0f, pal_.accent);
+                if (switchBar) c.strokeCircle(cxq, cyq, 21.0f, 1.2f, alphaOf(rgb(255, 255, 255), 110));
+            } else {
+                if (!gUiStyle.noShadows)
+                    c.softShadow(bx, 17.0f, 44.0f, 44.0f, 22.0f, 14.0f, 2.0f, alphaOf(pal_.accent, 92));
+                ui::roundVGrad(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, pal_.accent, pal_.accent2);
+                if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::PSP) {
+                    c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 92));
+                    ui::roundVGrad(c, bx + 2.0f, 18.0f, 40.0f, 19.0f, 19.0f, alphaOf(rgb(255, 255, 255), 48),
+                                   alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
+                }
             }
             drawIcon(c, toolIcons[i], cxq, cyq, 21.0f, pal_.onAccent);
+        } else if (macBar) {
+            // Bare monochrome menu-bar glyph.
+            drawIcon(c, toolIcons[i], cxq, cyq, 19.0f, pal_.text);
+        } else if (switchBar) {
+            // Flat dark circular button, no pill or shadow.
+            c.fillCircle(cxq, cyq, 20.0f, rgba255(54, 54, 56, 232));
+            c.strokeCircle(cxq, cyq, 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 46));
+            drawIcon(c, toolIcons[i], cxq, cyq, 19.0f, pal_.text);
         } else {
             drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, false, true);
-            if (!pal_.retroBevel && pal_.chrome != ThemeChrome::SwitchHome) {
+            if (!pal_.retroBevel) {
                 c.fillCircle(cxq, cyq, 15.0f, alphaOf(pal_.text, pal_.dark ? 18 : 24));
                 c.strokeCircle(cxq, cyq, 15.0f, 1.0f, alphaOf(pal_.text, 38));
             }
@@ -362,7 +421,7 @@ void App::drawTopBar(Canvas &c) {
 
     // Center pill: desktop switcher on the desktop, section title elsewhere.
     const float cx = kW * 0.5f, pillW = 280.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
-    drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
+    if (!bareBar) drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
     if (screen_ == Screen::Desktop) {
         const int n = static_cast<int>(config_.desktops.size());
         const int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
@@ -370,10 +429,15 @@ void App::drawTopBar(Canvas &c) {
             const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
             const float by = pillY + pillH * 0.5f;
             const bool can = n > 1;
-            c.fillCircle(bx, by, 15.0f, alphaOf(pal_.accent, can ? 34 : 14));
-            c.strokeCircle(bx, by, 15.0f, 1.2f, alphaOf(pal_.accent, can ? 130 : 44));
-            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 16.0f,
-                     can ? pal_.text : pal_.textFaint);
+            if (switchBar) {
+                c.fillCircle(bx, by, 15.0f, rgba255(54, 54, 56, 220));
+                c.strokeCircle(bx, by, 15.0f, 1.0f, alphaOf(rgb(255, 255, 255), 46));
+            } else if (!macBar) {
+                c.fillCircle(bx, by, 15.0f, alphaOf(pal_.accent, can ? 34 : 14));
+                c.strokeCircle(bx, by, 15.0f, 1.2f, alphaOf(pal_.accent, can ? 130 : 44));
+            }
+            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, macBar ? 18.0f : 16.0f,
+                     can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
         }
         const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
@@ -390,10 +454,11 @@ void App::drawTopBar(Canvas &c) {
             const float py = pillY + 38.0f;
             for (int i = 0; i < n; ++i) {
                 if (i == di) {
-                    ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
+                    if (bareBar) c.fillRoundRect(px, py, activeW, dotW, 2.0f, pal_.accent);
+                    else ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
                     px += activeW + gap;
                 } else {
-                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, alphaOf(pal_.text, 110));
+                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, alphaOf(pal_.text, macBar ? 140 : 110));
                     px += dotW + gap;
                 }
             }
@@ -418,7 +483,7 @@ void App::drawTopBar(Canvas &c) {
     }
 
     // Time + date pill.
-    drawGlass(c, 970.0f, 14.0f, 148.0f, 48.0f, 24.0f, false, true);
+    if (!bareBar) drawGlass(c, 970.0f, 14.0f, 148.0f, 48.0f, 24.0f, false, true);
     TextStyle ts;
     ts.weight = FontWeight::SemiBold;
     ts.size = 15.5f;
@@ -431,7 +496,7 @@ void App::drawTopBar(Canvas &c) {
     textVR(c, 1102.0f, 14.0f, 48.0f, dt, formatDateShort(now_));
 
     // System status pill.
-    drawGlass(c, 1130.0f, 14.0f, 126.0f, 48.0f, 24.0f, false, true);
+    if (!bareBar) drawGlass(c, 1130.0f, 14.0f, 126.0f, 48.0f, 24.0f, false, true);
     const float sy = 38.0f;
     const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
     drawIcon(c, Icon::Wifi, 1152.0f, sy, 21.0f, wifiCol);
@@ -557,7 +622,8 @@ void App::drawDock(Canvas &c) {
     const float tabW = 124.0f, gap = 4.0f, padX = 10.0f, h = 50.0f;
     const float w = 4.0f * tabW + 3.0f * gap + 2.0f * padX;
     const float x = (kW - w) * 0.5f, y = 634.0f;
-    drawGlass(c, x, y, w, h, 25, false, true);
+    const bool switchDock = pal_.chrome == ThemeChrome::SwitchHome;
+    if (!switchDock) drawGlass(c, x, y, w, h, 25, false, true);
     const bool toolsOverlay = overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
                               overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
                               overlay_ == Overlay::Diagnostics;
@@ -574,9 +640,33 @@ void App::drawDock(Canvas &c) {
         ts.weight = active ? FontWeight::SemiBold : FontWeight::Medium;
         ts.size = 14.0f;
         float tw = text_.width(ts, label);
+        float gcy = ty + th * 0.5f;
+        if (switchDock) {
+            // Nintendo Switch HOME bottom row: flat circular icons with a cyan ring on the active one.
+            const float groupW = 40.0f + 9.0f + tw;
+            const float gx = tx + (tabW - groupW) * 0.5f;
+            const float bcx = gx + 20.0f;
+            if (active) {
+                c.fillCircle(bcx, gcy, 20.0f, rgba255(54, 54, 56, 238));
+                c.strokeCircle(bcx, gcy, 20.0f, 2.4f, pal_.accent);
+                drawIcon(c, tabs[i].icon, bcx, gcy, 18.0f, rgb(255, 255, 255));
+                ts.color = rgb(255, 255, 255);
+            } else {
+                c.fillCircle(bcx, gcy, 20.0f, rgba255(50, 50, 52, 214));
+                c.strokeCircle(bcx, gcy, 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 42));
+                drawIcon(c, tabs[i].icon, bcx, gcy, 18.0f, pal_.textDim);
+                ts.color = pal_.textDim;
+            }
+            textVL(c, gx + 49.0f, ty, th, ts, label);
+            if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
+                if (!active) c.fillRoundRect(tx + 2.0f, ty, tabW - 4.0f, th, 18.0f, alphaOf(pal_.text, 18));
+                c.strokeRoundRect(tx + 1.5f, ty + 1.0f, tabW - 3.0f, th - 2.0f, 21.0f, 2.2f, pal_.accent);
+            }
+            addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
+            continue;
+        }
         float groupW = 18.0f + 8.0f + tw;
         float gx = tx + (tabW - groupW) * 0.5f;
-        float gcy = ty + th * 0.5f;
         if (active) {
             if (!gUiStyle.noShadows)
                 c.softShadow(tx, ty + 2.0f, tabW, th, th * 0.5f, 14.0f, 2.0f, alphaOf(pal_.accent, 82));

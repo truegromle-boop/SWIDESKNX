@@ -100,13 +100,15 @@ void App::drawProfilesOverlay(Canvas &c) {
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     addHit("profile:outside", 0.0f, 0.0f, kW, kH);
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("profile:panel", px, py, pw, ph);
 
     const bool applies = platform_.profileSelectionApplies();
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 22.0f, pal_.text};
-    textVL(c, px + 30.0f, py + 20.0f, 32.0f, ts, tr("Профили консоли", "Console profiles"));
+    textVL(c, headX, py + 20.0f, 32.0f, ts, tr("Профили консоли", "Console profiles"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
-    textVL(c, px + 30.0f, py + 56.0f, 22.0f, sub,
+    textVL(c, headX, py + 56.0f, 22.0f, sub,
            applies ? tr("Игры запускаются через выбранный профиль",
                         "Games launch with the selected profile")
                    : tr("Выбор сохранится для запуска DeskNX из Галереи",
@@ -142,9 +144,15 @@ void App::drawProfilesOverlay(Canvas &c) {
         const bool active = (p.uid == config_.selectedProfileUid);
         const bool w98 = pal_.chrome == ThemeChrome::Win98;
         const bool soc = pal_.chrome == ThemeChrome::Socoma;
+        const bool lightSel = sel && !pal_.dark && !w98 && !soc;
         RGBA rowFill;
-        if (sel) rowFill = w98 ? rgb(0, 0, 128) : (soc ? rgba255(58, 58, 60, 255) : rgba255(48, 58, 100, 215));
-        else rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : alphaOf(pal_.text, pal_.dark ? 14 : 22));
+        if (sel) {
+            rowFill = w98 ? rgb(0, 0, 128)
+                          : (soc ? rgba255(58, 58, 60, 255)
+                                 : (lightSel ? pal_.accent : rgba255(48, 58, 100, 215)));
+        } else {
+            rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : alphaOf(pal_.text, pal_.dark ? 14 : 22));
+        }
         c.fillRoundRect(px + 30.0f, ry, pw - 60.0f, rowH, 18.0f, rowFill);
         if (sel) c.strokeRoundRect(px + 30.5f, ry + 0.5f, pw - 61.0f, rowH - 1.0f, 17.5f, 1.8f, pal_.accent);
         const float ax = px + 72.0f, ay = ry + rowH * 0.5f;
@@ -164,17 +172,18 @@ void App::drawProfilesOverlay(Canvas &c) {
             TextStyle its{FontWeight::Bold, 18.0f, pal_.onAccent};
             textVC(c, ax, ay - 13.0f, 26.0f, its, initial);
         }
-        const bool selW98 = sel && w98;
-        TextStyle nameTs{FontWeight::SemiBold, 18.0f, selW98 ? rgb(255, 255, 255) : pal_.text};
+        const bool selLightText = (sel && w98) || lightSel;
+        TextStyle nameTs{FontWeight::SemiBold, 18.0f, selLightText ? rgb(255, 255, 255) : pal_.text};
         textVL(c, px + 112.0f, ry + 8.0f, 26.0f, nameTs, text_.ellipsize(pw - 290.0f, nameTs, p.nickname));
-        TextStyle roleTs{FontWeight::Regular, 12.5f, selW98 ? rgba255(224, 224, 224, 224) : pal_.textDim};
+        TextStyle roleTs{FontWeight::Regular, 12.5f,
+                        selLightText ? rgba255(238, 245, 255, 224) : pal_.textDim};
         textVL(c, px + 112.0f, ry + 35.0f, 20.0f, roleTs,
                active ? (applies ? tr("Выбран для запуска игр", "Selected for game launches")
                                  : tr("Выбранный профиль", "Selected profile"))
                       : tr("Нажмите A, чтобы выбрать", "Press A to select"));
         if (active) {
-            c.fillCircle(px + pw - 68.0f, ay, 14.0f, alphaOf(pal_.accent, 230));
-            drawIcon(c, Icon::Check, px + pw - 68.0f, ay, 14.0f, pal_.onAccent);
+            c.fillCircle(px + pw - 68.0f, ay, 14.0f, lightSel ? rgba255(255, 255, 255, 58) : alphaOf(pal_.accent, 230));
+            drawIcon(c, Icon::Check, px + pw - 68.0f, ay, 14.0f, lightSel ? rgb(255, 255, 255) : pal_.onAccent);
         }
         addHit("profile:" + std::to_string(idx), px + 30.0f, ry, pw - 60.0f, rowH);
     }

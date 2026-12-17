@@ -132,6 +132,33 @@ void App::drawFallbackCover(Canvas &c, const Card &card, const RectF &r, float r
         }
         return;
     }
+    if (pal_.chrome == ThemeChrome::Vita) {
+        // PS Vita LiveArea: blue sky card with a glossy round "pebble" bubble and glyph.
+        const uint8_t alpha = static_cast<uint8_t>(std::clamp(255.0f * opacity, 0.0f, 255.0f));
+        const RGBA top = rgba255(92, 190, 252, alpha), bot = rgba255(28, 106, 224, alpha);
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, bot);
+        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);
+        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.5f, r.y + r.h * 0.92f,
+                      std::max(r.w, r.h) * 0.62f, rgba255(255, 255, 255, static_cast<uint8_t>(118.0f * opacity)));
+        const float bR = std::clamp(std::min(r.w, r.h) * 0.30f, 24.0f, 58.0f);
+        const float bcx = r.x + r.w * 0.5f, bcy = r.y + r.h * 0.45f;
+        c.fillCircle(bcx, bcy + 4.0f, bR, rgba255(0, 22, 64, static_cast<uint8_t>(56.0f * opacity)));
+        ui::roundVGrad(c, bcx - bR, bcy - bR, bR * 2.0f, bR * 2.0f, bR,
+                       rgba255(255, 255, 255, alpha), rgba255(202, 229, 252, alpha));
+        const bool hb = card.snapshotType == ObjType::Homebrew;
+        const float glyph = bR * 0.86f;
+        if (hb) {
+            TextStyle ts{FontWeight::Bold, glyph * 0.52f, alphaMul(pal_.accent, opacity)};
+            textVC(c, bcx, bcy - glyph * 0.5f, glyph, ts, "NRO");
+        } else {
+            drawIcon(c, Icon::Gamepad, bcx, bcy, glyph, alphaMul(pal_.accent, opacity));
+        }
+        ui::arc(c, bcx, bcy, bR * 0.72f, bR * 0.16f, -kPi * 0.92f, -kPi * 0.56f,
+                rgba255(255, 255, 255, static_cast<uint8_t>(160.0f * opacity)));
+        c.strokeCircle(bcx, bcy, bR, 2.0f, rgba255(255, 255, 255, static_cast<uint8_t>(210.0f * opacity)));
+        c.strokeCircle(bcx, bcy, bR + 1.5f, 1.0f, rgba255(10, 30, 80, static_cast<uint8_t>(36.0f * opacity)));
+        return;
+    }
     const float mix1 = 0.20f + 0.22f * static_cast<float>(hsh & 0xFF) / 255.0f;
     RGBA cA = (hsh & 0x100) ? pal_.accent : pal_.accent2;
     RGBA cB = (hsh & 0x100) ? pal_.accent2 : pal_.accent;
@@ -172,6 +199,50 @@ void App::drawCardCover(Canvas &c, const Card &card, const LibraryItem *it, cons
     auto st = config_.items.find(card.itemId);
     if (st != config_.items.end() && isValidCoverStyle(st->second.cover)) style = st->second.cover;
 
+    if (style == "auto" && pal_.chrome == ThemeChrome::Vita) {
+        // PS Vita LiveArea cover: frosted white card with a glossy circular bubble
+        // (app icon or a colourful pebble with glyph) centred inside.
+        const uint8_t alpha = static_cast<uint8_t>(std::clamp(255.0f * opacity, 0.0f, 255.0f));
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(224, 238, 252, alpha));
+        ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(255, 255, 255, alpha),
+                          rgba255(220, 236, 252, alpha), 0.0f, 1.0f);
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, std::max(0.0f, radius - 0.5f), 1.4f,
+                          rgba255(255, 255, 255, static_cast<uint8_t>(232.0f * opacity)));
+        c.strokeRoundRect(r.x + 1.5f, r.y + 1.5f, r.w - 3.0f, r.h - 3.0f, std::max(0.0f, radius - 1.5f), 1.0f,
+                          rgba255(10, 30, 80, static_cast<uint8_t>(22.0f * opacity)));
+        const float bR = std::clamp(std::min(r.w, r.h) * 0.30f, 24.0f, 58.0f);
+        const float bcx = r.x + r.w * 0.5f, bcy = r.y + r.h * 0.445f;
+        c.fillCircle(bcx, bcy + 4.0f, bR, rgba255(0, 24, 70, static_cast<uint8_t>(46.0f * opacity)));
+        const bool useIcon = (it && it->icon.valid() && it->iconState == 2);
+        if (useIcon) {
+            c.fillCircle(bcx, bcy, bR, rgba255(24, 40, 90, alpha));
+            c.drawImageCover(it->icon, bcx - bR, bcy - bR, bR * 2.0f, bR * 2.0f, bR, opacity);
+        } else {
+            const uint32_t hsh = hashStr(card.itemId);
+            static const RGBA bTop[6] = {rgb(92, 188, 255), rgb(255, 146, 128), rgb(116, 214, 172),
+                                         rgb(255, 198, 108), rgb(176, 144, 255), rgb(255, 140, 194)};
+            static const RGBA bBot[6] = {rgb(28, 106, 232), rgb(224, 82, 108), rgb(34, 160, 152),
+                                         rgb(228, 136, 58), rgb(112, 88, 226), rgb(212, 80, 162)};
+            const int pi = static_cast<int>(hsh % 6u);
+            ui::roundVGrad(c, bcx - bR, bcy - bR, bR * 2.0f, bR * 2.0f, bR, alphaMul(bTop[pi], opacity),
+                           alphaMul(bBot[pi], opacity));
+            const bool hb = it ? it->type == ObjType::Homebrew : card.snapshotType == ObjType::Homebrew;
+            const float glyph = bR * 0.86f;
+            if (hb) {
+                TextStyle ts{FontWeight::Bold, glyph * 0.52f, alphaMul(rgb(255, 255, 255), opacity)};
+                textVC(c, bcx, bcy - glyph * 0.5f, glyph, ts, "NRO");
+            } else {
+                drawIcon(c, Icon::Gamepad, bcx, bcy, glyph, alphaMul(rgb(255, 255, 255), opacity));
+            }
+        }
+        ui::arc(c, bcx, bcy, bR * 0.72f, bR * 0.16f, -kPi * 0.92f, -kPi * 0.56f,
+                rgba255(255, 255, 255, static_cast<uint8_t>(150.0f * opacity)));
+        c.fillCircle(bcx - bR * 0.34f, bcy - bR * 0.46f, bR * 0.09f,
+                     rgba255(255, 255, 255, static_cast<uint8_t>(190.0f * opacity)));
+        c.strokeCircle(bcx, bcy, bR, 2.0f, rgba255(255, 255, 255, static_cast<uint8_t>(205.0f * opacity)));
+        c.strokeCircle(bcx, bcy, bR + 1.5f, 1.0f, rgba255(10, 30, 80, static_cast<uint8_t>(32.0f * opacity)));
+        return;
+    }
     if (style == "auto" && it && it->icon.valid() && it->iconState == 2) {
         uint8_t alpha = static_cast<uint8_t>(std::clamp(255.0f * opacity, 0.0f, 255.0f));
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(12, 15, 28, alpha));
@@ -1352,13 +1423,15 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     const bool winTile = pal_.chrome == ThemeChrome::Win98;
     const bool winClassic = winTile && (style == "auto" || style == "dark");
     const bool light = style == "light";
+    const bool vitaFrost = pal_.chrome == ThemeChrome::Vita && style == "auto";
+    const bool lightInk = light || vitaFrost;
     const bool compact = r.h <= 166.0f;
-    RGBA ink = winClassic ? rgb(255, 255, 255) : (light ? ui::inkDark() : rgb(255, 255, 255));
-    RGBA inkDim = winClassic ? rgba255(255, 255, 255, 205) : (light ? ui::inkDarkDim() : ui::whiteDim());
+    RGBA ink = winClassic ? rgb(255, 255, 255) : (lightInk ? ui::inkDark() : rgb(255, 255, 255));
+    RGBA inkDim = winClassic ? rgba255(255, 255, 255, 205) : (lightInk ? ui::inkDarkDim() : ui::whiteDim());
 
     // Legibility scrim at the bottom. Always a real gradient: a solid flat fill
     // here covered the whole tile and made Win98 game cards very dark.
-    if (!winClassic) {
+    if (!winClassic && !vitaFrost) {
         if (light) {
             ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(244, 244, 240, 0), rgba255(232, 232, 226, 242),
                               compact ? 0.46f : 0.50f, 1.0f);
@@ -1476,7 +1549,8 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     if (focused) {
         RGBA ring = invalid ? pal_.danger : pal_.accent;
         c.strokeRoundRect(r.x + 1.5f, r.y + 1.5f, r.w - 3.0f, r.h - 3.0f, radius - 1.5f, 2.6f, ring);
-        c.strokeRoundRect(r.x + 4.0f, r.y + 4.0f, r.w - 8.0f, r.h - 8.0f, radius - 4.0f, 1.0f, rgba255(255, 255, 255, 70));
+        c.strokeRoundRect(r.x + 4.0f, r.y + 4.0f, r.w - 8.0f, r.h - 8.0f, radius - 4.0f, 1.0f,
+                          lightInk ? rgba255(0, 0, 0, 42) : rgba255(255, 255, 255, 70));
     }
 }
 
@@ -1711,7 +1785,22 @@ void App::drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const {
     }
     c.strokeRoundRect(r.x - 0.5f, r.y - 0.5f, r.w + 1.0f, r.h + 1.0f, 20.5f, 2.8f, alphaOf(pal_.accent, aRing));
     if (!gUiStyle.flatFills) {
-        c.strokeRoundRect(r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, 17.5f, 1.0f, alphaOf(rgb(255, 255, 255), aIn));
+        c.strokeRoundRect(r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, 17.5f, 1.0f,
+                          pal_.dark ? alphaOf(rgb(255, 255, 255), aIn) : rgba255(0, 0, 0, static_cast<uint8_t>(aIn / 2)));
+    }
+    if (pal_.chrome == ThemeChrome::SwitchHome) {
+        // HOS HOME shows the selected game's title in neon cyan above the tile row.
+        auto iit = items_.find(card.itemId);
+        const bool isWidget =
+            card.snapshotType == ObjType::Widget || (iit != items_.end() && iit->second.type == ObjType::Widget);
+        if (!isWidget) {
+            const std::string title = cardTitle(card);
+            if (!title.empty()) {
+                c.fillRoundRect(65.0f, 76.0f, 11.0f, 11.0f, 2.0f, alphaOf(pal_.accent, aRing));
+                TextStyle tts{FontWeight::SemiBold, 15.0f, alphaOf(pal_.accent, aRing)};
+                text_.drawEllipsized(c, 84.0f, 67.0f, 560.0f, tts, title);
+            }
+        }
     }
 }
 

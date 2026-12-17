@@ -7,6 +7,7 @@
 #include <cstring>
 
 namespace {
+constexpr float kPi = 3.14159265358979323846f;
 constexpr float kGridX = 65.0f, kGridY = 152.0f, kGridW = 730.0f, kGridH = 460.0f;
 constexpr float kDetX = 811.0f, kDetY = 152.0f, kDetW = 404.0f, kDetH = 460.0f;
 constexpr float kCardW = 234.0f, kCardH = 144.0f;
@@ -55,6 +56,22 @@ void strokeRoundRectClipped(Canvas &c, float x, float y, float w, float h, float
         if (xli > xl) span(xl, xli);
         if (xr > xri) span(xri, xr);
     }
+}
+void strokeCircleClipped(Canvas &c, float cx, float cy, float r, float thickness, RGBA col,
+                         float clipX0, float clipY0, float clipX1, float clipY1) {
+    if (col.a == 0 || thickness <= 0.0f || r <= 0.0f) return;
+    const float ht = thickness * 0.5f, pad = ht + 2.0f;
+    const int x0 = std::max(0, std::max(static_cast<int>(std::floor(cx - r - pad)), static_cast<int>(std::floor(clipX0))));
+    const int y0 = std::max(0, std::max(static_cast<int>(std::floor(cy - r - pad)), static_cast<int>(std::floor(clipY0))));
+    const int x1 = std::min(c.w, std::min(static_cast<int>(std::ceil(cx + r + pad)), static_cast<int>(std::ceil(clipX1))));
+    const int y1 = std::min(c.h, std::min(static_cast<int>(std::ceil(cy + r + pad)), static_cast<int>(std::ceil(clipY1))));
+    if (x0 >= x1 || y0 >= y1) return;
+    c.fillSDF(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0),
+              [=](float px, float py) {
+                  const float dx = px - cx, dy = py - cy;
+                  return std::fabs(std::sqrt(dx * dx + dy * dy) - r) - ht;
+              },
+              col);
 }
 void blitCanvasClipped(Canvas &dst, const Canvas &src, int dx, int dy, float cx0, float cy0, float cx1, float cy1) {
     const int ix0 = std::max(0, std::max(dx, static_cast<int>(std::ceil(cx0))));
@@ -174,6 +191,98 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         const bool pending = it.pending;
         const bool unavailable = !pending && !it.available;
         const float radius = 18.0f;
+
+        if (pal_.chrome == ThemeChrome::Vita) {
+            // PS Vita LiveArea grid: frosted glass card holding a glossy circular
+            // "pebble" bubble (app icon or colourful gradient) with a centred title.
+            tmp.softShadow(x, y + 5.0f, kCardW, kCardH, 24.0f, 14.0f, 2.0f, rgba255(0, 26, 70, 74));
+            tmp.fillRoundRect(x, y, kCardW, kCardH, 16.0f, rgba255(250, 252, 255, 198));
+            tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, 16.0f, 1.4f, rgba255(255, 255, 255, 244));
+            tmp.strokeRoundRect(x + 1.5f, y + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 15.5f, 1.0f, rgba255(10, 30, 80, 24));
+
+            const float R = 38.0f;
+            const float bcx = x + kCardW * 0.5f, bcy = y + 52.0f;
+            tmp.softShadow(bcx - R, bcy - R + 4.0f, R * 2.0f, R * 2.0f, R, 10.0f, 1.0f, rgba255(0, 30, 84, 86));
+            auto st = config_.items.find(id);
+            std::string style = (st != config_.items.end() && isValidCoverStyle(st->second.cover)) ? st->second.cover : "auto";
+            bool showIcon = (style == "auto" && it.icon.valid() && it.iconState == 2);
+            RGBA bTop, bBot, glyphCol = rgb(255, 255, 255);
+            if (style == "accent") {
+                bTop = pal_.accent;
+                bBot = pal_.accent2;
+                glyphCol = pal_.onAccent;
+            } else if (style == "light") {
+                bTop = rgb(255, 255, 255);
+                bBot = rgb(204, 228, 252);
+                glyphCol = ui::inkDark();
+            } else if (style == "dark") {
+                bTop = rgb(62, 70, 106);
+                bBot = rgb(16, 20, 42);
+            } else {
+                static const RGBA bTops[6] = {rgb(96, 192, 255), rgb(255, 148, 130), rgb(118, 216, 174),
+                                              rgb(255, 200, 110), rgb(178, 146, 255), rgb(255, 142, 196)};
+                static const RGBA bBots[6] = {rgb(28, 106, 232), rgb(222, 80, 106), rgb(32, 158, 150),
+                                              rgb(226, 134, 56), rgb(110, 86, 224), rgb(212, 78, 160)};
+                const uint32_t hsh = hashId(id);
+                const int pi = static_cast<int>(hsh % 6u);
+                bTop = bTops[pi];
+                bBot = bBots[pi];
+            }
+            if (showIcon) {
+                tmp.fillCircle(bcx, bcy, R, rgba255(24, 40, 90, 255));
+                tmp.drawImageCover(it.icon, bcx - R, bcy - R, R * 2.0f, R * 2.0f, R, 1.0f);
+            } else {
+                ui::roundVGrad(tmp, bcx - R, bcy - R, R * 2.0f, R * 2.0f, R, bTop, bBot);
+                if (it.type == ObjType::Widget) {
+                    drawWidgetGlyph(tmp, it.widget, bcx, bcy, 32.0f, glyphCol);
+                } else if (it.type == ObjType::Homebrew) {
+                    TextStyle nts{FontWeight::Bold, 17.0f, glyphCol};
+                    textVC(tmp, bcx, bcy - 11.0f, 22.0f, nts, "NRO");
+                } else {
+                    drawIcon(tmp, Icon::Gamepad, bcx, bcy, 30.0f, glyphCol);
+                }
+            }
+            if (unavailable) {
+                tmp.fillCircle(bcx, bcy, R, rgba255(8, 14, 30, 132));
+                drawIcon(tmp, Icon::Warning, bcx, bcy, 24.0f, rgb(255, 255, 255));
+            }
+            // Glossy glass highlight and rim.
+            ui::arc(tmp, bcx, bcy, R * 0.72f, R * 0.17f, -kPi * 0.92f, -kPi * 0.56f, rgba255(255, 255, 255, 142));
+            tmp.fillCircle(bcx - R * 0.34f, bcy - R * 0.48f, R * 0.10f, rgba255(255, 255, 255, 190));
+            tmp.strokeCircle(bcx, bcy, R, 2.2f, rgba255(255, 255, 255, 205));
+            tmp.strokeCircle(bcx, bcy, R + 1.6f, 1.0f, rgba255(10, 30, 80, 34));
+
+            // Centred title and subtitle under the bubble.
+            TextStyle ts{FontWeight::SemiBold, 14.5f, unavailable ? rgba255(20, 24, 44, 150) : rgb(18, 24, 46)};
+            const std::string titleShown = text_.ellipsize(kCardW - 30.0f, ts, displayTitle(it));
+            const float titleW = text_.width(ts, titleShown);
+            text_.draw(tmp, x + (kCardW - titleW) * 0.5f, y + 96.0f, ts, titleShown);
+            std::string sub;
+            if (unavailable) sub = tr("Недоступно", "Unavailable");
+            else if (pending) sub = tr("Проверка…", "Checking…");
+            else if (it.type == ObjType::Widget) sub = tr("Виджет", "Widget");
+            else if (!it.author.empty()) sub = it.author + (it.version.empty() ? "" : " · " + versionStr(it.version));
+            else if (!it.version.empty()) sub = versionStr(it.version);
+            else sub = typeName(it.type);
+            TextStyle ss{FontWeight::Regular, 11.5f, unavailable ? rgb(190, 92, 0) : rgba255(20, 26, 48, 158)};
+            const std::string subShown = text_.ellipsize(kCardW - 28.0f, ss, sub);
+            const float subW = text_.width(ss, subShown);
+            text_.draw(tmp, x + (kCardW - subW) * 0.5f, y + 117.0f, ss, subShown);
+
+            // Favorite and more glass buttons in the top-right corner.
+            const bool fav = st != config_.items.end() && st->second.favorite;
+            const float moreX = x + kCardW - 20.0f, moreY = y + 20.0f;
+            if (fav) {
+                const float starX = moreX - 26.0f;
+                tmp.fillCircle(starX, moreY, 11.0f, rgba255(255, 255, 255, 214));
+                tmp.strokeCircle(starX, moreY, 11.0f, 1.0f, rgba255(20, 24, 44, 42));
+                drawIcon(tmp, Icon::StarFilled, starX, moreY, 13.0f, rgb(214, 140, 0));
+            }
+            tmp.fillCircle(moreX, moreY, 11.0f, rgba255(255, 255, 255, 214));
+            tmp.strokeCircle(moreX, moreY, 11.0f, 1.0f, rgba255(20, 24, 44, 42));
+            drawIcon(tmp, Icon::More, moreX, moreY, 13.0f, ui::inkDark());
+            return;
+        }
 
         tmp.softShadow(x, y + 4.0f, kCardW, kCardH, radius, 10.0f, 1.0f, pal_.shadow);
 
@@ -390,8 +499,18 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         const float sx = area.x + static_cast<float>(selIdx % 3) * kPitchX;
         const float sy = area.y + static_cast<float>(selIdx / 3) * kPitchY - scrollRows * kPitchY;
         const float th = (libFocus_ == LibFocus::Grid) ? 2.6f : 2.0f;
-        strokeRoundRectClipped(c, sx + 1.5f, sy + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 16.5f, th, pal_.accent,
-                               area.x, area.y, area.x + area.w, area.y + area.h);
+        if (pal_.chrome == ThemeChrome::Vita) {
+            // LiveArea selection: accent glow ring around the pebble bubble (clipped to the grid viewport).
+            const float bcx = sx + kCardW * 0.5f, bcy = sy + 52.0f;
+            if (bcy - 46.0f >= area.y && bcy + 46.0f <= area.y + area.h) {
+                c.softShadow(bcx - 46.0f, bcy - 46.0f, 92.0f, 92.0f, 46.0f, 16.0f, 3.0f, alphaOf(pal_.accent, 120));
+            }
+            strokeCircleClipped(c, bcx, bcy, 42.5f, th + 0.4f, pal_.accent, area.x, area.y, area.x + area.w,
+                                area.y + area.h);
+        } else {
+            strokeRoundRectClipped(c, sx + 1.5f, sy + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 16.5f, th, pal_.accent,
+                                   area.x, area.y, area.x + area.w, area.y + area.h);
+        }
     }
 
     // Hit regions (screen coordinates, clamped to the grid area).

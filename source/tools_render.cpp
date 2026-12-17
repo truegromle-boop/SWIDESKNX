@@ -55,12 +55,14 @@ void App::drawToolsOverlay(Canvas &c) {
     const float pw = 1136.0f, ph = 440.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 36.0f, py + 35.0f);
     addHit("tools:panel", px, py, pw, ph);
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 98.0f : 32.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 32.0f, py + 18.0f, 34.0f, ts, tr("Инструменты", "Tools"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Инструменты", "Tools"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
-    textVL(c, px + 32.0f, py + 52.0f, 22.0f, sub,
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
            tr("Только самое важное: питание, компоновка, виджеты, быстрые настройки и диагностика.",
               "Only the essentials: power, arrange, widgets, quick settings and diagnostics."));
     c.fillRect(px + 28.0f, py + 84.0f, pw - 56.0f, 1.0f, pal_.stroke);
@@ -148,12 +150,14 @@ void App::drawQuickSettingsOverlay(Canvas &c) {
     const float pw = 780.0f, ph = 572.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("qs:panel", px, py, pw, ph);
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 30.0f, py + 18.0f, 34.0f, ts, tr("Быстрые настройки", "Quick Settings"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Быстрые настройки", "Quick Settings"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
-    textVL(c, px + 30.0f, py + 52.0f, 22.0f, sub,
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
            tr("Тема, анимации, обои и переходы — изменения применяются сразу.",
               "Theme, animations, wallpaper and transitions — changes apply immediately."));
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
@@ -261,10 +265,12 @@ void App::drawAddWidgetsOverlay(Canvas &c) {
     const float pw = 700.0f, ph = 560.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("addw:panel", px, py, pw, ph);
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 30.0f, py + 18.0f, 34.0f, ts, tr("Добавить виджет", "Add Widget"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Добавить виджет", "Add Widget"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
     std::string deskName = tr("Недоступно", "Unavailable");
     const Desktop *desk = nullptr;
@@ -273,7 +279,7 @@ void App::drawAddWidgetsOverlay(Canvas &c) {
         desk = &config_.desktops[static_cast<size_t>(di)];
         deskName = desk->name;
     }
-    textVL(c, px + 30.0f, py + 52.0f, 22.0f, sub,
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
            std::string(tr("Текущий стол: ", "Current desktop: ")) + deskName);
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
@@ -332,12 +338,14 @@ void App::drawPowerOverlay(Canvas &c) {
     const float pw = 560.0f, ph = 436.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("power:panel", px, py, pw, ph);
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 30.0f, py + 18.0f, 34.0f, ts, tr("Питание", "Power"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Питание", "Power"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
-    textVL(c, px + 30.0f, py + 52.0f, 22.0f, sub,
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
            tr("Настройки сохраняются перед выполнением действия.", "Settings are saved before the action runs."));
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
@@ -404,12 +412,14 @@ void App::drawDiagnosticsOverlay(Canvas &c) {
     const float pw = 840.0f, ph = 592.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("diag:panel", px, py, pw, ph);
 
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, px + 30.0f, py + 18.0f, 34.0f, ts, tr("Диагностика", "Runtime Diagnostics"));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Диагностика", "Runtime Diagnostics"));
     TextStyle sub{FontWeight::Regular, 13.0f, pal_.textDim};
-    textVL(c, px + 30.0f, py + 52.0f, 22.0f, sub,
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
            tr("Реальные показатели текущей сессии DeskNX без фиктивных значений.",
               "Live readings from the current DeskNX session; unknown values are shown as unavailable."));
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);

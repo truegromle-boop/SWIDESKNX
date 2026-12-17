@@ -166,66 +166,73 @@ Image renderWindowsScenery(const std::string &id) {
     return img;
 }
 
-// PS Vita LiveArea-inspired wallpaper: vivid diagonal cyan -> violet -> pink field,
-// translucent white flowing waves and floating bubbles with highlights.
+// PS Vita LiveArea-inspired wallpaper: bright blue sky with soft white clouds
+// and a luminous curved cloud bank sweeping across the lower half (like the
+// blue LiveArea background). The round pebble bubbles live on the UI layer.
 Image renderVitaWallpaper() {
     const int W = 640, H = 360;
     Image img;
     img.reset(W, H);
-    struct Bubble {
-        float x, y, r, a;
-    };
-    static const Bubble bubbles[] = {
-        {0.16f, 0.22f, 0.11f, 0.55f}, {0.38f, 0.13f, 0.06f, 0.42f}, {0.85f, 0.20f, 0.14f, 0.50f},
-        {0.68f, 0.44f, 0.08f, 0.40f}, {0.26f, 0.56f, 0.16f, 0.45f}, {0.50f, 0.72f, 0.10f, 0.38f},
-        {0.91f, 0.68f, 0.09f, 0.42f}, {0.08f, 0.84f, 0.07f, 0.36f}, {0.60f, 0.06f, 0.045f, 0.36f},
-        {0.44f, 0.40f, 0.035f, 0.30f},
-    };
+    std::vector<CloudPuff> puffs;
+    addCloudCluster(puffs, 0.14f, 0.48f, 0.30f, 0.13f, 0.3f);
+    addCloudCluster(puffs, 0.44f, 0.41f, 0.34f, 0.14f, 1.2f);
+    addCloudCluster(puffs, 0.72f, 0.48f, 0.36f, 0.15f, 2.3f);
+    addCloudCluster(puffs, 0.94f, 0.57f, 0.28f, 0.14f, 3.1f);
+    addCloudCluster(puffs, 0.27f, 0.68f, 0.46f, 0.17f, 4.0f);
+    addCloudCluster(puffs, 0.62f, 0.74f, 0.50f, 0.18f, 5.1f);
+    addCloudCluster(puffs, 0.87f, 0.86f, 0.44f, 0.18f, 6.2f);
+    addCloudCluster(puffs, 0.30f, 0.93f, 0.58f, 0.20f, 7.0f);
+    addCloudCluster(puffs, 0.02f, 0.85f, 0.30f, 0.16f, 7.8f);
     for (int y = 0; y < H; ++y) {
         const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
         for (int x = 0; x < W; ++x) {
             const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
-            RGBA col = mixc(rgb(10, 170, 228), rgb(120, 86, 232),
-                            smooth(clamp01((u * 0.45f + v * 0.65f) / 0.75f)));
-            col = mixc(col, rgb(255, 104, 164),
-                       smooth(clamp01((u * 0.55f + v * 0.75f - 0.42f) / 0.62f)));
-            auto glow = [&](float gx, float gy, float gr, RGBA gc, float ga) {
-                const float dx = (u - gx) * 1.7778f, dy = v - gy;
-                const float d = std::sqrt(dx * dx + dy * dy) / gr;
+            RGBA col = mixc(rgb(10, 62, 186), rgb(44, 134, 236), smooth(clamp01(v / 0.62f)));
+            col = mixc(col, rgb(132, 206, 252), smooth((v - 0.44f) / 0.36f) * 0.55f);
+            if (gWallpaperEffects) {
+                const float dx = (u - 0.74f) * 1.7778f, dy = v - 0.24f;
+                const float d = std::sqrt(dx * dx + dy * dy) / 0.48f;
                 if (d < 1.0f) {
                     float f = 1.0f - d;
                     f = f * f * (3.0f - 2.0f * f);
-                    col = mixc(col, gc, f * ga);
-                }
-            };
-            if (gWallpaperEffects) {
-                glow(0.82f, 0.16f, 0.42f, rgb(255, 224, 120), 0.52f);
-                glow(0.12f, 0.86f, 0.46f, rgb(90, 245, 205), 0.42f);
-                glow(0.55f, 0.55f, 0.38f, rgb(255, 255, 255), 0.20f);
-            }
-            auto wave = [&](float base, float amp, float freq, float phase, float thick, float alpha) {
-                const float wy = base + amp * std::sin(u * freq + phase);
-                const float d = (v - wy) / thick;
-                const float band = std::exp(-d * d);
-                col = mixc(col, rgb(255, 255, 255), band * alpha);
-            };
-            wave(0.30f, 0.055f, 4.4f, 0.6f, 0.055f, 0.20f);
-            wave(0.56f, 0.075f, 3.6f, 2.0f, 0.075f, 0.16f);
-            wave(0.80f, 0.050f, 5.2f, 1.2f, 0.060f, 0.14f);
-            for (const Bubble &b : bubbles) {
-                const float nx = (u - b.x) * 1.7778f / b.r, ny = (v - b.y) / b.r;
-                const float d = std::sqrt(nx * nx + ny * ny);
-                if (d >= 1.05f) continue;
-                const float ring = std::exp(-((d - 1.0f) / 0.045f) * ((d - 1.0f) / 0.045f));
-                col = mixc(col, rgb(255, 255, 255), ring * b.a);
-                if (d < 1.0f) {
-                    col = mixc(col, rgb(255, 255, 255), 0.10f * b.a * (1.0f - d));
-                    const float hd2 = (nx + 0.36f) * (nx + 0.36f) + (ny + 0.36f) * (ny + 0.36f);
-                    const float hl = std::exp(-hd2 / 0.05f) * b.a * 0.55f;
-                    col = mixc(col, rgb(255, 255, 255), hl);
+                    col = mixc(col, rgb(194, 234, 255), f * 0.42f);
                 }
             }
-            const float grain = (hash2(x, y) - 0.5f) * 3.0f;
+            // Luminous curved horizon / cloud bank.
+            const float hy = 0.615f + 0.175f * smooth(u) - 0.020f * std::sin(u * 4.6f + 0.7f);
+            const float hd = (v - (hy - 0.048f)) / 0.072f;
+            col = mixc(col, rgb(240, 249, 255), std::exp(-hd * hd) * 0.55f);
+            if (v > hy) {
+                const float depth = clamp01((v - hy) / 0.26f);
+                RGBA bank = mixc(rgb(230, 243, 255), rgb(174, 212, 248), smooth(depth));
+                const float wave = 0.5f + 0.5f * std::sin(u * 9.0f + depth * 7.0f + 1.2f);
+                bank = mixc(bank, rgb(255, 255, 255), wave * 0.22f);
+                col = mixc(col, bank, smooth(clamp01((v - hy) / 0.035f)) * 0.90f);
+            }
+            // Soft cumulus puffs floating above the bank.
+            float cloudA = 0.0f, cloudShade = 0.0f;
+            for (const CloudPuff &p : puffs) {
+                const float dx = (u - p.x) * 1.7778f / p.rx;
+                const float dy = (v - p.y) / p.ry;
+                const float d = std::sqrt(dx * dx + dy * dy);
+                if (d >= 1.0f) continue;
+                float f = 1.0f - d;
+                f = f * f * (3.0f - 2.0f * f);
+                const float term = f * p.a;
+                const float light = clamp01(0.62f + (p.y - v) / (p.ry * 1.55f));
+                cloudA += term;
+                cloudShade += light * term;
+            }
+            if (cloudA > 0.001f) {
+                const float cov = clamp01(1.0f - 1.0f / (1.0f + cloudA * 1.15f));
+                const float shade = cloudShade / cloudA;
+                const RGBA cloudCol = mixc(rgb(190, 214, 244), rgb(255, 255, 255), shade);
+                col = mixc(col, cloudCol, cov * 0.90f);
+            }
+            // Faint diagonal light ribbon.
+            const float sd = (u * 0.55f + v * 0.80f - 0.78f) / 0.22f;
+            col = mixc(col, rgb(255, 255, 255), std::exp(-sd * sd) * 0.07f);
+            const float grain = (hash2(x, y) - 0.5f) * 2.2f;
             col.r = static_cast<uint8_t>(std::clamp(col.r + grain, 0.0f, 255.0f));
             col.g = static_cast<uint8_t>(std::clamp(col.g + grain, 0.0f, 255.0f));
             col.b = static_cast<uint8_t>(std::clamp(col.b + grain, 0.0f, 255.0f));
@@ -378,16 +385,16 @@ Image renderWallpaper(const std::string &id) {
         };
         s.vignette = 0.24f;
     } else if (id == "switch") {
-        // Nintendo Switch HOME: calm flat charcoal field with a faint centre lift.
-        s.top = rgb(58, 58, 60);
-        s.bottom = rgb(34, 34, 36);
-        s.sweepCol = rgb(84, 84, 88);
-        s.sweepA = 0.03f;
+        // Nintendo Switch HOME Basic Black: calm flat dark charcoal field.
+        s.top = rgb(46, 46, 48);
+        s.bottom = rgb(36, 36, 38);
+        s.sweepCol = rgb(70, 70, 74);
+        s.sweepA = 0.02f;
         s.sweepPos = 0.50f;
         s.sweepWidth = 0.62f;
         s.glows = {};
         s.ribbons = {};
-        s.vignette = 0.16f;
+        s.vignette = 0.10f;
     } else if (id == "psp") {
         // PSP XMB: deep blue field with the classic bright blue/cyan flowing wave.
         s.top = rgb(4, 10, 28);
@@ -518,7 +525,7 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"winclouds", "Облака", "Clouds", rgb(60, 140, 230), rgb(220, 236, 250)},
         {"winteal", "Классика", "Classic", rgb(0, 128, 128), rgb(0, 96, 108)},
         {"switch", "Switch", "Switch", rgb(44, 44, 46), rgb(28, 28, 30)},
-        {"vita", "PS Vita", "PS Vita", rgb(40, 180, 235), rgb(255, 96, 168)},
+        {"vita", "PS Vita", "PS Vita", rgb(28, 120, 226), rgb(186, 228, 252)},
     };
     return defs;
 }

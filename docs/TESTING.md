@@ -69,7 +69,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.7.0)
+## 2. Чек-лист проверки на консоли (1.7.1)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -112,14 +112,16 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
    и edge-перенос), свайпы библиотеки, изменения размера/удаление.
 10. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
-    тёмный, круги в доке, циановый заголовок), Vita (небо/облака, пузыри),
-    PSP Wave (плоский синий хром), SOCOMA (Apple-dark), стеклянные пресеты.
+    тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
+    обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
+    светлый тип-чип на light-обложках), PSP Wave (плоский синий хром),
+    SOCOMA (Apple-dark), стеклянные пресеты.
 
 ## 3. Лог и отчёт
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.7.0 log start`, `main: start version=1.7.0
+- Полезные маркеры: `=== DeskNX 1.7.1 log start`, `main: start version=1.7.1
   build=...`, `platform: firmware=`, `app: boot healthy marker written`,
   `scanGames: done`, `scanHomebrew: done`, `platform: album scan root=`,
   `sgdb:`, `flushConfigSave failed`, `assertion failed`, `fatal signal`,

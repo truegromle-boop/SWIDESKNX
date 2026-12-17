@@ -572,6 +572,8 @@ private:
     void drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r, float opacity, bool focused, bool held, bool invalid);
     void drawWidgetCardVisual(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float opacity, bool focused, bool held, bool invalid);
     std::string widgetSpriteKey(const Card &card, const LibraryItem *it, const RectF &r, bool focused) const;
+    void drawVitaArtwork(Canvas &c, const RectF &r, float radius, float opacity, uint32_t seed, bool homebrew,
+                          const Image *icon, WidgetKind widgetKind, bool isWidget, const std::string &style = "auto");
     void drawCardCover(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float radius, float opacity, bool compact);
     void drawFallbackCover(Canvas &c, const Card &card, const RectF &r, float radius, float opacity, bool compact);
     void drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const RectF &r, float opacity);

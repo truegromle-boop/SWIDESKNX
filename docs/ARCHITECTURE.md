@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.7.0)
+# DeskNX — архитектура (v1.7.1)
 
-Документ описывает фактическое устройство проекта после релиза 1.7.0 и честно
+Документ описывает фактическое устройство проекта после релиза 1.7.1 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -164,7 +164,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.7.0`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.7.1`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
 - CI (`.github/workflows/build.yml`): `host-tests` (Ubuntu, `bash
   tools/run_host_tests.sh` + артефакт review-скриншотов), `host-sanitizers`

@@ -102,6 +102,22 @@ controls, atomic config persistence, and honest error/unavailable states.
     Profiles uses content-sized panels; macOS library cards are frosted light;
     glass overlays are opaque (no ghost text); first-run PSP rename to
     **PSP Wave** keeps the flat blue wave style without overclaiming XMB.
+- **1.7.1** fixes the PS Vita cover treatment and a few polish issues found
+  while reviewing the screenshots:
+  - **PS Vita artwork is now full-bleed** — icons and fallback covers fill the
+    whole card/tile instead of sitting as a small circular “pebble” bubble
+    inside a mostly empty frosted card. Fallback covers use the full tile with
+    diagonal LiveArea-style ribbons and a large glyph (no circular motifs);
+    Light/Dark/Accent cover styles restyle the same full-tile artwork. The
+    title sits on a stronger bottom scrim for TV readability, tile corner radii
+    are derived consistently from the theme corner scale (artwork, scrim,
+    shadow, selection ring), and the type chip switches to a dark glass pill on
+    light-style covers. Host fixture covers are now abstract squares/bars rather
+    than circles, so review screenshots no longer mislead.
+  - **Small contrast/state fixes:** pending spinners on dark status pills use a
+    light colour on all themes (previously dark-on-dark on light themes), and
+    non-auto cover styles in the PS Vita library keep their type/colour
+    distinction.
 
 ## Features
 
@@ -182,9 +198,10 @@ controls, atomic config persistence, and honest error/unavailable states.
     active ring, selected game title in neon cyan above the tile row, and solid
     Joy-Con accents (Neon, Red, Blue, Green, Yellow, Purple).
   - **PS Vita (LiveArea-inspired)** — bright blue sky-and-clouds wallpaper,
-    clean translucent white glass panels, frosted cards with glossy circular
-    pebble bubbles (cover icon or colourful gradient glyph, specular arc and
-    rim), dark readable text and solid Apple-style accent colours.
+    clean translucent white glass panels, glossy full-bleed artwork cards
+    (the cover icon or a vivid diagonal-ribbon fallback with a large glyph fills
+    the whole tile; no inset circular bubble), a readable bottom title scrim,
+    accent selection ring around the tile and solid Apple-style accent colours.
   - **Custom interface fonts** — drop `.ttf` files (for example free fonts
     from Google Fonts) into `sdmc:/switch/DeskNX/fonts` and pick one in
     Appearance → “Interface font”; Inter remains the built-in default and a
@@ -493,7 +510,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.7.0) are exercised by the host harness/CI and
+  newer releases (up to 1.7.1) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode and onboarding).

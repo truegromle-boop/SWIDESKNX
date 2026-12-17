@@ -351,44 +351,49 @@ bool HostPlatform::makeCover(Image &out, const std::string &seed, bool homebrew)
     Canvas c(W, H);
     c.fillRoundRectGradV(0, 0, static_cast<float>(W), static_cast<float>(H), 0.0f, p.a, p.b);
 
-    // Soft light blobs.
+    // Soft diagonal light band (kept non-circular so host fixtures read as
+    // abstract square cover art rather than round bubbles).
     const float x1 = static_cast<float>(W) * (0.20f + 0.45f * static_cast<float>((h >> 8) & 0xFF) / 255.0f);
-    const float y1 = static_cast<float>(H) * (0.16f + 0.25f * static_cast<float>((h >> 16) & 0xFF) / 255.0f);
-    c.fillCircle(x1, y1, 130.0f, rgba255(255, 255, 255, 27));
-    c.fillCircle(W * 0.86f, H * 0.90f, 170.0f, rgba255(0, 0, 0, 46));
-    c.fillCircle(W * 0.12f, H * 0.92f, 90.0f, rgba255(255, 255, 255, 16));
+    c.line(x1 - 120.0f, -10.0f, x1 + 90.0f, H + 10.0f, 96.0f, rgba255(255, 255, 255, 22));
+    c.fillVGradient(0.0f, H * 0.55f, static_cast<float>(W), H * 0.45f, rgba255(0, 0, 0, 0), rgba255(0, 0, 0, 44));
 
-    // Pattern geometry.
+    // Pattern geometry: abstract square/rectangular cover blocks.
     const int variant = static_cast<int>((h >> 4) % 3u);
     if (variant == 0) {
-        for (int i = 0; i < 4; ++i) {
-            float r = 44.0f + static_cast<float>(i) * 30.0f;
-            c.strokeCircle(W * 0.62f, H * 0.46f, r, 10.0f - static_cast<float>(i), rgba255(255, 255, 255, 56 - i * 10));
+        const float bx = W * 0.56f, by = H * 0.12f;
+        for (int i = 0; i < 3; ++i) {
+            const float d = 38.0f + static_cast<float>(i) * 30.0f;
+            c.strokeRoundRect(bx + 62.0f - d, by + 62.0f - d, d * 2.0f, d * 2.0f, 18.0f + static_cast<float>(i) * 6.0f,
+                              8.0f - static_cast<float>(i) * 1.5f, rgba255(255, 255, 255, 56 - i * 12));
         }
-        c.fillCircle(W * 0.62f, H * 0.46f, 24.0f, rgba255(255, 255, 255, 220));
+        c.fillRoundRect(bx + 36.0f, by + 36.0f, 52.0f, 52.0f, 14.0f, rgba255(255, 255, 255, 220));
     } else if (variant == 1) {
         for (int i = 0; i < 5; ++i) {
             float x = -60.0f + static_cast<float>(i) * 112.0f;
-            c.line(x, H + 10.0f, x + 210.0f, -10.0f, 26.0f, rgba255(255, 255, 255, 28 + i * 4));
+            c.line(x, H + 10.0f, x + 210.0f, -10.0f, 24.0f, rgba255(255, 255, 255, 28 + i * 4));
         }
-        c.fillRoundRect(W * 0.36f, H * 0.34f, 170.0f, 70.0f, 26.0f, rgba255(255, 255, 255, 204));
-        c.fillCircle(W * 0.36f + 44.0f, H * 0.34f + 35.0f, 16.0f, p.a);
+        for (int i = 0; i < 4; ++i) {
+            const float bh = 34.0f + static_cast<float>((i * 7 + static_cast<int>(h)) % 4) * 24.0f;
+            c.fillRoundRect(W * 0.52f + static_cast<float>(i) * 34.0f, H * 0.62f - bh, 20.0f, bh, 8.0f,
+                            rgba255(255, 255, 255, 190));
+        }
     } else {
         for (int gy = 0; gy < 4; ++gy) {
             for (int gx = 0; gx < 6; ++gx) {
-                float r = 7.0f + static_cast<float>((gx + gy * 2 + static_cast<int>(h % 5)) % 3) * 5.0f;
-                c.fillCircle(70.0f + static_cast<float>(gx) * 68.0f, 48.0f + static_cast<float>(gy) * 56.0f, r,
-                             rgba255(255, 255, 255, 46));
+                const float sz = 10.0f + static_cast<float>((gx + gy * 2 + static_cast<int>(h % 5)) % 3) * 8.0f;
+                c.fillRoundRect(70.0f + static_cast<float>(gx) * 68.0f - sz * 0.5f,
+                                48.0f + static_cast<float>(gy) * 56.0f - sz * 0.5f, sz, sz, 4.0f,
+                                rgba255(255, 255, 255, 46));
             }
         }
-        c.strokeCircle(W * 0.50f, H * 0.50f, 86.0f, 12.0f, rgba255(255, 255, 255, 200));
+        c.strokeRoundRect(W * 0.50f - 86.0f, H * 0.50f - 76.0f, 172.0f, 152.0f, 24.0f, 10.0f, rgba255(255, 255, 255, 200));
     }
 
     if (homebrew) {
-        // Small NRO badge mark in the top-left: rounded outline with a dot.
+        // Small NRO badge mark in the top-left: rounded outline with a square dot.
         c.fillRoundRect(22.0f, 22.0f, 96.0f, 40.0f, 14.0f, rgba255(8, 11, 24, 148));
         c.strokeRoundRect(22.5f, 22.5f, 95.0f, 39.0f, 13.5f, 2.0f, rgba255(255, 255, 255, 160));
-        c.fillCircle(44.0f, 42.0f, 8.0f, rgb(255, 255, 255));
+        c.fillRoundRect(36.0f, 34.0f, 16.0f, 16.0f, 4.0f, rgb(255, 255, 255));
         c.fillRoundRect(60.0f, 36.0f, 40.0f, 12.0f, 6.0f, rgba255(255, 255, 255, 190));
     }
     // Vignette strips top/bottom for a polished cover look.

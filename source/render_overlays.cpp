@@ -546,7 +546,7 @@ void App::drawDetailsOverlay(Canvas &c) {
         float cx0 = cvx + (cvw - cw) * 0.5f, cy0 = cvy + (cvh - ch) * 0.5f;
         c.fillRoundRect(cx0, cy0, cw, ch, 17.0f, rgba255(10, 13, 24, 228));
         c.strokeRoundRect(cx0 + 0.5f, cy0 + 0.5f, cw - 1.0f, ch - 1.0f, 16.5f, 1.2f, alphaOf(pal_.warning, 140));
-        if (pending) drawSpinner(c, cx0 + 19.0f, cy0 + ch * 0.5f, 6.0f, 3.2f, animTime_ * 5.0f, pal_.textDim);
+        if (pending) drawSpinner(c, cx0 + 19.0f, cy0 + ch * 0.5f, 6.0f, 3.2f, animTime_ * 5.0f, rgba255(255, 255, 255, 205));
         else drawIcon(c, Icon::Warning, cx0 + 19.0f, cy0 + ch * 0.5f, 16.0f, pal_.warning);
         textVL(c, cx0 + 34.0f, cy0, ch, wts, lbl);
     }

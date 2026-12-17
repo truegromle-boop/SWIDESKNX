@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr int kSectionCount = 5;
+constexpr int kSectionCount = 6;
 
 const char *sectionRu(int s) {
     switch (s) {
@@ -19,6 +19,7 @@ const char *sectionRu(int s) {
     case 2: return "Система";
     case 3: return "Управление";
     case 4: return "О программе";
+    case 5: return "Функции Switch";
     default: return "";
     }
 }
@@ -30,6 +31,7 @@ const char *sectionEn(int s) {
     case 2: return "System";
     case 3: return "Controls";
     case 4: return "About";
+    case 5: return "Switch functions";
     default: return "";
     }
 }
@@ -40,6 +42,7 @@ Icon sectionIcon(int s) {
     case 1: return Icon::Layers;
     case 2: return Icon::Settings;
     case 3: return Icon::Gamepad;
+    case 5: return Icon::Home;
     default: return Icon::Info;
     }
 }
@@ -50,6 +53,7 @@ const char *sectionSubRu(int s) {
     case 1: return "Столы, сетка и поведение интерфейса";
     case 2: return "Консоль, диагностика и восстановление";
     case 3: return "Кнопки и жесты";
+    case 5: return "Системные настройки, обновление, HOME-меню, Album, контроллеры, Mii и профиль";
     default: return "Версия и обслуживание";
     }
 }
@@ -58,8 +62,9 @@ const char *sectionSubEn(int s) {
     switch (s) {
     case 0: return "Theme, accent, wallpaper, language and accessibility";
     case 1: return "Desktops, grid and interface behaviour";
-    case 2: return "Console, diagnostics and recovery";
+    case 2: return "Console, lock screen, diagnostics and recovery";
     case 3: return "Buttons and gestures";
+    case 5: return "System settings, update, HOME menu, Album, controllers, Mii and profile";
     default: return "Version and maintenance";
     }
 }
@@ -372,6 +377,11 @@ void App::drawAboutSection(Canvas &c, float x, float y, float w, float h) {
     drawSettingRows(c, x, y, w, 4);
 }
 
+void App::drawSwitchSection(Canvas &c, float x, float y, float w, float h) {
+    (void)h;
+    drawSettingRows(c, x, y, w, 5);
+}
+
 // ---------------------------------------------------------------------------
 // Controls guide
 // ---------------------------------------------------------------------------
@@ -475,6 +485,7 @@ void App::renderSettings(Canvas &c) {
     case 1: drawDesktopsSection(c, content.x, content.y, content.w, content.h); break;
     case 2: drawSystemSection(c, content.x, content.y, content.w, content.h); break;
     case 3: drawControlsSection(c, content.x, content.y, content.w, content.h); break;
+    case 5: drawSwitchSection(c, content.x, content.y, content.w, content.h); break;
     default: drawAboutSection(c, content.x, content.y, content.w, content.h); break;
     }
 
@@ -482,8 +493,8 @@ void App::renderSettings(Canvas &c) {
     std::vector<HintItem> left, right;
     if (sec != 3) {
         left.push_back({"↑↓", tr("Строка", "Row")});
-        left.push_back({"←→", tr("Значение", "Value")});
-        left.push_back({"A", tr("Изменить", "Change")});
+        if (sec != 5) left.push_back({"←→", tr("Значение", "Value")});
+        left.push_back({"A", sec == 5 ? tr("Открыть", "Open") : tr("Изменить", "Change")});
     }
     right.push_back({"L/R", tr("Раздел", "Section")});
     right.push_back({"B", tr("Назад", "Back")});

@@ -12,6 +12,7 @@
 #include "../source/qlaunch_assets.h"
 #include "../source/update_util.h"
 #include "../source/serial_check.h"
+#include "../source/lock_check.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
@@ -97,6 +98,20 @@ static std::string makeCfg(const std::string &theme, const std::string &accent, 
 
 static std::string readCfgText(const std::string &dir);
 
+static std::string makeLockCfg(const std::string &theme, const std::string &wallpaper, bool withPassword,
+                               const std::string &lang = "ru") {
+    std::string cfg = makeCfg(theme, "auto", lang, 0);
+    cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + wallpaper + "\"");
+    std::string extra = "\"lockScreen\": true,";
+    if (withPassword) {
+        const std::string salt = desknx::lock::makeSalt(1797435727ULL, 42);
+        const std::string hash = desknx::lock::hashPattern(salt, "UDLR");
+        extra += "\"lockSalt\": \"" + salt + "\",\"lockHash\": \"" + hash + "\",\"lockLength\": 4,";
+    }
+    cfg = replaceOnce(cfg, "\"firstRun\": false,", "\"firstRun\": false, " + extra);
+    return cfg;
+}
+
 // ---------------------------------------------------------------------------
 // Session wrapper
 // ---------------------------------------------------------------------------
@@ -168,6 +183,17 @@ struct Session {
         if (!writeBMP(canvas, path)) std::printf("FAILED to write %s\n", path.c_str());
     }
 };
+
+static void openMenuSetupFromSettings(Session &s) {
+    s.tap(926.0f, 38.0f); // top-bar settings gear
+    s.settle(10, 0.02f);
+    s.tap(164.0f, 293.0f); // System section
+    s.settle(10, 0.02f);
+    for (int i = 0; i < 12; ++i) s.press(Btn::Down);
+    s.settle(4, 0.02f);
+    s.press(Btn::Confirm);
+    s.settle(12, 0.02f);
+}
 
 static void logLaunches(const Session &s, const char *label) {
     std::printf("[%s] launchLog entries=%zu\n", label, s.plat.launchLog.size());
@@ -241,6 +267,43 @@ static void scnSelfTest() {
         check(customOk && custom.theme == "switch" && custom.uiScale == 1 && custom.libraryDetails &&
                   custom.font == "F.ttf",
               "config.parses_new_fields");
+    }
+
+    // --- Lock-screen gesture password + credential sanitisation --------------------------------
+    {
+        using namespace desknx::lock;
+        const std::string saltA = makeSalt(1797435727ULL, 1);
+        const std::string hashA = hashPattern(saltA, "UDLR");
+        check(saltA.size() == 32 && isHex(saltA) && saltA == makeSalt(1797435727ULL, 1),
+              "lock.salt_shape_and_determinism");
+        check(hashA.size() == 64 && isHex(hashA) && hashPattern(saltA, "UDLR") == hashA &&
+                  hashPattern(saltA, "UDLL") != hashA,
+              "lock.hash_is_salted");
+        check(verify(saltA, hashA, 4, "UDLR") && !verify(saltA, hashA, 4, "UDLL") &&
+                  !verify(saltA, hashA, 4, "UDL") && !verify(saltA, hashA, 3, "UDLR") &&
+                  !validPatternShape("UDL") && !validPatternShape("UDLRUDLRU") && validPatternShape("UDLRUDLR"),
+              "lock.verify_and_shape");
+        check(!credentialValid("short", hashA, 4) && !credentialValid(saltA, "zz", 4) &&
+                  !credentialValid(saltA, hashA, 9),
+              "lock.rejects_bad_credentials");
+
+        Config lc;
+        std::string err;
+        const std::string lockJson =
+            R"({"version":2,"theme":"aurora","accent":"auto","language":"ru","desktops":[{"name":"D","wallpaper":"aurora","cards":[]}],"lockScreen":true,"lockSalt":")" +
+            saltA + R"(","lockHash":")" + hashA + R"(","lockLength":4})";
+        check(parseConfig(lockJson, lc, err) && lc.lockScreen && lc.lockSalt == saltA && lc.lockHash == hashA &&
+                  lc.lockLength == 4,
+              "config.lock_credentials_parse");
+        Config lc2;
+        check(parseConfig(serializeConfig(lc), lc2, err) && lc2.lockScreen && lc2.lockHash == hashA &&
+                  lc2.lockLength == 4,
+              "config.lock_credentials_roundtrip");
+        Config badLock;
+        check(parseConfig(R"({"version":2,"lockScreen":true,"lockSalt":"bad","lockHash":"bad","lockLength":4,"desktops":[{"name":"D","wallpaper":"aurora","cards":[]}]})",
+                          badLock, err) &&
+                  badLock.lockScreen && badLock.lockSalt.empty() && badLock.lockHash.empty() && badLock.lockLength == 0,
+              "config.sanitizes_invalid_lock_credentials");
     }
 
     // --- Theme contrast across every theme and accent --------------------------------------------
@@ -326,7 +389,7 @@ static void scnSelfTest() {
               "layout.details_drawer_inside");
         const RectF side = ui_layout::setSidebarRect();
         bool sideOk = true;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             const RectF item = ui_layout::setSidebarItemRect(i);
             sideOk = sideOk && item.x >= side.x && item.right() <= side.right() && item.bottom() <= side.bottom();
         }
@@ -2028,13 +2091,13 @@ static void scnDeleteSpec() {
 static void scnMenuSpec() {
     Session s("menuspec", kRichRu);
     s.boot();
-    // Tools is now a 6-card panel; card 5 opens the Homebrew Menu setup screen.
+    // Tools is a 5-card panel; launcher replacement moved to Settings -> System.
     s.press(Btn::Tools);
     s.settle(12, 0.02f);
-    s.shot("menu_00_tools_6cards");
-    for (int i = 0; i < 5; ++i) s.press(Btn::Right);
-    s.press(Btn::Confirm);
-    s.settle(14, 0.02f);
+    s.shot("menu_00_tools_5cards");
+    s.press(Btn::Back);
+    s.settle(6, 0.02f);
+    openMenuSetupFromSettings(s);
     s.shot("menu_01_setup_not_installed");
 
     // Row 0 focused: A opens the confirmation with Cancel focused by default.
@@ -2093,11 +2156,7 @@ static void scnHomeSpec() {
     {
         Session s("homespec", kRichRu);
         s.boot();
-        s.press(Btn::Tools);
-        s.settle(10, 0.02f);
-        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
-        s.press(Btn::Confirm);
-        s.settle(12, 0.02f);
+        openMenuSetupFromSettings(s);
         s.shot("home_00_setup_initial");
 
         // Row 2 (HOME install): default confirm focus is Cancel, so A must not install.
@@ -2127,10 +2186,7 @@ static void scnHomeSpec() {
         s.settle(6, 0.02f);
         s.plat.homeMenuUpToDate = false;
         s.plat.homeMenuInstallFails = true;
-        s.press(Btn::Tools);
-        s.settle(8, 0.02f);
-        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
-        s.press(Btn::Confirm);
+        s.press(Btn::Confirm); // Settings -> System row 12 still focused
         s.settle(10, 0.02f);
         s.press(Btn::Down);
         s.press(Btn::Down);
@@ -2185,12 +2241,8 @@ static void scnHomeSpec() {
         s.plat.homeMenuTargetPresent = true;
         s.boot();
 
-        // Tools -> card 5: host menu setup shows "Return to system launcher" row 3.
-        s.press(Btn::Tools);
-        s.settle(10, 0.02f);
-        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
-        s.press(Btn::Confirm);
-        s.settle(12, 0.02f);
+        // Settings -> System -> Menus & launcher: host menu setup shows "Return to system launcher" row 3.
+        openMenuSetupFromSettings(s);
         for (int i = 0; i < 3; ++i) s.press(Btn::Down);
         s.settle(4, 0.02f);
         s.shot("home_06_setup_host_return_focus");
@@ -2426,6 +2478,244 @@ static void scnSerialSpec() {
     }
 }
 
+static void scnSystemSpec() {
+    {
+        Session s("systemspec", kRichRu);
+        s.boot();
+        s.tap(926.0f, 38.0f); // top-bar settings gear
+        s.settle(12, 0.02f);
+        s.tap(164.0f, 491.0f); // sidebar item 5: Switch functions
+        s.settle(12, 0.02f);
+        s.shot("sys_01_switch_functions");
+        // Row 0: system settings; row 1: system update; row 2: stock HOME menu.
+        s.press(Btn::Confirm);
+        s.settle(5, 0.02f);
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(4, 0.02f);
+        // Row 3: Album, row 4: Controllers, row 5: Mii editor, row 6: User profile.
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        bool gallery = false, pads = false;
+        for (const auto &e : s.plat.launchLog) {
+            if (e == "openGallery") gallery = true;
+            if (e == "openControllersMenu") pads = true;
+        }
+        const bool functionsOk = s.plat.openSystemSettingsCalls == 1 && s.plat.openSystemUpdateCalls == 1 &&
+                                 s.plat.openStockHomeMenuCalls == 1 && s.plat.openMiiCalls == 1 &&
+                                 s.plat.openUserProfileCalls == 1 && gallery && pads &&
+                                 s.plat.lastUserProfileUid == "00000000000000010000000000000001";
+
+        // Settings -> System row 3 also opens the stock system settings path.
+        s.tap(164.0f, 293.0f); // System section
+        s.settle(10, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("sys_02_system_settings_row");
+        s.press(Btn::Confirm);
+        s.settle(5, 0.02f);
+        const bool systemRow = s.plat.openSystemSettingsCalls == 2;
+
+        // Title-override (Application) mode cannot push SAMS requests: honest error dialog.
+        s.plat.stockSettingsResult = StockAppletResult::RequiresAppletMode;
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("sys_03_applet_mode_required");
+        const bool overrideHandled = s.plat.openSystemSettingsCalls == 3;
+        s.press(Btn::Confirm); // close Error overlay
+        s.settle(4, 0.02f);
+        std::printf("[systemspec] functions=%d system_row=%d override_error=%d log=%zu\n", functionsOk ? 1 : 0,
+                    systemRow ? 1 : 0, overrideHandled ? 1 : 0, s.plat.launchLog.size());
+        check(functionsOk && systemRow && overrideHandled, "systemspec.stock_functions_and_override_error");
+    }
+    {
+        Session s("systemspec_host", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.homeMenuInstalled = true;
+        s.plat.homeMenuUpToDate = true;
+        s.plat.homeMenuTargetPresent = true;
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(10, 0.02f);
+        s.tap(164.0f, 293.0f); // System
+        s.settle(10, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("sys_04_host_settings_row");
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("sys_05_host_confirm");
+        s.press(Btn::Confirm); // Cancel is focused by default
+        s.settle(6, 0.02f);
+        const bool cancelProtected = s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0;
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.shot("sys_06_host_returned");
+        bool rebooted = false;
+        for (const auto &l : s.plat.launchLog) rebooted = rebooted || l == "requestReboot";
+        const bool returned = !s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 1 && rebooted;
+        std::printf("[systemspec] host_cancel=%d returned=%d\n", cancelProtected ? 1 : 0, returned ? 1 : 0);
+        check(cancelProtected && returned, "systemspec.host_settings_returns_to_system_launcher");
+    }
+}
+
+static void scnLockSpec() {
+    // Boot lock without a password, wake relock, idle auto-sleep, touch unlock.
+    {
+        Session s("lockspec_boot", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        const bool lockedAtBoot = s.app.isLocked();
+        s.shot("lock_01_aurora_no_password");
+        s.press(Btn::Confirm);
+        s.settle(4, 0.02f);
+        const bool unlockedByA = !s.app.isLocked();
+        s.shot("lock_02_unlocked_desktop");
+        s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleWake;
+        s.frame({}, 0.03f);
+        const bool relockedOnWake = s.app.isLocked();
+        s.settle(430, 0.05f); // >20 s locked: idle auto-sleep request
+        const bool autoSleep = s.plat.sleepCalls >= 1 && s.app.isLocked();
+        s.tap(640.0f, 620.0f); // no password: any tap unlocks
+        s.settle(3, 0.02f);
+        const bool unlockedByTap = !s.app.isLocked();
+        std::printf("[lockspec] boot=%d unlock_a=%d wake=%d auto_sleep=%d unlock_tap=%d\n", lockedAtBoot ? 1 : 0,
+                    unlockedByA ? 1 : 0, relockedOnWake ? 1 : 0, autoSleep ? 1 : 0, unlockedByTap ? 1 : 0);
+        check(lockedAtBoot && unlockedByA && relockedOnWake && autoSleep && unlockedByTap,
+              "lockspec.boot_wake_autosleep_and_unlock");
+    }
+    // Password setup from Settings, salted hash persistence, lock now, wrong/correct, mismatch, wake relock.
+    {
+        Session s("lockspec_pw", kRichRu);
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(8, 0.02f);
+        s.tap(164.0f, 293.0f); // System
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
+        s.settle(3, 0.02f);
+        s.press(Btn::Confirm); // row 9: lock-screen password -> setup Make
+        s.settle(8, 0.02f);
+        const bool setupLocked = s.app.isLocked();
+        s.shot("lock_03_setup_make");
+        s.press(Btn::Up);
+        s.press(Btn::Up);
+        s.press(Btn::Confirm); // 2 presses: too short, stays in setup
+        s.settle(3, 0.02f);
+        const bool tooShortBlocked = s.app.isLocked();
+        s.press(Btn::Down);
+        s.press(Btn::Right);
+        s.shot("lock_04_setup_typed");
+        s.press(Btn::Confirm); // 4 presses -> repeat
+        s.settle(4, 0.02f);
+        s.shot("lock_05_setup_repeat");
+        s.press(Btn::Up);
+        s.press(Btn::Up);
+        s.press(Btn::Down);
+        s.press(Btn::Right); // matches UUDR -> save + return to Settings
+        s.settle(8, 0.02f);
+        const bool savedAndUnlocked = !s.app.isLocked();
+        std::string cfg;
+        {
+            std::ifstream f(s.cfgDir + "/config.json", std::ios::binary);
+            cfg.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        const bool saved = cfg.find("\"lockScreen\": true") != std::string::npos &&
+                           cfg.find("\"lockLength\": 4") != std::string::npos &&
+                           cfg.find("\"lockHash\": \"") != std::string::npos &&
+                           cfg.find("\"lockSalt\": \"") != std::string::npos && cfg.find("UUDR") == std::string::npos;
+        s.shot("lock_06_settings_password_set");
+
+        // Lock now (row 11), wrong sequence, correct sequence.
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.settle(3, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        const bool manualLocked = s.app.isLocked();
+        s.shot("lock_07_password_prompt");
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.press(Btn::Down); // wrong password (UUDR expected)
+        s.settle(4, 0.02f);
+        const bool stillLockedWrong = s.app.isLocked();
+        s.shot("lock_08_wrong_password");
+        s.press(Btn::Back); // clear
+        s.press(Btn::Up);
+        s.press(Btn::Up);
+        s.press(Btn::Down);
+        s.press(Btn::Right);
+        s.settle(5, 0.02f);
+        const bool unlockedCorrect = !s.app.isLocked();
+
+        // Mismatch flow: B cancel when empty returns to Settings.
+        s.press(Btn::Up);
+        s.press(Btn::Up); // row 9 again
+        s.settle(2, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(4, 0.02f);
+        s.press(Btn::Left);
+        s.press(Btn::Left);
+        s.press(Btn::Left);
+        s.press(Btn::Left);
+        s.press(Btn::Confirm);
+        s.press(Btn::Right);
+        s.press(Btn::Right);
+        s.press(Btn::Right);
+        s.press(Btn::Right);
+        s.settle(4, 0.02f);
+        const bool mismatchStaysLocked = s.app.isLocked();
+        s.press(Btn::Back); // empty presses -> cancel setup, back to Settings
+        s.settle(4, 0.02f);
+        const bool cancelReturns = !s.app.isLocked();
+
+        // Wake with password locks again; the same gesture unlocks.
+        s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleWake;
+        s.frame({}, 0.03f);
+        const bool wakeLocks = s.app.isLocked();
+        s.press(Btn::Up);
+        s.press(Btn::Up);
+        s.press(Btn::Down);
+        s.press(Btn::Right);
+        s.settle(4, 0.02f);
+        const bool wakeUnlocked = !s.app.isLocked();
+        std::printf("[lockspec] setup=%d too_short=%d saved=%d manual=%d wrong=%d correct=%d mismatch=%d cancel=%d "
+                    "wake=%d wake_unlock=%d\n",
+                    setupLocked ? 1 : 0, tooShortBlocked ? 1 : 0, saved ? 1 : 0, manualLocked ? 1 : 0,
+                    stillLockedWrong ? 1 : 0, unlockedCorrect ? 1 : 0, mismatchStaysLocked ? 1 : 0,
+                    cancelReturns ? 1 : 0, wakeLocks ? 1 : 0, wakeUnlocked ? 1 : 0);
+        check(setupLocked && tooShortBlocked && saved && savedAndUnlocked && manualLocked && stillLockedWrong &&
+                  unlockedCorrect && mismatchStaysLocked && cancelReturns && wakeLocks && wakeUnlocked,
+              "lockspec.password_setup_lock_wrong_correct_and_wake");
+    }
+    // One themed lock screen for every chrome family (password set so pips/keys show).
+    struct ThemeCase { const char *id; const char *wp; const char *lang; };
+    static const ThemeCase cases[] = {{"aurora", "aurora", "ru"}, {"socoma", "socoma", "ru"},
+                                      {"win98", "win98", "ru"},   {"macos", "macos", "en"},
+                                      {"psp", "psp", "ru"},       {"switch", "switch", "ru"},
+                                      {"vita", "vita", "ru"}};
+    for (const ThemeCase &tc : cases) {
+        Session s(std::string("lock_theme_") + tc.id, makeLockCfg(tc.id, tc.wp, true, tc.lang));
+        s.boot();
+        s.press(Btn::Up); // one pip filled, not enough to submit
+        s.frame({}, 0.02f);
+        s.shot(std::string("lock_theme_") + tc.id);
+        check(s.app.isLocked(), std::string("lockspec.theme_") + tc.id + "_renders_locked");
+    }
+}
+
 static void scnLifecycle() {
     Session s("lifecycle", kRichRu);
     s.boot();
@@ -2601,8 +2891,10 @@ int main(int argc, char **argv) {
     if (want("deletespec")) scnDeleteSpec();
     if (want("menuspec")) scnMenuSpec();
 if (want("homespec")) scnHomeSpec();
-if (want("upspec")) scnUpdateSpec();
-if (want("serialspec")) scnSerialSpec();
+    if (want("upspec")) scnUpdateSpec();
+    if (want("serialspec")) scnSerialSpec();
+    if (want("systemspec")) scnSystemSpec();
+    if (want("lockspec")) scnLockSpec();
     if (want("lifecycle")) scnLifecycle();
     if (want("stress")) scnStress();
     if (want("parallax")) scnParallax();

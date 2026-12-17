@@ -200,6 +200,51 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.3** fixes the HOME-menu black screen, adds stock Switch functions, a themed lock screen and audit fixes:
+  - **HOME-menu black-screen fix:** after reboot Atmosphère may consider qlaunch
+    already focused and never deliver `AppletMessage_ChangeIntoForeground`.
+    DeskNX previously waited for that message before rendering (`qlForeground_`
+    stayed false), so the screen stayed black. Host mode now seeds and syncs
+    the foreground gate from `appletGetFocusState()` on startup, after
+    foreground requests and in the host poll, so the first frame is rendered
+    and presented again. Wake/sleep also syncs the gate and reports the new
+    `LifecycleWake` event.
+  - **Stock Switch functions:** Settings → System has a new **«Системные
+    настройки Switch» / “Switch system settings”** row, and a new **«Функции
+    Switch» / “Switch functions”** settings section adds stock Switch System
+    Settings, System Update, the stock HOME menu, Album, Controllers, the Mii
+    editor and the selected user's profile page. On retail Switch System
+    Settings and System Update are built into stock `qlaunch` (the standalone
+    `set` applet is not present on retail): in applet mode DeskNX sends SAMS
+    request `0x0b` (opens the system settings screen / System Update) or
+    `0x02` (returns to the stock HOME menu); in HOME-menu host mode it explains
+    the limitation and offers to disable autostart and reboot into the system
+    launcher; title-override (Application) mode explains that applet mode is
+    required.
+  - **Menus & launcher moved to Settings:** the sixth Tools card was removed;
+    installing/updating/removing `hbmenu.nro` and the HOME-menu package now
+    lives in **Settings → System → «Меню и лаунчер» / “Menus & launcher”**.
+    Tools now contains five cards (Power, Arrange, Add Widgets, Quick
+    Settings, Diagnostics).
+  - **Themed lock screen:** optional lock on boot, after wake and from Settings
+    (**Экран блокировки**, **Пароль экрана блокировки**, **Сбросить пароль**,
+    **Заблокировать сейчас**). Without a password A or a tap unlocks; an
+    optional password is a 4–8 press D-pad gesture stored only as a salted
+    SHA-256 digest (`lockSalt`/`lockHash`/`lockLength` in config, never the
+    presses). Wrong entries shake/flag, setup asks for the gesture twice, the
+    locked screen requests sleep after 20 s idle, and boot/wake relock when the
+    option is on. Each theme chrome has its own original sign-in layout
+    (Glass card, SOCOMA frosted card, classic Win98 dialog, macOS login,
+    PSP panel, Switch flat card, PS Vita glass card) showing clock/date,
+    battery and the selected profile avatar/initial.
+  - **Audit fixes:** stale Settings row counts made the lower System rows
+    (Component status, Reset settings) and About's Exit / Return to system
+    launcher row unreachable by controller navigation; counts now match the
+    actual row lists. Wake detection for the lock screen works in both host
+    (`applet-message 26`) and NRO mode (multi-second poll gap). New host
+    scenarios `systemspec` and `lockspec` plus `lock.*` self-tests cover the
+    stock function paths, host return confirmation, lock setup/unlock/wrong
+    password/mismatch/wake/auto-sleep and every themed layout.
 - **1.8.2** adds in-app updates and a console serial (PRODINFO) check:
   - **Update from GitHub (Settings → System / About):** the new **«Обновление из
     GitHub» / “Update from GitHub”** row opens an updater screen that queries the
@@ -233,8 +278,9 @@ controls, atomic config persistence, and honest error/unavailable states.
     `serialspec` covers normal/masked, blanked and invalid serial states in the
     Settings row, Diagnostics panel and saved report.
 - **1.8.1** adds the optional **HOME-menu (qlaunch) replacement package**:
-  - **DeskNX as the HOME menu:** Tools → **Меню и лаунчер / Menus & launcher**
-    now also installs, updates and removes the Atmosphère ExeFS override
+  - **DeskNX as the HOME menu:** **Меню и лаунчер / Menus & launcher** (since
+    1.8.3 in Settings → System; previously a Tools card) installs, updates and
+    removes the Atmosphère ExeFS override
     `atmosphere/contents/0100000000001000/exefs.nsp` from
     `sdmc:/switch/de/desknx_qlaunch.nsp` (built by `make -f Makefile.qlaunch`).
     Installation also copies the bundled fonts and a patched hbloader helper to
@@ -272,8 +318,9 @@ controls, atomic config persistence, and honest error/unavailable states.
     CI builds and uploads `desknx_qlaunch.nsp` alongside `desknx.nro`.
 - **1.8.0** is the first platform-quality step of Stage 2 and adds the
   "DeskNX as the menu" integration:
-  - **Homebrew Menu (hbmenu) integration:** Tools now has a sixth card
-    **Меню Homebrew / Homebrew Menu** that inspects `sdmc:/hbmenu.nro`,
+  - **Homebrew Menu (hbmenu) integration:** the **Меню и лаунчер / Menus &
+    launcher** screen (Settings → System since 1.8.3, initially a Tools card)
+    inspects `sdmc:/hbmenu.nro`,
     installs or updates DeskNX there (the previous file is preserved once as
     `hbmenu.nro.bak` and later updates never overwrite that backup) and can
     restore it. After installation, holding **R** while starting any game makes
@@ -450,30 +497,34 @@ controls, atomic config persistence, and honest error/unavailable states.
   is refused in the current mode, a toast explains it.
 - **Dock and Tools menu (L3 or dock “Tools”).** The bottom dock has four tabs:
   Desktop, Library, Desktops and Tools (Settings lives only in the top bar).
-  Tools contains six cards: Power (Reboot, Shutdown, Exit; as the HOME-menu host
-  it instead offers Sleep, Reboot, Shutdown and «Вернуться в системный
+  Tools contains five cards: Power (Reboot, Shutdown, Exit; as the HOME-menu
+  host it instead offers Sleep, Reboot, Shutdown and «Вернуться в системный
   лаунчер» — sleep is omitted in NRO mode because an NRO cannot hold it, use
   the Power button), Arrange / Edit, Add Widgets, Quick Settings (theme,
-  wallpaper, animations, Reduced Motion, desktop manager, full Settings),
-  Runtime Diagnostics and **Меню и лаунчер / Menus & launcher** (install/update
-  DeskNX as `sdmc:/hbmenu.nro` or as the HOME-menu `qlaunch` override, and
-  restore the previous ones; see below).
+  wallpaper, animations, Reduced Motion, desktop manager, full Settings) and
+  Runtime Diagnostics. Installing/updating DeskNX as `sdmc:/hbmenu.nro` or as
+  the HOME-menu `qlaunch` override lives in **Settings → System → Меню и
+  лаунчер** (see below).
 - **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
   Motion, Desktop manager entry and a shortcut to full Settings; every change
   applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
   switches are not available to apps, so no fake toggles are shown — a note
-  points to the console System Settings instead.
+  points to Settings → «Функции Switch».
 - **Settings.** Compact sidebar list + wide content panel (10 rows visible
   without scrolling, no permanent description box). Sections: Appearance
   (theme, theme-scoped accent, wallpaper, gallery picker, language, animations,
   Reduced Motion, live wallpaper (glow & parallax), 24-hour clock, interface
   font, UI scale Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
   desktops, anchored context panels, bottom key hints, fixed 6×3 grid),
-  System (console/firmware/serial-number check, memory/SD, SteamGridDB key,
-  **Update from GitHub**, Diagnostics, component summary, reset all settings),
-  Controls guide and About (version + build id, repository, **Update from
-  GitHub**, reset appearance, Exit / Return to system launcher). Lists longer
-  than ten rows snap-scroll and keep the focused row visible.
+  System (console/firmware/serial-number check, **Switch system settings**,
+  **lock screen** toggle / gesture password / lock now, **Menus & launcher**,
+  memory/SD, SteamGridDB key, **Update from GitHub**, Diagnostics, component
+  summary, reset all settings), Controls guide, **Функции Switch / Switch
+  functions** (stock System Settings, System Update, stock HOME menu, Album,
+  Controllers, Mii editor, user profile) and About (version + build id,
+  repository, **Update from GitHub**, reset appearance, Exit / Return to
+  system launcher). Lists longer than ten rows snap-scroll and keep the
+  focused row visible.
 - **Runtime Diagnostics.** Two-column live view: build (version + git id),
   renderer, FPS with frame-work avg/p95/max and slow-frame counter, library and
   scan counters, process memory, SD space, network, controllers, firmware,
@@ -658,8 +709,8 @@ for `0100000000001000` (`qlaunch`). This is a separate package; the NRO plays th
 role of the Homebrew launcher (`hbmenu.nro`) while the NSP is the HOME menu.
 
 1. Copy both `desknx.nro` and `desknx_qlaunch.nsp` to `sdmc:/switch/de/`.
-2. Open DeskNX (from hbmenu or as hbmenu), go to **Tools → Меню и лаунчер** and
-   choose **Install DeskNX as the HOME menu**. Read the warning and confirm
+2. Open DeskNX (from hbmenu or as hbmenu), go to **Settings → System → Меню и
+   лаунчер** and choose **Install DeskNX as the HOME menu**. Read the warning and confirm
    (Cancel is focused by default).
    - `desknx_qlaunch.nsp` is copied to
      `sdmc:/atmosphere/contents/0100000000001000/exefs.nsp`; an existing foreign
@@ -678,8 +729,8 @@ role of the Homebrew launcher (`hbmenu.nro`) while the NSP is the HOME menu.
    removed when the applet exits, so the system Album is not replaced. Homebrew
    runs in **applet mode** (no full-RAM application mode yet).
 5. To update, copy the new `desknx.nro` and `desknx_qlaunch.nsp` to
-   `sdmc:/switch/de/`, open **Tools → Меню и лаунчер**, choose **Update the
-   DeskNX HOME menu** and reboot.
+   `sdmc:/switch/de/`, open **Settings → System → Меню и лаунчер**, choose
+   **Update the DeskNX HOME menu** and reboot.
 6. **Return to the system launcher:** while running as the HOME menu, Power →
    **«Вернуться в системный лаунчер» / “Return to system launcher”** (also on
    the menu setup screen and Settings → About) disables DeskNX from qlaunch
@@ -699,10 +750,13 @@ system launcher to boot.
 **Honest limits and risks:** this is an Atmosphère override, not a Nintendo
 signed HOME menu. Playing online with a modified HOME menu carries CFW/ban
 risk. Homebrew runs in applet mode; system applets such as Album, controllers
-and keyboard remain Nintendo's own applets. The HOME-menu host was verified by
-host tests and the Switch build; real-console smoke testing (game
-launch/resume, Homebrew chain-load, sleep/wake, return to system launcher) is
-still required on the user's console.
+and keyboard remain Nintendo's own applets. The 1.8.2 host build could stay on
+a black screen after boot because it waited for a foreground message AM does
+not send when qlaunch is already focused; 1.8.3 syncs the foreground gate from
+`appletGetFocusState()` on startup/requests/poll (verified by code review and
+host tests, still needs a real-console smoke test of game launch/resume,
+Homebrew chain-load, sleep/wake, return to system launcher and the lock
+screen).
 
 Runtime paths and notes:
 
@@ -761,7 +815,9 @@ hbmenu install/restore/cancel/error (`menuspec`), HOME-menu
 install/update/remove/error, host-mode Sleep/return-to-system-launcher
 (`homespec`), GitHub update check/install/error/retry/cancel (`upspec`),
 console serial ok/blanked/invalid in settings, Diagnostics and report
-(`serialspec`), resume/dock input safety
+(`serialspec`), stock Switch function hub / SAMS results / host return
+confirmation (`systemspec`), lock screen setup/password/wrong/mismatch/wake/
+auto-sleep and all seven themed layouts (`lockspec`), resume/dock input safety
 (`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
 focus, touch drag/swipe, cross-desktop drag (touch + controller), wallpapers
 (album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
@@ -783,6 +839,8 @@ the device smoke-test checklist.
 - `source/github_updater.{h,cpp}` - libcurl HTTPS client for GitHub release checks and asset downloads
 - `source/update_ui.cpp` - updater overlay and settings status text
 - `source/serial_check.h` - console serial (PRODINFO/cal0) blanking classification
+- `source/lock_check.h` - pure lock-screen D-pad gesture hashing/verification helpers
+- `source/lock_ui.cpp` - themed lock screen rendering and lock input/password setup
 - `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
   (4 columns), details drawer, settings panels; draw and hit-test code read the
   same values instead of duplicating coordinates
@@ -824,7 +882,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.2) are exercised by the host harness/CI and
+  newer releases (up to 1.8.3) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode, onboarding, and the new
@@ -861,8 +919,11 @@ the device smoke-test checklist.
 - **Serial-number check** reports what `setsysGetSerialNumber` (PRODINFO/cal0)
   exposes: normal serials are masked (`XAW…452`), blanked PRODINFO
   (`XAW00000000000`, all-zeroes or empty) is flagged, and malformed/check-digit
-  failures are marked invalid. It is a status check, not a NAND/PRODINFO
-  diagnostic tool, and cannot restore a wiped serial.
+  failures are marked invalid. It is a read-only status check; it never writes
+  or deletes PRODINFO/cal0 and cannot restore a wiped serial. Runtime hiding of
+  the serial is configured in the CFW (`exosphere.ini`
+  `blank_prodinfo_emummc`/`blank_prodinfo_sysmmc`, or hekate's `cal0blank`,
+  which overrides `exosphere.ini` when present).
 - SteamGridDB artwork requires a user-supplied API key and network access;
   DeskNX does not scrape metadata or download covers automatically.
 - The library scan is incremental and cached, but the very first scan of a

@@ -132,6 +132,7 @@ bool App::init() {
     saveConfig();
     LOG_INFO("app: starting initial library scan");
     startScan(false);
+    if (config_.lockScreen) lockNow("boot");
     dirty_ = true;
     LOG_INFO("app: init done items=%zu visible=%zu", items_.size(), visible_.size());
     return true;
@@ -1366,6 +1367,10 @@ void App::navigate(uint32_t p) {
 void App::handleAction(const std::string &action) {
     if (action.empty() || action == "swallow" || action == "noop" || action == "menu:disabled") return;
     if (action == "sgdb:none") return;
+    if (startsWith(action, "lock:")) {
+        handleLockAction(action.substr(5));
+        return;
+    }
     if (startsWith(action, "onboarding:")) {
         if (action == "onboarding:panel") return;
         if (action == "onboarding:lang") onboardingChange(0, 1);
@@ -1425,7 +1430,7 @@ void App::handleAction(const std::string &action) {
             return;
         } else if (startsWith(action, "tools:card:")) {
             int idx = 0;
-            if (parseIntStrict(action.substr(11), idx) && idx >= 0 && idx < 8) {
+            if (parseIntStrict(action.substr(11), idx) && idx >= 0 && idx < 5) {
                 toolsFocus_ = idx;
                 activateToolCard(idx);
             }
@@ -1780,7 +1785,7 @@ void App::handleAction(const std::string &action) {
     if (startsWith(action, "set:")) {
         int v = 0;
         if (stripInt(action, "set:section:", v)) {
-            settingsSection_ = std::clamp(v, 0, 4);
+            settingsSection_ = std::clamp(v, 0, 5);
             settingsRow_ = 0;
             settingsTopRow_ = 0;
             settingsScroll_ = 0.0f;
@@ -2060,8 +2065,10 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
     const bool focusGained = (events & LifecycleFocusGained) != 0;
     const bool docked = (events & LifecycleDocked) != 0;
     const bool handheld = (events & LifecycleHandheld) != 0;
+    const bool woke = (events & LifecycleWake) != 0;
     if (focusLost) LOG_INFO("app: lifecycle focus lost");
     if (focusGained) LOG_INFO("app: lifecycle resumed");
+    if (woke) LOG_INFO("app: lifecycle wake");
     if (docked) LOG_INFO("app: lifecycle mode=docked");
     if (handheld) LOG_INFO("app: lifecycle mode=handheld");
     if (events & LifecyclePerformanceChanged) LOG_INFO("app: lifecycle performance mode changed");
@@ -2093,6 +2100,7 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
         swallowInput = true;
         dirty_ = true;
     }
+    if (woke && config_.lockScreen && !locked_) lockNow("wake");
     if (focusLost) dirty_ = true;
 }
 
@@ -2192,7 +2200,9 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
     updateCardMorphs(dt);
 
-    if (launching_) {
+    if (locked_) {
+        updateLock(dt, input, swallowInput);
+    } else if (launching_) {
         launchElapsed_ += dt;
         dirty_ = true;
         prevHeld_ = input.held;

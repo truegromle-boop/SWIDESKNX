@@ -140,8 +140,8 @@ void App::drawToolsOverlay(Canvas &c) {
     textVL(c, headX, py + 12.0f, 30.0f, ts, tr("Инструменты", "Tools"));
     TextStyle sub{FontWeight::Regular, 12.4f, pal_.textDim};
     textVL(c, headX, py + 40.0f, 20.0f, sub,
-           tr("Питание, компоновка, виджеты, настройки, диагностика и меню.",
-              "Power, arrange, widgets, quick settings, diagnostics and the menu."));
+           tr("Питание, компоновка, виджеты, быстрые настройки и диагностика.",
+              "Power, arrange, widgets, quick settings and diagnostics."));
     c.fillRect(px + 26.0f, py + 66.0f, pw - 52.0f, 1.0f, alphaOf(pal_.text, 24));
 
     struct ToolDef {
@@ -151,7 +151,7 @@ void App::drawToolsOverlay(Canvas &c) {
         const char *descRu;
         const char *descEn;
     };
-    static const ToolDef defs[6] = {
+    static const ToolDef defs[5] = {
         {Icon::Warning, "Питание", "Power",
          "Перезагрузка, выключение и выход из DeskNX.", "Reboot, shut down or exit DeskNX."},
         {Icon::Move, "Компоновка", "Arrange",
@@ -162,17 +162,14 @@ void App::drawToolsOverlay(Canvas &c) {
          "Тема, анимации, Reduced Motion и обои.", "Theme, animations, Reduced Motion and wallpaper."},
         {Icon::Info, "Диагностика", "Diagnostics",
          "Кадры, память, сеть, кэш и состояние компонентов.", "Frames, memory, network, cache and components."},
-        {Icon::Home, "Меню и лаунчер", "Menus & launcher",
-         "DeskNX вместо hbmenu и HOME-меню: установка и возврат.",
-         "Make DeskNX the hbmenu or HOME menu, or restore them."},
     };
 
     const float contentY = py + 78.0f;
     const float gap = 12.0f;
-    const float cw = (pw - 48.0f - gap * 5.0f) / 6.0f;
+    const float cw = (pw - 48.0f - gap * 4.0f) / 5.0f;
     const float ch = 128.0f;
     const float fp = focusPhase();
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const float cx = px + 24.0f + static_cast<float>(i) * (cw + gap);
         const float cy = contentY;
         const bool focused = (i == toolsFocus_);
@@ -306,8 +303,8 @@ void App::drawQuickSettingsOverlay(Canvas &c) {
     }
     TextStyle note{FontWeight::Regular, 11.2f, pal_.textFaint};
     text_.drawEllipsized(c, px + 30.0f, py + 497.0f, pw - 60.0f, note,
-                         tr("Системные переключатели (Wi-Fi/Bluetooth) недоступны приложению и управляются в настройках консоли.",
-                            "System switches (Wi-Fi/Bluetooth) are not available to apps; use the console System Settings."));
+                         tr("Системные переключатели (Wi-Fi/Bluetooth) недоступны приложению: Settings → «Функции Switch».",
+                            "System switches (Wi-Fi/Bluetooth) are not available to apps: Settings → “Switch functions”."));
 
     float hx = px + 30.0f;
     const float hy = py + ph - 46.0f;
@@ -883,6 +880,8 @@ std::string App::buildDiagnosticsReport() const {
     else if (sysInfo_.serialStatus == desknx::serial::Status::Blanked) serialState = "blanked";
     else if (sysInfo_.serialStatus == desknx::serial::Status::Invalid) serialState = "invalid";
     out += std::string("serial_status=") + serialState + " serial_masked=" + sysInfo_.serialDisplay + "\n";
+    out += std::string("lock_screen=") + (config_.lockScreen ? "on" : "off") +
+           " lock_password=" + (lockPasswordSet() ? "set" : "unset") + "\n";
     if (sysInfo_.memoryKnown) {
         std::snprintf(buf, sizeof(buf), "memory_used=%llu memory_total=%llu\n",
                       static_cast<unsigned long long>(sysInfo_.memUsed), static_cast<unsigned long long>(sysInfo_.memTotal));

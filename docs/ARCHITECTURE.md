@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.2)
+# DeskNX — архитектура (v1.8.3)
 
-Документ описывает фактическое устройство проекта после релиза 1.8.2 и честно
+Документ описывает фактическое устройство проекта после релиза 1.8.3 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -71,6 +71,10 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    положения), сбрасывает touch-жесты и проглатывает один кадр ввода, запоминая
    удерживаемые кнопки в `prevHeld_`, чтобы «залипшая» A/B не запустила плитку
    на первом видимом кадре. Логи: `app: lifecycle resumed`, `mode=docked/handheld`.
+   **Wake (1.8.3):** добавлен `LifecycleWake` — в host-режиме он приходит с
+   сообщением 26 (и при пробуждении из сна через HOME), в NRO-режиме — при
+   паузе между кадрами ≥3 с (сон/возврат из другого приложения). Если включён
+   `config.lockScreen`, `App::applyLifecycle` сразу вызывает `lockNow("wake")`.
 5. **Выход.** `App::shutdown()`: пометка здорового запуска, отмена SGDB, сброс
    несохранённого конфига, `platform_.shutdown()` (отмена/join воркера, затем
    `curl_global_cleanup`, `socketExit`, выход из сервисов).
@@ -192,24 +196,26 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   Details, `Back` закрывает шторку, `Left` возвращает к сетке. Карточки macOS —
   светлые матовые с тёмным текстом; остальные тёмные темы — тёмные, Win98 —
   классические серые.
-- **Настройки:** компактный сайдбар-список (5 разделов), основная панель 10×45 px
-  строк без постоянного блока описания; строки: 10 у «Оформления» (включая
-  шрифт и масштаб UI на 11-й строке — доступна скроллом), 11 у «Стола», 11 у
-  «Системы», гайд «Управление», 5 у «О программе». Контролы рисуются по
-  `cy`, поэтому масштаб текста 1.15 не ломает строки.
-- **Tools/Profiles/Diagnostics:** Tools — компактная панель 1100×256 с шестью
-  карточками без бейджей «Доступно» (Power, Arrange, Add Widgets, Quick
-  Settings, Diagnostics, Homebrew Menu); Profiles — высота по числу строк (2
-  профиля → 316 px); Diagnostics — 1060×564, две колонки (система/кадры и
-  кэш/конфиг), кнопки «Очистить кэш», «Сохранить отчёт», «Закрыть» (фокус по
-  умолчанию — «Закрыть», чтобы A/B закрывали, ←→ выбирают).
+- **Настройки (1.8.3):** компактный сайдбар-список (6 разделов: Оформление 11
+  строк, Рабочие столы 11, Система 19, Управление — гайд, О программе 6,
+  Функции Switch 7), основная панель 10×45 px строк без постоянного блока
+  описания. Исправлены устаревшие `settingsRowCount()` (ранее нижние строки
+  «Системы» и строка Exit/Return в «О программе» были недоступны навигацией).
+  Контролы рисуются по `cy`, поэтому масштаб текста 1.15 не ломает строки.
+- **Tools/Profiles/Diagnostics (1.8.3):** Tools — компактная панель 1100×256 с
+  пятью карточками без бейджей «Доступно» (Power, Arrange, Add Widgets, Quick
+  Settings, Diagnostics); «Меню и лаунчер» перенесено в Settings → System →
+  «Меню и лаунчер». Profiles — высота по числу строк (2 профиля → 316 px);
+  Diagnostics — 1060×600, две колонки (система/кадры и кэш/конфиг), кнопки
+  «Очистить кэш», «Сохранить отчёт», «Закрыть».
 - **Удаление из библиотеки:** контекстное меню `LibItemMenu` содержит
   «Удалить с консоли…» (`ConfirmAction::DeleteLibraryItem`). Игры удаляются
   через `nsDeleteApplicationCompletely`, homebrew — `remove()` по валидному
   пути `sdmc:/switch/*.nro`; конфиг/карточки очищаются, кэши обложки/иконки и
   запись game-cache удаляются best-effort. Ошибки показываются тостом с кодом.
-- **DeskNX как меню (1.8.0–1.8.1):** шестая карточка Tools («Меню и лаунчер»)
-  открывает `Overlay::MenuSetup` (`drawMenuSetupOverlay`): экран показывает
+- **DeskNX как меню (1.8.0–1.8.3):** строка Settings → System → «Меню и
+  лаунчер» (до 1.8.3 — шестая карточка Tools; перенесена по замечанию
+  пользователя) открывает `Overlay::MenuSetup` (`drawMenuSetupOverlay`): экран показывает
   состояние `sdmc:/hbmenu.nro` и
   `atmosphere/contents/0100000000001000/exefs.nsp` (DeskNX актуален / есть
   обновление / другой файл / файла нет), источники
@@ -239,7 +245,14 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   (Applet, applet pool, filesystem `*`, service `*`), упакованный в
   `desknx_qlaunch.nsp`. `desknxRunUi()` в host-режиме вместо `appletMainLoop()`
   вызывает `platform_->menuHostPoll()`/`menuHostWaitBackground()` и рисует кадры
-  только при `menuHostShouldRender()`. `SwitchPlatform` в host-режиме:
+  только при `menuHostShouldRender()`. **Исправление чёрного экрана (1.8.3):**
+  при старте qlaunch уже может быть в фокусе, и AM не присылает
+  `ChangeIntoForeground` — раньше `qlForeground_` навсегда оставался `false`
+  и кадры не рисовались. Теперь `qlInitHost()` синхронизирует
+  `qlForeground_` с `appletGetFocusState() == InFocus`, `qlRequestForeground()`
+  повторяет синхронизацию после успешного запроса, а `menuHostPoll()` — когда
+  нет активной игры/апплета; пробуждение (msg 26) и Home-из-сна также
+  выставляют `LifecycleWake`. `SwitchPlatform` в host-режиме:
   обрабатывает applet-сообщения (1/2 foreground, 20 HOME, 22/27/28/29/32 сон,
   26 пробуждение, 4 игнор выхода), SAMS general channel (2 Home, 3 Sleep,
   5 Shutdown, 6 Reboot), `appletPopLaunchRequestedApplication`;
@@ -296,6 +309,36 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   сравниваются в `refreshSystem()`, показываются строкой «Серийный номер» в
   Settings → System (warning-цвет для Blanked/Invalid) и строкой в Diagnostics
   (`drawKeyValue`) и в `diagnostics.txt` (`serial_status=... serial_masked=...`).
+- **Функции Switch и системные настройки (1.8.3):** на retail Switch 1
+  системные настройки и обновление встроены в qlaunch (`set` 010000000000100E
+  на retail отсутствует), поэтому запустить их отдельным апплетом нельзя.
+  `Platform` получил `StockAppletResult openSystemSettings/openSystemUpdate/
+  openStockHomeMenu`, `openMiiEditor` (`miiLaShowMiiEdit`) и
+  `openUserProfile` (`friendsLaShowMyProfile{,ForHomeMenu}`). В режиме
+  апплета `SwitchPlatform` отправляет SAMS `0x0b`
+  (`libappletRequestJumpToSystemUpdate` — экран настроек/обновления) и `0x02`
+  (`libappletRequestHomeMenu`); в host-режиме возвращает `HomeMenuHost`, в
+  title override — `RequiresAppletMode`; `App::handleStockResult` показывает
+  ошибку/подтверждение возврата в системный лаунчер. Settings → System:
+  строка «Системные настройки Switch»; раздел «Функции Switch»: системные
+  настройки, обновление, системное HOME-меню, Альбом, Контроллеры,
+  Mii-редактор, профиль пользователя.
+- **Экран блокировки (1.8.3):** `source/lock_check.h` (чистые проверки
+  формы 4–8 нажатий `UDLR`, соль `makeSalt`, `hashPattern` = SHA-256 от
+  `salt:desknx-lock:<presses>`, `verify`) и `source/lock_ui.cpp`. Состояние в
+  `App`: `locked_`, `lockSetup_`, `lockMode_` (Unlock/Make/Again), ввод,
+  анимация/ошибка/ idle. Пароль хранится в конфиге только как
+  `lockSalt/lockHash/lockLength`; `sanitizeConfig` сбрасывает повреждённые
+  данные. Блокировка: при старте (`config.lockScreen`), по `LifecycleWake`,
+  вручную из Settings; без пароля A/тап снимает, с паролем ввод сравнивается
+  автоматически по достижении длины, ошибка — тряска/красный текст, ввод
+  пароля дважды (Make → Again), совпадение сохраняет соль/хеш и возвращает в
+  Settings → System. Через 20 с без ввода — `requestSleep()` (в host-режиме
+  реально усыпляет, в NRO недоступно). Отрисовка `drawLockScreen` имеет
+  отдельные оригинальные макеты для Glass, SOCOMA, Win98, macOS, PSP,
+  SwitchHome и Vita (часы/дата/батарея/аватар профиля, подсказки, тач-стрелки
+  и кликабельные подсказки A/B). В Diagnostics отчёт добавлены
+  `lock_screen=on|off` и `lock_password=set|unset`.
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -313,7 +356,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.2`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.3`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -325,10 +368,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
-  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `update.*`, `serial.*`); сценарии
-  `menuspec`, `homespec`, `upspec`, `serialspec`, `lifecycle`, `stress`
-  покрывают hbmenu/HOME-меню интеграцию, GitHub-обновление, статус
-  серийного номера, события возврата/дока и лимиты библиотеки; код возврата
+  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `update.*`, `serial.*`, `lock.*`);
+  сценарии `menuspec`, `homespec`, `upspec`, `serialspec`, `systemspec`,
+  `lockspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню интеграцию,
+  GitHub-обновление, статус серийного номера, функции Switch, экран
+  блокировки, события возврата/дока и лимиты библиотеки; код возврата
   ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/

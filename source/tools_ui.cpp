@@ -5,8 +5,7 @@
 
 namespace {
 
-constexpr int kToolCount = 6;
-constexpr int kToolCols = 6;
+constexpr int kToolCount = 5;
 
 } // namespace
 
@@ -66,9 +65,6 @@ void App::activateToolCard(int index) {
         return;
     case 4: // Runtime Diagnostics
         openDiagnostics();
-        return;
-    case 5: // Homebrew Menu (hbmenu.nro) integration
-        openMenuSetup();
         return;
     default:
         return;

@@ -31,6 +31,7 @@ const char *settingSectionName(int section, bool ru) {
     case 2: return ru ? "Система" : "System";
     case 3: return ru ? "Управление" : "Controls";
     case 4: return ru ? "О программе" : "About";
+    case 5: return ru ? "Функции Switch" : "Switch functions";
     default: return "";
     }
 }
@@ -938,6 +939,14 @@ void App::drawToast(Canvas &c) {
 void App::render(Canvas &canvas) {
     const bool trace = renderTrace_;
     hits_.clear();
+    if (locked_) {
+        drawLockScreen(canvas);
+        if (trace) {
+            LOG_INFO("render: lock screen complete hits=%zu", hits_.size());
+            renderTrace_ = false;
+        }
+        return;
+    }
     if (screen_ == Screen::Desktop) {
         renderDesktop(canvas); // handles cached background + cards
     } else {

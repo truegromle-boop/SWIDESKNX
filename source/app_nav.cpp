@@ -1113,9 +1113,10 @@ int App::settingsRowCount() const {
     switch (settingsSection_) {
     case 0: return 11;
     case 1: return 11;
-    case 2: return 11;
+    case 2: return 19;
     case 3: return 0;
-    case 4: return 5;
+    case 4: return 6;
+    case 5: return 7;
     default: return 0;
     }
 }
@@ -1225,6 +1226,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Action, tr("Обновление из GitHub", "Update from GitHub"), updateSettingValue(), true,
                         tr("Проверить последний релиз DeskNX на GitHub и установить desknx.nro и desknx_qlaunch.nsp. Нужна сеть; при ошибке текущая версия остаётся на месте.",
                            "Check the latest DeskNX release on GitHub and install desknx.nro and desknx_qlaunch.nsp. Requires network access; on failure the current version stays intact.")});
+        rows.push_back({SettingRow::Action, tr("Системные настройки Switch", "Switch system settings"),
+                        platform_.isHomeMenuHost() ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
+                        tr("На retail Switch системные настройки встроены в HOME-меню, а не в отдельный апплет. В режиме апплета откроется системный экран настроек (раздел «Обновление системы»); в режиме HOME-меню DeskNX предложит вернуться в системный лаунчер.",
+                           "On retail Switch System Settings are built into the HOME menu, not a separate applet. In applet mode this opens the system settings screen (System Update section); in HOME-menu mode DeskNX offers to return to the system launcher.")});
         std::string fw = tr("Недоступно", "Unavailable");
         if (sysInfo_.firmwareKnown) fw = "Atmosphère " + sysInfo_.firmware;
         rows.push_back({SettingRow::Info, tr("Прошивка", "Firmware"), fw, true,
@@ -1244,6 +1249,25 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         tr("Проверка PRODINFO (cal0): «Затёрт» — серийный номер пуст или XAW00000000000 (Atmosphère blank_prodinfo / Incognito). С затёртым PRODINFO возможны сбои сети и онлайн-сервисов.",
                            "PRODINFO (cal0) check: “Blanked” means the serial number is empty or XAW00000000000 (Atmosphère blank_prodinfo / Incognito). A blanked PRODINFO can break networking and online services."),
                         serialStatusWarn()});
+        rows.push_back({SettingRow::Toggle, tr("Экран блокировки", "Lock screen"),
+                        config_.lockScreen ? yes : no, true,
+                        tr("Показывать экран блокировки при запуске DeskNX и после выхода из сна (в host-режиме — после пробуждения). Без пароля экран снимается кнопкой A.",
+                           "Show the lock screen when DeskNX starts and after waking from sleep (in HOME-menu host mode after wake). Without a password, press A to unlock.")});
+        rows.push_back({SettingRow::Action, tr("Пароль экрана блокировки", "Lock-screen password"),
+                        lockPasswordSet() ? tr("Изменить", "Change") : tr("Задать", "Set"), true,
+                        tr("Пароль из 4–8 нажатий стрелками D-Pad. Хранится только как SHA-256 с солью; сам пароль не сохраняется.",
+                           "A 4–8 press D-pad gesture password. Stored only as salted SHA-256; the presses themselves are never saved.")});
+        rows.push_back({SettingRow::Action, tr("Сбросить пароль", "Clear lock password"),
+                        tr("Сбросить", "Clear"), lockPasswordSet(),
+                        tr("Удалить пароль экрана блокировки. Сам экран блокировки останется включённым, если он включён.",
+                           "Remove the lock-screen password. The lock screen itself stays enabled if it is on.")});
+        rows.push_back({SettingRow::Action, tr("Заблокировать сейчас", "Lock now"),
+                        tr("Заблокировать", "Lock"), true,
+                        tr("Сразу показать экран блокировки, не выключая консоль.", "Show the lock screen immediately.")});
+        rows.push_back({SettingRow::Action, tr("Меню и лаунчер", "Menus & launcher"),
+                        tr("Открыть", "Open"), true,
+                        tr("DeskNX вместо hbmenu (sdmc:/hbmenu.nro) и системного HOME-меню (qlaunch): установка, обновление и возврат.",
+                           "DeskNX as hbmenu (sdmc:/hbmenu.nro) and as the system HOME menu (qlaunch): install, update and restore.")});
         rows.push_back({SettingRow::Info, tr("Память процесса", "Process memory"),
                         sysInfo_.memoryKnown ? formatSize(sysInfo_.memUsed) + " / " + formatSize(sysInfo_.memTotal)
                                              : tr("Недоступно", "Unavailable"),
@@ -1306,6 +1330,28 @@ std::vector<SettingRow> App::settingRows(int section) const {
                             tr("Сохранить настройки и закрыть DeskNX, вернувшись в hbmenu или систему.",
                                "Save settings and close DeskNX, returning to hbmenu or the system.")});
         }
+    } else if (section == 5) {
+        const bool host = platform_.isHomeMenuHost();
+        rows.push_back({SettingRow::Action, tr("Системные настройки Switch", "Switch system settings"),
+                        host ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
+                        tr("Стандартные системные настройки Switch. На retail Switch они встроены в HOME-меню; в режиме апплета откроется системный экран настроек (раздел «Обновление системы»).",
+                           "Standard Switch system settings. On retail Switch they are built into the HOME menu; in applet mode this opens the system settings screen (System Update section).")});
+        rows.push_back({SettingRow::Action, tr("Обновление системы Switch", "Switch system update"),
+                        host ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
+                        tr("Системное обновление прошивки Switch (System Update внутри системных настроек).",
+                           "The official Switch system update screen (inside System Settings).")});
+        rows.push_back({SettingRow::Action, tr("Системное HOME-меню", "Stock HOME menu"),
+                        host ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
+                        tr("Вернуться в системное HOME-меню Switch, не закрывая DeskNX вручную.",
+                           "Return to the stock Switch HOME menu without quitting DeskNX manually.")});
+        rows.push_back({SettingRow::Action, tr("Альбом", "Album"), tr("Открыть", "Open"), true,
+                        tr("Системный Альбом Switch (снимки экрана и записи).", "The stock Switch Album (screenshots and captures).")});
+        rows.push_back({SettingRow::Action, tr("Контроллеры", "Controllers"), tr("Открыть", "Open"), true,
+                        tr("Системное меню контроллеров: подключение, порядок, заряд.", "The stock Controllers menu: pairing, order and battery.")});
+        rows.push_back({SettingRow::Action, tr("Mii-редактор", "Mii editor"), tr("Открыть", "Open"), true,
+                        tr("Системный редактор Mii.", "The stock Mii editor applet.")});
+        rows.push_back({SettingRow::Action, tr("Профиль пользователя", "User profile"), tr("Открыть", "Open"), true,
+                        tr("Системная страница профиля выбранного пользователя (My Page).", "The stock profile page (My Page) for the selected user.")});
     }
     return rows;
 }
@@ -1538,7 +1584,7 @@ void App::openSectionShortcut(int section) {
     if (screen_ != Screen::Settings) settingsReturn_ = screen_ == Screen::Library ? Screen::Library : Screen::Desktop;
     overlay_ = Overlay::None;
     screen_ = Screen::Settings;
-    settingsSection_ = std::clamp(section, 0, 4);
+    settingsSection_ = std::clamp(section, 0, 5);
     settingsRow_ = 0;
     settingsTopRow_ = 0;
     settingsScroll_ = 0.0f;
@@ -1589,6 +1635,8 @@ void App::changeSetting(int delta) {
             if (config_.showKeyHints == want) return;
             changeBehaviorSetting(2);
         }
+    } else if (settingsSection_ == 2) {
+        if (row == 8 && config_.lockScreen != want) toggleLockScreen();
     }
 }
 
@@ -1625,13 +1673,27 @@ void App::activateSetting() {
             showToast(tr("Сведения обновлены", "Information refreshed"), 1);
         } else if (row == 2) {
             openUpdateOverlay();
+        } else if (row == 3) {
+            openSwitchSystemSettings();
+        } else if (row == 8) {
+            toggleLockScreen();
         } else if (row == 9) {
-            requestSteamGridDbKey();
+            startLockPasswordSetup();
         } else if (row == 10) {
-            openDiagnostics();
+            clearLockPassword();
+        } else if (row == 11) {
+            lockNow("manual");
         } else if (row == 12) {
+            openMenuSetup();
+        } else if (row == 15) {
+            requestSteamGridDbKey();
+        } else if (row == 16) {
+            openDiagnostics();
+        } else if (row == 18) {
             requestResetAllSettings();
         }
+    } else if (settingsSection_ == 5) {
+        activateSwitchFunction(row);
     } else if (settingsSection_ == 4) {
         if (row == 2) {
             openUpdateOverlay();
@@ -1649,9 +1711,105 @@ void App::activateSetting() {
     }
 }
 
+void App::requestStockAccessViaLauncher() {
+    ConfirmState cs;
+    cs.title = tr("Открыть системные функции Switch?", "Open Switch system functions?");
+    cs.message = tr("На retail Switch системные настройки и обновление встроены в системное HOME-меню, которое сейчас заменяет DeskNX. DeskNX отключит автозапуск HOME-меню, при наличии восстановит прежнюю замену и перезагрузит консоль в системный лаунчер — откройте там «Настройки» или «Обновление системы».",
+                    "On retail Switch, System Settings and System Update are built into the stock HOME menu that DeskNX currently replaces. DeskNX will disable HOME-menu autostart, restore any previous override and reboot into the system launcher — open Settings or System Update there.");
+    cs.confirmLabel = tr("Отключить и перезагрузить", "Disable & reboot");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    cs.action = ConfirmAction::ReturnToSystemLauncher;
+    cs.destructive = true;
+    cs.showCancel = true;
+    cs.focus = 1;
+    cs.returnTo = Overlay::None;
+    openConfirm(cs);
+}
+
+void App::handleStockResult(StockAppletResult res, const char *failRu, const char *failEn) {
+    switch (res) {
+    case StockAppletResult::Opened:
+        dirty_ = true;
+        break;
+    case StockAppletResult::HomeMenuHost:
+        requestStockAccessViaLauncher();
+        break;
+    case StockAppletResult::RequiresAppletMode:
+        showError(tr("Нужен режим апплета", "Applet mode required"),
+                  tr("Системные экраны Switch (настройки, обновление, HOME-меню) недоступны из режима title override. Закройте DeskNX и откройте их в системном HOME-меню либо запустите DeskNX как апплет (например, из Альбома).",
+                     "Switch system screens (settings, update, HOME menu) are unavailable in title-override mode. Close DeskNX and open them in the stock HOME menu, or launch DeskNX as an applet (for example from Album)."));
+        break;
+    case StockAppletResult::Unavailable:
+    default:
+        showToast(tr(failRu, failEn), 2);
+        break;
+    }
+}
+
+void App::openSwitchSystemSettings() {
+    if (platform_.isHomeMenuHost()) {
+        requestStockAccessViaLauncher();
+        return;
+    }
+    const StockAppletResult res = platform_.openSystemSettings();
+    LOG_INFO("app: openSystemSettings result=%d", static_cast<int>(res));
+    handleStockResult(res, "Не удалось открыть системные настройки Switch", "Could not open Switch system settings");
+}
+
+void App::openSwitchSystemUpdate() {
+    if (platform_.isHomeMenuHost()) {
+        requestStockAccessViaLauncher();
+        return;
+    }
+    const StockAppletResult res = platform_.openSystemUpdate();
+    LOG_INFO("app: openSystemUpdate result=%d", static_cast<int>(res));
+    handleStockResult(res, "Не удалось открыть обновление системы Switch", "Could not open Switch system update");
+}
+
+void App::openSwitchStockHome() {
+    if (platform_.isHomeMenuHost()) {
+        requestStockAccessViaLauncher();
+        return;
+    }
+    const StockAppletResult res = platform_.openStockHomeMenu();
+    LOG_INFO("app: openStockHomeMenu result=%d", static_cast<int>(res));
+    handleStockResult(res, "Не удалось открыть системное HOME-меню", "Could not open the stock HOME menu");
+}
+
+void App::activateSwitchFunction(int index) {
+    switch (index) {
+    case 0: openSwitchSystemSettings(); return;
+    case 1: openSwitchSystemUpdate(); return;
+    case 2: openSwitchStockHome(); return;
+    case 3:
+        if (!platform_.openGallery()) showToast(tr("Альбом недоступен", "Album unavailable"), 0);
+        dirty_ = true;
+        return;
+    case 4:
+        if (!platform_.openControllersMenu())
+            showToast(tr("Меню контроллеров недоступно", "Controllers menu unavailable"), 0);
+        dirty_ = true;
+        return;
+    case 5:
+        if (!platform_.openMiiEditor()) showToast(tr("Mii-редактор недоступен", "Mii editor unavailable"), 0);
+        dirty_ = true;
+        return;
+    case 6: {
+        std::string uid = config_.selectedProfileUid;
+        if (const ConsoleProfile *p = selectedProfile()) uid = p->uid;
+        if (!platform_.openUserProfile(uid))
+            showToast(tr("Профиль пользователя недоступен", "User profile unavailable"), 0);
+        dirty_ = true;
+        return;
+    }
+    default:
+        return;
+    }
+}
+
 void App::navigateSettings(uint32_t p) {
     if (p & Btn::Prev) {
-        settingsSection_ = (settingsSection_ + 4) % 5;
+        settingsSection_ = (settingsSection_ + 5) % 6;
         settingsRow_ = 0;
         settingsTopRow_ = 0;
         settingsScroll_ = 0.0f;
@@ -1660,7 +1818,7 @@ void App::navigateSettings(uint32_t p) {
         return;
     }
     if (p & Btn::Next) {
-        settingsSection_ = (settingsSection_ + 1) % 5;
+        settingsSection_ = (settingsSection_ + 1) % 6;
         settingsRow_ = 0;
         settingsTopRow_ = 0;
         settingsScroll_ = 0.0f;

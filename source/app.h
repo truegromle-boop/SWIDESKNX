@@ -17,6 +17,7 @@
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
                      Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup, Update };
+enum class LockEntryMode { Unlock, Make, Again };
 enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
@@ -158,6 +159,7 @@ public:
     void shutdown();
 
     bool quitRequested() const { return quitRequested_; }
+    bool isLocked() const { return locked_; }
 
     // Layout constants.
     static constexpr float kW = 1280.0f;
@@ -332,6 +334,18 @@ private:
     // GitHub updater overlay state.
     UpdateSnapshot update_;
 
+    // Lock screen (boot/wake/manual; optional D-pad gesture password).
+    bool locked_ = false;
+    bool lockSetup_ = false;
+    LockEntryMode lockMode_ = LockEntryMode::Unlock;
+    std::string lockPresses_, lockFirst_, lockNote_;
+    float lockWrong_ = 0.0f;
+    float lockAnim_ = 0.0f;
+    float lockIdle_ = 0.0f;
+    bool lockSleepTried_ = false;
+    int lockSecond_ = -1;
+    uint64_t lockSaltCounter_ = 0;
+
     // settings
     int settingsSection_ = 0;
     int settingsRow_ = 0;
@@ -456,6 +470,28 @@ private:
     void applyWallpaperNow(bool animate);
     void ensureSettingsRowVisible();
     void openSectionShortcut(int section);
+    // Stock Switch functions hub / system settings access (1.8.3).
+    void openSwitchSystemSettings();
+    void openSwitchSystemUpdate();
+    void openSwitchStockHome();
+    void requestStockAccessViaLauncher();
+    void handleStockResult(StockAppletResult res, const char *failRu, const char *failEn);
+    void activateSwitchFunction(int index);
+    // Lock screen (lock_ui.cpp).
+    void lockNow(const char *reason);
+    void startLockPasswordSetup();
+    void clearLockPassword();
+    void toggleLockScreen();
+    bool lockPasswordSet() const;
+    void updateLock(float dt, const RawInput &input, bool swallowInput);
+    bool handleLockAction(const std::string &action);
+    void pressLockDir(char dir);
+    void lockConfirmKey();
+    void lockBackKey();
+    void unlockNow(const char *reason);
+    void finishLockSetup();
+    void drawLockScreen(Canvas &c);
+    void drawLockAvatar(Canvas &c, float cx, float cy, float r, RGBA fallbackA, RGBA fallbackB, bool ring, RGBA ringCol);
 
     // ----- motion & transitions -----
     float motionDuration(float base) const;
@@ -632,6 +668,7 @@ private:
     void drawSystemSection(Canvas &c, float x, float y, float w, float h);
     void drawControlsSection(Canvas &c, float x, float y, float w, float h);
     void drawAboutSection(Canvas &c, float x, float y, float w, float h);
+    void drawSwitchSection(Canvas &c, float x, float y, float w, float h);
     void renderOverlays(Canvas &c);
     void drawMenuOverlay(Canvas &c);
     void drawDetailsOverlay(Canvas &c);

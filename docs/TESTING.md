@@ -76,18 +76,26 @@ Favorites, настройки), `touchspec` (drag в edit mode, свайп би�
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
 profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
 controller carry, mid-slide, short swipe ignored), `deletespec` (game uninstall
-and homebrew file deletion via library context menu/confirm), `menuspec` (шестая
-карточка Tools → экран «DeskNX как меню»: отмена по умолчанию в диалоге,
-установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы),
-`homespec` (установка/обновление/удаление HOME-меню `desknx_qlaunch.nsp` через
-строки 2–3, отмена по умолчанию, ошибка обновления, а в host-режиме — кнопка
-«Вернуться в системный лаунчер» в экране меню и Power-меню: отключение
-автозапуска, запрос перезагрузки, сон и отсутствие строки Exit),
-`upspec` (Settings → System → «Обновление из GitHub»: проверка, установка,
-«последняя версия», ошибки проверки/установки с повтором, отмена в busy-фазе),
-`serialspec` (серийный номер: нормальный маскируется в отчёте, затёртый
-`XAW00000000000` даёт warning-строку в Settings и `serial_status=blanked` в
-Diagnostics/отчёте, неверная контрольная цифра — `invalid`),
+and homebrew file deletion via library context menu/confirm), `menuspec`
+(Settings → System → «Меню и лаунчер»: отмена по умолчанию в диалоге,
+установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы;
+Tools показывает 5 карточек без лаунчера), `homespec` (установка/обновление/
+удаление HOME-меню `desknx_qlaunch.nsp` через строки 2–3, отмена по умолчанию,
+ошибка обновления, а в host-режиме — кнопка «Вернуться в системный лаунчер» в
+экране меню и Power-меню: отключение автозапуска, запрос перезагрузки, сон и
+отсутствие строки Exit), `upspec` (Settings → System → «Обновление из GitHub»:
+проверка, установка, «последняя версия», ошибки проверки/установки с повтором,
+отмена в busy-фазе), `serialspec` (серийный номер: нормальный маскируется в
+отчёте, затёртый `XAW00000000000` даёт warning-строку в Settings и
+`serial_status=blanked` в Diagnostics/отчёте, неверная контрольная цифра —
+`invalid`), `systemspec` (Settings → «Функции Switch»: системные настройки,
+обновление, системное HOME-меню, Album, контроллеры, Mii, профиль; строка
+«Системные настройки Switch» в System; ошибка title-override; host-режим —
+подтверждение возврата в системный лаунчер с отменой по умолчанию),
+`lockspec` (блокировка при старте/пробуждении, A/тап без пароля, авто-сон
+через 20 с, установка пароля 4–8 нажатий дважды, сохранение только соли/хеша,
+неверный пароль, несовпадение, отмена, пробуждение с паролем, 7 тем
+оформления экрана блокировки),
 `lifecycle` (события focus/dock/perf: удержанная A не запускает игру после
 возврата, системная информация обновляется, ввод снова работает), `stress`
 (600 игр + 300 Homebrew: лимиты 512/256 и итог 774 элемента в отчёте),
@@ -101,7 +109,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.2)
+## 2. Чек-лист проверки на консоли (1.8.3)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -163,8 +171,10 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     консоли (`nsDeleteApplicationCompletely`, проверить исчезновение из HOME),
     Homebrew-файл исчезает с SD-карты; карточки на столах и запись библиотеки
     удаляются; ошибки показывают код консоли.
-13. **DeskNX как меню (hbmenu):** Tools → «Меню и лаунчер»: экран показывает
-    состояние `hbmenu.nro`, HOME-меню, оба источника и резервные копии;
+13. **DeskNX как меню (hbmenu):** Settings → System → «Меню и лаунчер» (в
+    Tools осталось 5 карточек: Power, Компоновка, Виджеты, Настройки,
+    Диагностика): экран показывает состояние `hbmenu.nro`, HOME-меню, оба
+    источника и резервные копии;
     «Установить DeskNX как hbmenu» → диалог с «Отменой» по умолчанию (A на
     «Отмене» ничего не меняет, Right + A — устанавливает). В логе
     `menu: backup created` (если прежний hbmenu отличался от DeskNX),
@@ -173,14 +183,20 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1):** скопировать `desknx.nro` и
-    `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Tools → «Меню и лаунчер» →
-    «Установить DeskNX как HOME-меню» → проверка предупреждения (риск CFW/бан,
-    восстановление) → Right + A. В логе `qlaunch: hbl-applet prepared`,
-    `qlaunch: hbmenu backup created` (при необходимости), `qlaunch: install ok`.
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1–1.8.3):** скопировать `desknx.nro` и
+    `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
+    лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
+    (риск CFW/бан, восстановление) → Right + A. В логе
+    `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
+    необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.2 ... (HOME menu host)`,
-    `qlaunch: host ready (Home menu host)`, `qlaunch: foreground`.
+    в логе `qlaunch: start version=1.8.3 ... (HOME menu host)`,
+    `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
+    `qlaunch: foreground` (1.8.3: синхронизация с реальным focus state, а не
+    ожидание сообщения AM — иначе был чёрный экран после перезагрузки).
+    Если консоль всё же загрузилась в чёрный экран: выключить, вынуть SD, с
+    компьютера удалить `atmosphere/contents/0100000000001000` и
+    `switch/DeskNX/qlaunch.installed`, вставить SD обратно.
     Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`),
     возврат по HOME (`qlaunch: request foreground`, `qlaunch: foreground`,
     `app: lifecycle resumed`, удержанная A не запускает плитку), повторный
@@ -220,7 +236,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
     файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.2 кнопка проверит v1.8.2 и покажет «последняя версия».
+    выхода 1.8.3 кнопка проверит v1.8.3 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -229,9 +245,34 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `platform: serial check state=0|1|2|3 raw_len=...`. Tools → Diagnostics:
     строка «Серийный номер» и «Сохранить отчёт» → в
     `sdmc:/switch/DeskNX/diagnostics.txt` поля `serial_status=ok|blanked|invalid|unknown`
-    и `serial_masked=...`. Проверить на консоли с `blank_prodinfo_emummc=1`
-    (или `exosphere.ini`/Incognito) и без него.
-17. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+    и `serial_masked=...`. Проверить на консоли с включённым скрытием серийника
+    (`exosphere.ini`: `blank_prodinfo_emummc=1` / `blank_prodinfo_sysmmc=1`;
+    помнить, что `cal0blank=0|1` в hekate_ipl.ini переопределяет exosphere.ini —
+    для скрытия нужен `cal0blank=1` или отсутствие ключа) и без него. DeskNX
+    никогда не записывает PRODINFO.
+17. **Функции Switch (1.8.3):** Settings → «Функции Switch»: проверить
+    «Системные настройки Switch» и «Обновление системы Switch» (в режиме
+    апплета откроется системный экран настроек/обновления; в host-режиме —
+    диалог с «Отменой» по умолчанию и возврат в системный лаунчер; в title
+    override — честный экран «Нужен режим апплета»), «Системное HOME-меню»,
+    «Альбом», «Контроллеры», «Mii-редактор», «Профиль пользователя». В логе
+    `platform: openSystemSettings sams=0xB result=1`, `platform: openMiiEditor`,
+    `platform: openUserProfile`, `app: openSystemSettings result=...`.
+18. **Экран блокировки (1.8.3):** Settings → System: «Экран блокировки» →
+    Вкл; «Пароль экрана блокировки» → ввести 4–8 нажатий стрелками (A —
+    готово, B — стереть/отмена), повторить, проверить тост «Пароль
+    установлен» и что в `config.json` есть только `lockSalt`/`lockHash`/
+    `lockLength`, без последовательности. «Заблокировать сейчас» — экран
+    блокировки в оформлении текущей темы (Glass/SOCOMA/Win98/macOS/PSP/
+    Switch/Vita): часы, дата, батарея, аватар/имя профиля; неверный пароль —
+    «Неверный пароль», верный — вход; B стирает; при выключенном пароле A или
+    тап входят. Проверить блокировку при перезапуске с включённым «Экран
+    блокировки» и после сна/пробуждения (в host-режиме `qlaunch: wake`,
+    `app: lifecycle wake`, `app: lock screen locked reason=wake`), авто-сон
+    через ~20 с (`app: lock screen idle auto-sleep`). Забыли пароль — удалить
+    поля `lockSalt`/`lockHash`/`lockLength` из `config.json` (или сбросить
+    пароль до блокировки).
+19. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
@@ -244,10 +285,13 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.2 log start`, `main: start version=1.8.2
-  build=...`, `qlaunch: start version=1.8.2`, `qlaunch: host ready`,
-  `platform: serial check state=`, `update: check ok`, `update: download ok`,
-  `update: digest ok`, `update: install ok`, `update: job finished`,
+- Полезные маркеры: `=== DeskNX 1.8.3 log start`, `main: start version=1.8.3
+  build=...`, `qlaunch: start version=1.8.3`, `qlaunch: initial focus=`,
+  `qlaunch: host ready`, `platform: serial check state=`, `update: check ok`,
+  `update: download ok`, `update: digest ok`, `update: install ok`,
+  `update: job finished`, `app: lock screen locked reason=`,
+  `app: lock password set`, `app: unlocked reason=`, `app: lifecycle wake`,
+  `qlaunch: foreground synced from focus state`,
   `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,
   `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
   `qlaunch: applet finished`, `qlaunch: install ok`, `qlaunch: restore ok`,

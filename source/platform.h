@@ -139,6 +139,18 @@ enum LifecycleEvent : uint32_t {
     LifecycleHandheld = 1u << 2,
     LifecycleDocked = 1u << 3,
     LifecyclePerformanceChanged = 1u << 4,
+    LifecycleWake = 1u << 5,
+};
+
+// Result of trying to open a stock Switch system screen. On retail Switch 1
+// System Settings and System Update are built into qlaunch and cannot be
+// launched as separate applets; DeskNX reports the real limitation instead of
+// pretending they opened.
+enum class StockAppletResult : uint8_t {
+    Opened,               // request accepted by the running stock qlaunch/applet
+    HomeMenuHost,         // DeskNX is the HOME menu; stock launcher is not running
+    RequiresAppletMode,   // title-override (Application) cannot push SAMS requests
+    Unavailable,          // service refused or not present
 };
 
 // Status of the Homebrew Menu integration: Atmosphère's hbloader chain-loads
@@ -448,6 +460,15 @@ public:
     virtual bool profileSelectionApplies() const { return true; }
     virtual bool openGallery() { return false; }
     virtual bool openControllersMenu() { return false; }
+    // Stock Switch system processes/library applets.
+    virtual StockAppletResult openSystemSettings() { return StockAppletResult::Unavailable; }
+    virtual StockAppletResult openSystemUpdate() { return StockAppletResult::Unavailable; }
+    virtual StockAppletResult openStockHomeMenu() { return StockAppletResult::Unavailable; }
+    virtual bool openMiiEditor() { return false; }
+    virtual bool openUserProfile(const std::string &profileUid) {
+        (void)profileUid;
+        return false;
+    }
     // System power requests. Return true when the system accepted the request.
     virtual bool requestReboot() { return false; }
     virtual bool requestShutdown() { return false; }

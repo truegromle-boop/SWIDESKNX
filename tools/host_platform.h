@@ -84,6 +84,11 @@ public:
     bool profileSelectionApplies() const override { return profileApplies_; }
     bool openGallery() override;
     bool openControllersMenu() override;
+    StockAppletResult openSystemSettings() override;
+    StockAppletResult openSystemUpdate() override;
+    StockAppletResult openStockHomeMenu() override;
+    bool openMiiEditor() override;
+    bool openUserProfile(const std::string &profileUid) override;
     bool requestReboot() override;
     bool requestShutdown() override;
     bool requestSleep() override;
@@ -136,11 +141,21 @@ public:
     std::string suspendedHomeApp;
     int sleepCalls = 0;
     bool sleepSucceeds = true;
+    // Simulated stock Switch system applets / SAMS requests.
+    StockAppletResult stockSettingsResult = StockAppletResult::Opened;
+    StockAppletResult stockUpdateResult = StockAppletResult::Opened;
+    StockAppletResult stockHomeMenuResult = StockAppletResult::Opened;
+    int openSystemSettingsCalls = 0;
+    int openSystemUpdateCalls = 0;
+    int openStockHomeMenuCalls = 0;
+    int openMiiCalls = 0;
+    int openUserProfileCalls = 0;
+    std::string lastUserProfileUid;
     // Simulated console serial (PRODINFO blanking check).
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.3";
+    std::string updateLatestVersion = "1.8.4";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
     bool updateAutoComplete = true; // false: updateCheck leaves a busy Checking phase

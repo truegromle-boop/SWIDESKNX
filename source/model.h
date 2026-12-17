@@ -91,6 +91,11 @@ struct Config {
     bool showKeyHints = true;
     std::string steamGridDbKey;  // SteamGridDB API key for cover artwork
     std::string selectedProfileUid; // chosen console profile (32 hex chars) for game launches
+    // Lock screen: optional 4..8 press D-pad password stored salted/hashed.
+    bool lockScreen = false;
+    std::string lockSalt;
+    std::string lockHash;
+    int lockLength = 0;
     bool firstRun = true;
     std::map<std::string, ItemState> items;
     std::vector<Desktop> desktops;

@@ -1,5 +1,6 @@
 #include "model.h"
 #include "resource_limits.h"
+#include "lock_check.h"
 
 #define JSON_NOEXCEPTION
 #include "../vendor/json.hpp"
@@ -429,6 +430,15 @@ int sanitizeConfig(Config &cfg) {
     if (cfg.filter != "all" && cfg.filter != "game" && cfg.filter != "homebrew" && cfg.filter != "widget" &&
         cfg.filter != "favorites" && cfg.filter != "recent")
         cfg.filter = "all";
+    // Lock-screen credentials: keep only a structurally valid salt/hash/length,
+    // otherwise drop the password instead of locking the user out.
+    cfg.lockSalt = desknx::lock::lowerHex(cfg.lockSalt);
+    cfg.lockHash = desknx::lock::lowerHex(cfg.lockHash);
+    if (!desknx::lock::credentialValid(cfg.lockSalt, cfg.lockHash, static_cast<size_t>(std::max(0, cfg.lockLength)))) {
+        cfg.lockSalt.clear();
+        cfg.lockHash.clear();
+        cfg.lockLength = 0;
+    }
     Lang lang = cfg.language == "ru" ? Lang::Ru : Lang::En;
     cfg.uiScale = std::clamp(cfg.uiScale, 0, 1);
     cfg.version = 2;
@@ -535,6 +545,10 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.filter = getStr(j, "filter", "all");
     c.steamGridDbKey = getStr(j, "steamGridDbKey", "");
     c.selectedProfileUid = getStr(j, "selectedProfileUid", "");
+    c.lockScreen = getBool(j, "lockScreen", false);
+    c.lockSalt = getStr(j, "lockSalt", "");
+    c.lockHash = getStr(j, "lockHash", "");
+    c.lockLength = getInt(j, "lockLength", 0);
     bool hasDesktopsKey = false;
     if (j.contains("desktops") && j["desktops"].is_array()) hasDesktopsKey = true;
     c.firstRun = getBool(j, "firstRun", !hasDesktopsKey);
@@ -603,6 +617,10 @@ std::string serializeConfig(const Config &cfg) {
     j["filter"] = cfg.filter;
     j["steamGridDbKey"] = cfg.steamGridDbKey;
     j["selectedProfileUid"] = cfg.selectedProfileUid;
+    j["lockScreen"] = cfg.lockScreen;
+    if (!cfg.lockSalt.empty()) j["lockSalt"] = cfg.lockSalt;
+    if (!cfg.lockHash.empty()) j["lockHash"] = cfg.lockHash;
+    if (cfg.lockLength > 0) j["lockLength"] = cfg.lockLength;
     j["firstRun"] = cfg.firstRun;
 
     json items = json::object();

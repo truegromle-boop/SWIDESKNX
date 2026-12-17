@@ -603,6 +603,37 @@ bool HostPlatform::openControllersMenu() {
     return true;
 }
 
+StockAppletResult HostPlatform::openSystemSettings() {
+    ++openSystemSettingsCalls;
+    launchLog.push_back("openSystemSettings");
+    return stockSettingsResult;
+}
+
+StockAppletResult HostPlatform::openSystemUpdate() {
+    ++openSystemUpdateCalls;
+    launchLog.push_back("openSystemUpdate");
+    return stockUpdateResult;
+}
+
+StockAppletResult HostPlatform::openStockHomeMenu() {
+    ++openStockHomeMenuCalls;
+    launchLog.push_back("openStockHomeMenu");
+    return stockHomeMenuResult;
+}
+
+bool HostPlatform::openMiiEditor() {
+    ++openMiiCalls;
+    launchLog.push_back("openMiiEditor");
+    return true;
+}
+
+bool HostPlatform::openUserProfile(const std::string &profileUid) {
+    ++openUserProfileCalls;
+    lastUserProfileUid = profileUid;
+    launchLog.push_back("openUserProfile " + profileUid);
+    return true;
+}
+
 bool HostPlatform::requestReboot() {
     launchLog.push_back("requestReboot");
     return true;

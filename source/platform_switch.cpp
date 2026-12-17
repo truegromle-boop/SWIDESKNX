@@ -23,8 +23,10 @@
 
 #include <switch.h>
 #include <switch/applets/album_la.h>
+#include <switch/applets/friends_la.h>
 #include <switch/applets/hid_la.h>
 #include <switch/applets/libapplet.h>
+#include <switch/applets/mii_la.h>
 #include <curl/curl.h>
 #include <malloc.h>
 
@@ -1988,6 +1990,15 @@ public:
         qlLifecyclePending_ = 0;
 #else
         uint32_t ev = 0;
+        // A multi-second gap between polls means this process was suspended
+        // (console sleep or another foreground title/applet). Treat it as a
+        // wake so the optional lock screen can re-lock in NRO mode too.
+        const u64 nowTick = armGetSystemTick();
+        const u64 freq = armGetSystemTickFreq();
+        if (pollTickValid_ && nowTick > lastPollTick_ && freq > 0 && nowTick - lastPollTick_ >= freq * 3ull)
+            ev |= LifecycleWake;
+        lastPollTick_ = nowTick;
+        pollTickValid_ = true;
         const AppletFocusState fs = appletGetFocusState();
         if (fs != lastFocusState_) {
             if (lastFocusState_ == AppletFocusState_InFocus && fs != AppletFocusState_InFocus)
@@ -2973,6 +2984,39 @@ public:
         return R_SUCCEEDED(rc);
     }
 
+    bool openMiiEditor() override {
+        LOG_INFO("platform: openMiiEditor begin");
+        const Result rc = miiLaShowMiiEdit(MiiSpecialKeyCode_Normal);
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openMiiEditor result", rc);
+        return R_SUCCEEDED(rc);
+    }
+
+    bool openUserProfile(const std::string &profileUid) override {
+        AccountUid uid {};
+        if (!profileUid.empty()) parseAccountUid(profileUid, uid);
+        if (!accountUidIsValid(&uid) && accOk_) {
+            AccountUid cand {};
+            if (R_SUCCEEDED(accountGetPreselectedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
+            else if (R_SUCCEEDED(accountGetLastOpenedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
+        }
+        if (!accountUidIsValid(&uid)) {
+            LOG_WARN("platform: openUserProfile no valid account");
+            return false;
+        }
+        LOG_INFO("platform: openUserProfile begin uid=%s", hexAccountUid(uid).c_str());
+#ifdef DESKNX_QLAUNCH
+        const Result rc = friendsLaShowMyProfileForHomeMenu(uid);
+#else
+        const Result rc = friendsLaShowMyProfile(uid);
+#endif
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openUserProfile result", rc);
+        return R_SUCCEEDED(rc);
+    }
+
+    StockAppletResult openSystemSettings() override { return requestQlaunchSam(0x0bu, "openSystemSettings"); }
+    StockAppletResult openSystemUpdate() override { return requestQlaunchSam(0x0bu, "openSystemUpdate"); }
+    StockAppletResult openStockHomeMenu() override { return requestQlaunchSam(0x02u, "openStockHomeMenu"); }
+
     bool requestReboot() override {
         LOG_INFO("platform: requestReboot begin");
 #ifdef DESKNX_QLAUNCH
@@ -3564,6 +3608,14 @@ public:
             if (!qlLaunchApplication(tid, uid, err)) LOG_WARN("qlaunch: requested launch failed: %s", err.c_str());
         }
         qlCheckAppFinishedInPump();
+        // Safety net: AM may consider us already focused without delivering a
+        // ChangeIntoForeground message. Sync the render gate with the real
+        // focus state when no game/applet owns the screen.
+        if (!qlSleeping_ && !qlForeground_ && !qlAppActive_ && !qlAppletActive_ &&
+            appletGetFocusState() == AppletFocusState_InFocus) {
+            LOG_INFO("qlaunch: foreground synced from focus state");
+            qlSetForeground(true);
+        }
         // Safety net: if AM dropped a foreground request (e.g. right at boot or
         // after a race with a closing applet), ask again once per second instead
         // of staying on a black screen forever.
@@ -3579,7 +3631,14 @@ public:
         }
     }
 
-    bool menuHostShouldRender() const override { return qlForeground_ && !qlAppletActive_ && !qlSleeping_; }
+    bool menuHostShouldRender() const override {
+        if (qlAppletActive_ || qlSleeping_) return false;
+        // Games stay suspended behind the HOME menu, so qlAppActive_ must not
+        // block rendering here. Trust the real applet focus as a safety net
+        // alongside qlForeground_: AM does not send ChangeIntoForeground when
+        // qlaunch is already focused.
+        return qlForeground_ || appletGetFocusState() == AppletFocusState_InFocus;
+    }
 
     void menuHostWaitBackground() override {
         Waiter waiters[5] {};
@@ -3604,6 +3663,27 @@ public:
 
 private:
     const char *tr(const char *ruText, const char *enText) const { return language_ == "ru" ? ruText : enText; }
+
+    StockAppletResult requestQlaunchSam(u32 msg, const char *label) {
+#ifdef DESKNX_QLAUNCH
+        (void)msg;
+        LOG_INFO("platform: %s unavailable (DeskNX is the HOME menu host)", label);
+        return StockAppletResult::HomeMenuHost;
+#else
+        const AppletType type = appletGetAppletType();
+        if (type != AppletType_LibraryApplet) {
+            LOG_INFO("platform: %s requires applet mode (type=%d)", label, static_cast<int>(type));
+            return StockAppletResult::RequiresAppletMode;
+        }
+        Result rc = 0;
+        if (msg == 0x02u) rc = libappletRequestHomeMenu();
+        else if (msg == 0x0bu) rc = libappletRequestJumpToSystemUpdate();
+        else return StockAppletResult::Unavailable;
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, label, rc);
+        LOG_INFO("platform: %s sams=0x%X result=%d", label, static_cast<unsigned>(msg), R_SUCCEEDED(rc) ? 1 : 0);
+        return R_SUCCEEDED(rc) ? StockAppletResult::Opened : StockAppletResult::Unavailable;
+#endif
+    }
 
     bool ensureQlDataDirs() {
         return ensureDirTree(kQlDataDir) && ensureDirTree(kQlRomfsDir) && ensureDirTree(kQlFontsDir) &&
@@ -3632,6 +3712,13 @@ private:
         qlFgRequestTick_ = armGetSystemTick();
         const Result frc = appletRequestToGetForeground();
         logWriteResult(R_FAILED(frc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: initial foreground request", frc);
+        // On boot the HOME menu is already the focused applet, so AM may not
+        // deliver AppletMessage_ChangeIntoForeground. Without this initial
+        // sync qlForeground_ stayed false forever and nothing was rendered
+        // (black screen after boot). Trust the real focus state as the baseline.
+        const AppletFocusState focus = appletGetFocusState();
+        LOG_INFO("qlaunch: initial focus=%d", static_cast<int>(focus));
+        if (focus == AppletFocusState_InFocus) qlSetForeground(true);
         LOG_INFO("qlaunch: host ready (Home menu host)");
     }
 
@@ -3679,6 +3766,9 @@ private:
         std::snprintf(code, sizeof(code), "0x%X", rc);
         if (R_FAILED(rc)) LOG_WARN("qlaunch: request foreground source=%s rc=%s", reason, code);
         else LOG_INFO("qlaunch: request foreground source=%s ok", reason);
+        // AM may accept the request without sending ChangeIntoForeground when
+        // this process is already the focused applet (e.g. right after wake).
+        if (R_SUCCEEDED(rc) && appletGetFocusState() == AppletFocusState_InFocus) qlSetForeground(true);
     }
 
     void qlStopApplication() {
@@ -3900,7 +3990,7 @@ private:
         LOG_INFO("qlaunch: home request source=%s", source);
         if (qlSleeping_) {
             qlSleeping_ = false;
-            qlLifecyclePending_ |= LifecycleFocusGained;
+            qlLifecyclePending_ |= LifecycleFocusGained | LifecycleWake;
             if (!qlForeground_) qlRequestForeground(source);
             return;
         }
@@ -3933,7 +4023,7 @@ private:
         case 26: // wake/resume after sleep
             if (qlSleeping_) {
                 qlSleeping_ = false;
-                qlLifecyclePending_ |= LifecycleFocusGained;
+                qlLifecyclePending_ |= LifecycleFocusGained | LifecycleWake;
                 LOG_INFO("qlaunch: wake");
                 if (!qlForeground_) qlRequestForeground("wake");
             }
@@ -4059,6 +4149,8 @@ private:
     AppletFocusState lastFocusState_ = AppletFocusState_InFocus;
     AppletOperationMode lastOperationMode_ = AppletOperationMode_Handheld;
     ApmPerformanceMode lastPerfMode_ = ApmPerformanceMode_Normal;
+    u64 lastPollTick_ = 0;
+    bool pollTickValid_ = false;
 
     using GameCacheEntry = desknx::switchcache::GameCacheRow;
     using NroCacheEntry = desknx::switchcache::NroCacheRow;

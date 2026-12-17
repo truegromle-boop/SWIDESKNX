@@ -125,6 +125,73 @@ Image renderWallpaper(const std::string &id) {
             {0.50f, 0.50f, 0.40f, 0.14f, rgb(120, 130, 150)},
         };
         s.vignette = 0.52f;
+    } else if (id == "socoma") {
+        s.top = rgb(2, 8, 16);
+        s.bottom = rgb(5, 20, 34);
+        s.sweepCol = rgb(70, 210, 255);
+        s.sweepA = 0.12f;
+        s.sweepPos = 0.46f;
+        s.sweepWidth = 0.20f;
+        s.glows = {
+            {0.82f, 0.18f, 0.50f, 0.42f, rgb(36, 190, 230)},
+            {0.16f, 0.24f, 0.54f, 0.34f, rgb(44, 92, 200)},
+            {0.55f, 0.92f, 0.46f, 0.26f, rgb(24, 140, 180)},
+        };
+        s.ribbons = {
+            {0.62f, 0.030f, 5.0f, 0.3f, 0.012f, 9.0f, 1.1f, 0.020f, 0.20f, rgb(72, 210, 255)},
+            {0.74f, 0.024f, 6.2f, 1.8f, 0.010f, 11.0f, 0.4f, 0.016f, 0.12f, rgb(80, 140, 255)},
+        };
+        s.vignette = 0.42f;
+    } else if (id == "win98") {
+        s.top = rgb(0, 128, 128);
+        s.bottom = rgb(0, 112, 122);
+        s.sweepCol = rgb(160, 230, 230);
+        s.sweepA = 0.05f;
+        s.sweepPos = 0.40f;
+        s.sweepWidth = 0.30f;
+        s.glows = {
+            {0.50f, 0.50f, 0.95f, 0.10f, rgb(80, 190, 190)},
+        };
+        s.ribbons = {};
+        s.vignette = 0.12f;
+    } else if (id == "macos") {
+        s.top = rgb(72, 112, 232);
+        s.bottom = rgb(240, 158, 196);
+        s.sweepCol = rgb(255, 235, 210);
+        s.sweepA = 0.10f;
+        s.sweepPos = 0.55f;
+        s.sweepWidth = 0.34f;
+        s.sweepSlope = 0.72f;
+        s.glows = {
+            {0.18f, 0.26f, 0.55f, 0.55f, rgb(96, 196, 255)},
+            {0.82f, 0.20f, 0.50f, 0.44f, rgb(190, 126, 255)},
+            {0.74f, 0.80f, 0.60f, 0.46f, rgb(255, 152, 178)},
+            {0.20f, 0.84f, 0.50f, 0.38f, rgb(255, 190, 120)},
+        };
+        s.ribbons = {
+            {0.62f, 0.060f, 2.5f, 0.6f, 0.03f, 4.6f, 1.4f, 0.055f, 0.24f, rgb(255, 238, 245)},
+            {0.74f, -0.050f, 3.3f, 2.0f, 0.025f, 5.8f, 0.3f, 0.042f, 0.20f, rgb(190, 214, 255)},
+        };
+        s.vignette = 0.24f;
+    } else if (id == "psp") {
+        s.top = rgb(3, 6, 16);
+        s.bottom = rgb(7, 20, 48);
+        s.sweepCol = rgb(90, 190, 255);
+        s.sweepA = 0.14f;
+        s.sweepPos = 0.52f;
+        s.sweepWidth = 0.22f;
+        s.sweepSlope = 0.42f;
+        s.glows = {
+            {0.28f, 0.54f, 0.52f, 0.46f, rgb(38, 126, 255)},
+            {0.74f, 0.34f, 0.48f, 0.40f, rgb(94, 196, 255)},
+            {0.56f, 0.90f, 0.44f, 0.30f, rgb(110, 90, 255)},
+        };
+        s.ribbons = {
+            {0.48f, 0.075f, 3.6f, 0.2f, 0.030f, 6.0f, 1.7f, 0.042f, 0.26f, rgb(80, 190, 255)},
+            {0.58f, -0.060f, 4.4f, 1.4f, 0.022f, 7.3f, 0.6f, 0.030f, 0.20f, rgb(140, 120, 255)},
+            {0.38f, 0.045f, 2.8f, 2.6f, 0.016f, 8.2f, 1.0f, 0.018f, 0.12f, rgb(130, 225, 255)},
+        };
+        s.vignette = 0.50f;
     } else { // aurora
         s.top = rgb(5, 8, 24);
         s.bottom = rgb(10, 22, 48);
@@ -185,6 +252,25 @@ Image renderWallpaper(const std::string &id) {
             float vy = (v - 0.5f);
             float vd = std::sqrt(vx * vx + vy * vy);
             float vig = 1.0f - s.vignette * smooth((vd - 0.34f) / 0.56f);
+            if (id == "socoma") {
+                if ((x % 40) == 0 || (y % 40) == 0) {
+                    col.r = static_cast<uint8_t>(std::min(255, col.r + 8));
+                    col.g = static_cast<uint8_t>(std::min(255, col.g + 20));
+                    col.b = static_cast<uint8_t>(std::min(255, col.b + 26));
+                }
+            } else if (id == "win98") {
+                if (x % 4 == 0 && y % 4 == 0) {
+                    col.r = static_cast<uint8_t>(std::min(255, col.r + 6));
+                    col.g = static_cast<uint8_t>(std::min(255, col.g + 6));
+                    col.b = static_cast<uint8_t>(std::min(255, col.b + 6));
+                }
+            } else if (id == "psp") {
+                if ((y % 6) == 0 && u > 0.10f && u < 0.90f) {
+                    col.r = static_cast<uint8_t>(std::min(255, col.r + 3));
+                    col.g = static_cast<uint8_t>(std::min(255, col.g + 7));
+                    col.b = static_cast<uint8_t>(std::min(255, col.b + 12));
+                }
+            }
             // Subtle deterministic grain hides banding on 8-bit gradients.
             float grain = (hash2(x, y) - 0.5f) * 3.2f;
             col.r = static_cast<uint8_t>(std::clamp(col.r * vig + grain, 0.0f, 255.0f));
@@ -205,6 +291,10 @@ const std::vector<ThemeDef> &themeDefs() {
         {"sunset", "Sunset"},
         {"mint", "Mint"},
         {"mono", "Mono"},
+        {"socoma", "SOCOMA"},
+        {"win98", "Windows 98"},
+        {"macos", "macOS"},
+        {"psp", "PSP XMB"},
     };
     return defs;
 }
@@ -217,6 +307,10 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"ember", "Угли", "Ember", rgb(240, 120, 60), rgb(200, 70, 80)},
         {"forest", "Лес", "Forest", rgb(70, 190, 130), rgb(60, 120, 90)},
         {"mono", "Моно", "Mono", rgb(170, 178, 196), rgb(100, 106, 124)},
+        {"socoma", "SOCOMA", "SOCOMA", rgb(56, 190, 230), rgb(24, 70, 140)},
+        {"win98", "Windows 98", "Windows 98", rgb(0, 128, 128), rgb(0, 96, 108)},
+        {"macos", "macOS", "macOS", rgb(96, 150, 255), rgb(244, 170, 200)},
+        {"psp", "PSP XMB", "PSP XMB", rgb(56, 156, 255), rgb(70, 60, 190)},
     };
     return defs;
 }
@@ -268,6 +362,9 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
     p.success = rgba255(95, 227, 161);
     p.scrim = rgba255(4, 7, 16, 220);
     p.onAccent = rgba255(7, 16, 24);
+    p.cornerScale = 1.0f;
+    p.dark = true;
+    bool customWidget = false;
 
     if (themeId == "sunset") {
         p.accent = rgb(255, 138, 107);
@@ -284,6 +381,79 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.accent2 = rgb(168, 178, 198);
         p.glass = rgba255(18, 19, 24, 214);
         p.glassStrong = rgba255(20, 21, 27, 244);
+    } else if (themeId == "socoma") {
+        p.accent = rgb(54, 200, 255);
+        p.accent2 = rgb(80, 130, 255);
+        p.glass = rgba255(6, 14, 22, 238);
+        p.glassStrong = rgba255(8, 18, 28, 250);
+        p.text = rgb(230, 244, 255);
+        p.textDim = rgba255(190, 218, 238, 190);
+        p.textFaint = rgba255(160, 190, 215, 120);
+        p.stroke = rgba255(70, 140, 170, 80);
+        p.strokeStrong = rgba255(90, 190, 230, 160);
+        p.chip = rgba255(70, 180, 220, 34);
+        p.shadow = rgba255(0, 0, 0, 160);
+        p.onAccent = rgb(3, 10, 16);
+        p.widgetTop = rgb(8, 20, 30);
+        p.widgetBot = rgb(4, 11, 18);
+        p.cornerScale = 0.22f;
+        customWidget = true;
+    } else if (themeId == "win98") {
+        p.accent = rgb(0, 0, 128);
+        p.accent2 = rgb(16, 132, 208);
+        p.glass = rgba255(192, 192, 192, 248);
+        p.glassStrong = rgba255(212, 208, 200, 250);
+        p.text = rgb(16, 16, 16);
+        p.textDim = rgb(64, 64, 64);
+        p.textFaint = rgb(110, 110, 110);
+        p.stroke = rgba255(128, 128, 128, 200);
+        p.strokeStrong = rgba255(64, 64, 64, 230);
+        p.chip = rgba255(255, 255, 255, 100);
+        p.shadow = rgba255(0, 0, 0, 90);
+        p.onAccent = rgb(255, 255, 255);
+        p.scrim = rgba255(0, 128, 128, 220);
+        p.widgetTop = rgb(212, 208, 200);
+        p.widgetBot = rgb(192, 192, 192);
+        p.cornerScale = 0.0f;
+        p.dark = false;
+        p.retroBevel = true;
+        customWidget = true;
+    } else if (themeId == "macos") {
+        p.accent = rgb(10, 132, 255);
+        p.accent2 = rgb(100, 210, 255);
+        p.glass = rgba255(244, 246, 251, 205);
+        p.glassStrong = rgba255(250, 251, 255, 236);
+        p.text = rgb(22, 24, 29);
+        p.textDim = rgba255(22, 24, 29, 170);
+        p.textFaint = rgba255(22, 24, 29, 100);
+        p.stroke = rgba255(0, 0, 0, 30);
+        p.strokeStrong = rgba255(0, 0, 0, 72);
+        p.chip = rgba255(255, 255, 255, 170);
+        p.shadow = rgba255(0, 0, 0, 70);
+        p.onAccent = rgb(255, 255, 255);
+        p.scrim = rgba255(255, 255, 255, 190);
+        p.widgetTop = rgb(247, 249, 253);
+        p.widgetBot = rgb(219, 228, 242);
+        p.cornerScale = 1.35f;
+        p.dark = false;
+        customWidget = true;
+    } else if (themeId == "psp") {
+        p.accent = rgb(56, 160, 255);
+        p.accent2 = rgb(100, 215, 255);
+        p.glass = rgba255(5, 9, 20, 220);
+        p.glassStrong = rgba255(8, 14, 28, 246);
+        p.text = rgb(242, 247, 255);
+        p.textDim = rgba255(206, 226, 255, 180);
+        p.textFaint = rgba255(170, 195, 230, 115);
+        p.stroke = rgba255(110, 190, 255, 80);
+        p.strokeStrong = rgba255(130, 215, 255, 155);
+        p.chip = rgba255(90, 170, 255, 40);
+        p.shadow = rgba255(0, 0, 0, 160);
+        p.onAccent = rgb(4, 10, 22);
+        p.widgetTop = rgb(10, 20, 40);
+        p.widgetBot = rgb(4, 8, 16);
+        p.cornerScale = 0.55f;
+        customWidget = true;
     } else {
         p.accent = rgb(79, 227, 193);
         p.accent2 = rgb(139, 124, 255);
@@ -300,7 +470,13 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
             }
         }
     }
-    p.onAccent = rgba255(7, 16, 24);
+    if (!customWidget) {
+        p.widgetTop = mixc(rgb(20, 27, 56), p.accent, 0.16f);
+        p.widgetBot = mixc(rgb(8, 11, 24), p.accent2, 0.13f);
+    }
+    p.onAccent = themeId == "win98" || themeId == "macos" ? rgb(255, 255, 255)
+                 : (p.dark && themeId != "psp" ? rgba255(7, 16, 24) : rgb(4, 10, 22));
+    if (themeId == "psp") p.onAccent = rgb(4, 10, 22);
     p.accentSoft = alphaOf(p.accent, 46);
     return p;
 }

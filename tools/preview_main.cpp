@@ -578,6 +578,58 @@ static void scnThemes() {
         s.boot();
         s.shot("theme_08_aurora_lavender_desktop");
     }
+    const char *newThemes[4] = {"socoma", "win98", "macos", "psp"};
+    for (int i = 0; i < 4; ++i) {
+        const std::string id = newThemes[i];
+        std::string cfg = makeCfg(id, "auto", "ru", 0);
+        cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + id + "\"");
+        Session s("theme_" + id, cfg);
+        s.boot();
+        s.shot("theme_" + (i == 0 ? std::string("09") : std::to_string(9 + i)) + "_" + id + "_desktop");
+    }
+}
+
+static void scnProfiles() {
+    {
+        Session s("profiles", kRichRu);
+        s.boot();
+        // Top bar: settings shortcut opens internal Settings (System section).
+        s.tap(206.0f, 38.0f);
+        s.settle(4, 0.02f);
+        s.shot("profile_01_top_settings");
+        // Back to desktop via brand pill.
+        s.tap(70.0f, 38.0f);
+        s.settle(4, 0.02f);
+        // Gallery and controllers system applets.
+        s.tap(254.0f, 38.0f);
+        s.settle(2, 0.02f);
+        s.tap(302.0f, 38.0f);
+        s.settle(2, 0.02f);
+        // Profile picker from the top-bar chip.
+        s.tap(875.0f, 38.0f);
+        s.settle(4, 0.02f);
+        s.shot("profile_02_picker");
+        s.press(Btn::Down);
+        s.settle(2, 0.02f);
+        s.shot("profile_03_picker_second");
+        s.press(Btn::Confirm);
+        s.settle(4, 0.02f);
+        s.shot("profile_04_selected_toast");
+        // Launch the focused desktop card (Zelda) and confirm the chosen uid is passed.
+        s.settle(70, 0.03f);
+        s.tapNow(252.0f, 267.0f);
+        for (int i = 0; i < 14; ++i) s.frame({}, 0.02f);
+        s.shot("profile_05_after_launch");
+        logLaunches(s, "profiles");
+    }
+    {
+        Session s("profiles_override", makeCfg("aurora", "auto", "ru", 0));
+        s.plat.setProfileApplies(false);
+        s.boot();
+        s.tap(875.0f, 38.0f);
+        s.settle(4, 0.02f);
+        s.shot("profile_06_override_note");
+    }
 }
 
 static void scnHonestUnknown() {
@@ -690,6 +742,7 @@ int main(int argc, char **argv) {
     if (want("confirm")) scnConfirmReset();
     if (want("dm")) scnDesktopManager();
     if (want("themes")) scnThemes();
+    if (want("profiles")) scnProfiles();
     if (want("honest")) scnHonestUnknown();
     if (want("corrupt")) scnCorruptConfig();
 

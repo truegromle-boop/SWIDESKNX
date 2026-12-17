@@ -4,6 +4,8 @@
 #include <fstream>
 #include <unordered_map>
 
+UiStyle gUiStyle;
+
 RGBA lerpColor(RGBA a, RGBA b, float t) { return mixc(a, b, t); }
 
 void Canvas::clear(RGBA c) {
@@ -224,7 +226,7 @@ void Canvas::fillHGradient(float x, float y, float w, float h, RGBA left, RGBA r
 
 void Canvas::softShadow(float x, float y, float w, float h, float r, float blur, float spread, RGBA color) {
     if (color.a == 0 || blur <= 0.0f) return;
-    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    r = std::clamp(r * gUiStyle.cornerScale, 0.0f, std::min(w, h) * 0.5f);
     const float pad = blur + spread + 2.0f;
     const int bx0 = std::max(0, static_cast<int>(std::floor(x - pad)));
     const int by0 = std::max(0, static_cast<int>(std::floor(y - pad)));

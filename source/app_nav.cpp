@@ -832,6 +832,20 @@ void App::changeTheme(int delta) {
     if (config_.theme == themeDefs()[static_cast<size_t>(idx)].id) return;
     config_.theme = themeDefs()[static_cast<size_t>(idx)].id;
     applyPalette();
+    if (!config_.desktops.empty()) {
+        const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+        Desktop &d = config_.desktops[static_cast<size_t>(di)];
+        std::string wp = config_.theme;
+        if (wp == "sunset") wp = "dusk";
+        else if (wp == "mint") wp = "forest";
+        if (wp == "aurora" || wp == "dusk" || wp == "ocean" || wp == "ember" || wp == "forest" || wp == "mono" ||
+            wp == "socoma" || wp == "win98" || wp == "macos" || wp == "psp") {
+            if (d.wallpaper != wp) {
+                d.wallpaper = wp;
+                applyWallpaperNow(true);
+            }
+        }
+    }
     saveConfig();
     dirty_ = true;
     showToast((ru() ? "Тема: " : "Theme: ") + themeName(config_.theme), 0);

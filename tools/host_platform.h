@@ -39,13 +39,20 @@ public:
                              bool &canceled) override;
 
     LaunchOutcome launchGame(const std::string &gameId) override;
+    LaunchOutcome launchGameAs(const std::string &gameId, const std::string &profileUid) override;
     LaunchOutcome launchHomebrew(const std::string &path) override;
+    std::vector<ConsoleProfile> listProfiles() override;
+    std::string defaultProfileUid() override;
+    bool profileSelectionApplies() const override { return profileApplies_; }
+    bool openGallery() override;
+    bool openControllersMenu() override;
 
     bool isSimulated() const override { return true; }
     void logLine(const std::string &line) override;
 
     // Test hooks.
     void setUnknownInfo(bool u) { unknownInfo_ = u; }
+    void setProfileApplies(bool v) { profileApplies_ = v; }
     void queueKeyboard(const std::string &s) { kbQueue_.push_back(s); }
     bool scanGamesOk = true;
     bool scanHomebrewOk = true;
@@ -61,6 +68,7 @@ private:
     std::string cfgDir_;
     std::string lang_ = "ru";
     bool unknownInfo_ = false;
+    bool profileApplies_ = true;
     std::deque<std::string> kbQueue_;
     std::deque<DiscoveredGame> scanGameQueue_;
     std::deque<DiscoveredHomebrew> scanHbQueue_;

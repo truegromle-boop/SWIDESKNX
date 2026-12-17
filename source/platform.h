@@ -114,6 +114,13 @@ struct LaunchOutcome {
     std::string error;
 };
 
+struct ConsoleProfile {
+    std::string uid;      // 32 hex characters (AccountUid u64 pair)
+    std::string nickname;
+    Image avatar;         // optional profile JPEG decoded to RGBA
+    bool avatarValid = false;
+};
+
 // SteamGridDB artwork picker support.
 struct SgdbMatch {
     uint64_t id = 0;
@@ -219,7 +226,19 @@ public:
 
     // Launching. Both must be called after the launching frame has been presented.
     virtual LaunchOutcome launchGame(const std::string &gameId) = 0;
+    virtual LaunchOutcome launchGameAs(const std::string &gameId, const std::string &profileUid) {
+        (void)profileUid;
+        return launchGame(gameId);
+    }
     virtual LaunchOutcome launchHomebrew(const std::string &path) = 0;
+
+    // Console account profiles and system applets.
+    virtual std::vector<ConsoleProfile> listProfiles() { return {}; }
+    virtual std::string defaultProfileUid() { return ""; }
+    // Whether the selected profile is actually applied when launching a game in the current mode.
+    virtual bool profileSelectionApplies() const { return true; }
+    virtual bool openGallery() { return false; }
+    virtual bool openControllersMenu() { return false; }
 
     virtual bool isSimulated() const { return false; }
     virtual bool exitRequested() const { return false; } // e.g. a successful game launch on Switch

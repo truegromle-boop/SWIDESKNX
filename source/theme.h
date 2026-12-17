@@ -53,7 +53,11 @@ struct Palette {
     RGBA warning;
     RGBA success;
     RGBA scrim;
+    RGBA widgetTop;
+    RGBA widgetBot;
+    float cornerScale = 1.0f;
     bool dark = true;
+    bool retroBevel = false; // classic 3D bevel chrome (Win98 theme)
 };
 
 Palette makePalette(const std::string &themeId, const std::string &accentId);

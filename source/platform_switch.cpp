@@ -15,6 +15,9 @@
 #include "../vendor/stb_image.h"
 
 #include <switch.h>
+#include <switch/applets/album_la.h>
+#include <switch/applets/hid_la.h>
+#include <switch/applets/libapplet.h>
 #include <curl/curl.h>
 
 #include <algorithm>
@@ -221,6 +224,32 @@ std::string hexTitleId(u64 id) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(id));
     return std::string(buf);
+}
+
+std::string hexAccountUid(const AccountUid &uid) {
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%016llx%016llx", static_cast<unsigned long long>(uid.uid[0]),
+                  static_cast<unsigned long long>(uid.uid[1]));
+    return std::string(buf);
+}
+
+bool parseAccountUid(const std::string &s, AccountUid &out) {
+    out = AccountUid{};
+    if (s.size() != 32) return false;
+    auto parse16 = [](const std::string &t, u64 &v) {
+        u64 r = 0;
+        for (char c : t) {
+            int d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            else return false;
+            r = (r << 4) | static_cast<u64>(d);
+        }
+        v = r;
+        return true;
+    };
+    return parse16(s.substr(0, 16), out.uid[0]) && parse16(s.substr(16, 16), out.uid[1]);
 }
 
 bool parseGameId(const std::string &id, u64 &out) {
@@ -1235,7 +1264,9 @@ public:
         return std::string(buf.data());
     }
 
-    LaunchOutcome launchGame(const std::string &gameId) override {
+    LaunchOutcome launchGame(const std::string &gameId) override { return launchGameAs(gameId, std::string()); }
+
+    LaunchOutcome launchGameAs(const std::string &gameId, const std::string &profileUid) override {
         LaunchOutcome o;
         u64 id = 0;
         if (!parseGameId(gameId, id) || id == 0) {
@@ -1243,49 +1274,59 @@ public:
             LOG_WARN("launchGame: invalid id %s", gameId.c_str());
             return o;
         }
+        AccountUid chosen {};
+        bool haveChosen = false;
+        if (!profileUid.empty() && parseAccountUid(profileUid, chosen) && accountUidIsValid(&chosen)) {
+            haveChosen = true;
+        }
+        if (!haveChosen && accOk_) {
+            AccountUid candidate {};
+            if (R_SUCCEEDED(accountGetPreselectedUser(&candidate)) && accountUidIsValid(&candidate)) {
+                chosen = candidate;
+                haveChosen = true;
+            } else if (R_SUCCEEDED(accountGetLastOpenedUser(&candidate)) && accountUidIsValid(&candidate)) {
+                chosen = candidate;
+                haveChosen = true;
+            }
+        }
         const AppletType at = appletGetAppletType();
         const bool appMode = (at == AppletType_Application || at == AppletType_SystemApplication);
-        LOG_INFO("launchGame: begin id=%s mode=%s", hexTitleId(id).c_str(), appMode ? "application" : "applet");
+        LOG_INFO("launchGame: begin id=%s mode=%s selectedUid=%s chosen=%d", hexTitleId(id).c_str(),
+                 appMode ? "application" : "applet", haveChosen ? hexAccountUid(chosen).c_str() : "none",
+                 haveChosen ? 1 : 0);
         Result rc = 0;
         if (appMode) {
-            LOG_INFO("launchGame: appletRequestLaunchApplication");
-            rc = appletRequestLaunchApplication(id, nullptr);
-        } else {
-            // Home-menu launch request through the general channel ("SAMS"):
-            // the system HOME applet picks the title id and user after we exit.
-            u64 uid0 = 0, uid1 = 0;
-            if (accOk_) {
-                AccountUid uid {};
-                if (R_SUCCEEDED(accountGetLastOpenedUser(&uid))) {
-                    uid0 = uid.uid[0];
-                    uid1 = uid.uid[1];
+            bool usedUserPath = false;
+            if (haveChosen) {
+                LOG_INFO("launchGame: appletRequestLaunchApplicationWithUserAndArgumentForDebug");
+                rc = appletRequestLaunchApplicationWithUserAndArgumentForDebug(id, &chosen, 1, false, nullptr, 0);
+                if (R_SUCCEEDED(rc)) {
+                    usedUserPath = true;
                 } else {
-                    LOG_WARN("launchGame: accountGetLastOpenedUser failed");
+                    logWriteResult(LogLevel::Warn, "launchGame: launchWithUser failed, falling back to current user", rc);
                 }
             }
-            struct SamsHeader {
-                u32 magic, version, msg, reserved;
-            } hdr {0x534D4153u, 1u, 100u, 0u};
-            struct SamsLaunch {
-                u64 titleId;
-                u64 uid[2];
-            } args {id, {uid0, uid1}};
-            AppletStorage st {};
-            bool storageCreated = false;
-            LOG_INFO("launchGame: appletCreateStorage for SAMS");
-            rc = appletCreateStorage(&st, static_cast<s64>(sizeof(hdr) + sizeof(args)));
-            if (R_SUCCEEDED(rc)) {
-                storageCreated = true;
-                LOG_INFO("launchGame: appletStorageWrite");
-                rc = appletStorageWrite(&st, 0, &hdr, sizeof(hdr));
-                if (R_SUCCEEDED(rc)) rc = appletStorageWrite(&st, static_cast<s64>(sizeof(hdr)), &args, sizeof(args));
+            if (!usedUserPath) {
+                LOG_INFO("launchGame: appletRequestLaunchApplication");
+                rc = appletRequestLaunchApplication(id, nullptr);
             }
-            if (R_SUCCEEDED(rc)) {
-                LOG_INFO("launchGame: appletPushToGeneralChannel");
-                rc = appletPushToGeneralChannel(&st); // closes the storage itself
-                storageCreated = false;
+            LOG_INFO("launchGame: app mode result userPath=%d rc=0x%X", usedUserPath ? 1 : 0, rc);
+        } else {
+            // Library-applet mode: ask qlaunch via SAMS RequestToLaunchApplication
+            // (message 0x20) with the chosen account uid when supported.
+            if (haveChosen && hosversionAtLeast(11, 0, 0)) {
+                LOG_INFO("launchGame: libappletRequestToLaunchApplication uid=%s", hexAccountUid(chosen).c_str());
+                rc = libappletRequestToLaunchApplication(id, chosen, nullptr, 0, 0);
+                if (R_SUCCEEDED(rc)) {
+                    LOG_INFO("launchGame: SAMS 0x20 accepted");
+                } else {
+                    logWriteResult(LogLevel::Warn, "launchGame: SAMS 0x20 failed, using library applet launch", rc);
+                }
             }
-            if (storageCreated) appletStorageClose(&st);
+            if (R_FAILED(rc)) {
+                LOG_INFO("launchGame: appletRequestLaunchApplication (library applet)");
+                rc = appletRequestLaunchApplication(id, nullptr);
+            }
         }
         char code[24];
         std::snprintf(code, sizeof(code), "0x%X", rc);
@@ -1303,6 +1344,84 @@ public:
         exitAfterLaunch_ = true;
         o.ok = true;
         return o;
+    }
+
+    std::vector<ConsoleProfile> listProfiles() override {
+        if (profilesLoaded_) return profiles_;
+        if (!accOk_) return profiles_;
+        profilesLoaded_ = true;
+        AccountUid uids[8] {};
+        s32 actual = 0;
+        const Result rc = accountListAllUsers(uids, 8, &actual);
+        if (R_FAILED(rc) || actual <= 0) {
+            logWriteResult(LogLevel::Warn, "platform: accountListAllUsers failed", rc);
+            return profiles_;
+        }
+        const s32 count = std::min<s32>(actual, 8);
+        for (s32 i = 0; i < count; ++i) {
+            if (!accountUidIsValid(&uids[i])) continue;
+            ConsoleProfile p;
+            p.uid = hexAccountUid(uids[i]);
+            p.nickname = "Player " + std::to_string(profiles_.size() + 1);
+            AccountProfile prof {};
+            if (R_SUCCEEDED(accountGetProfile(&prof, uids[i]))) {
+                AccountProfileBase base {};
+                AccountUserData udata {};
+                if (R_SUCCEEDED(accountProfileGet(&prof, &udata, &base)) && base.nickname[0] != '\0') {
+                    p.nickname = boundedField(base.nickname, sizeof(base.nickname));
+                }
+                u32 imgSize = 0;
+                if (R_SUCCEEDED(accountProfileGetImageSize(&prof, &imgSize)) && imgSize > 0 && imgSize <= 0x40000) {
+                    std::vector<unsigned char> buf(imgSize);
+                    u32 got = 0;
+                    if (R_SUCCEEDED(accountProfileLoadImage(&prof, buf.data(), buf.size(), &got)) && got > 0 &&
+                        got <= buf.size()) {
+                        if (decodeJpegImage(buf.data(), static_cast<int>(got), p.avatar) && p.avatar.valid()) {
+                            p.avatarValid = true;
+                        }
+                    }
+                }
+                accountProfileClose(&prof);
+            }
+            profiles_.push_back(std::move(p));
+        }
+        LOG_INFO("platform: profiles loaded=%zu", profiles_.size());
+        return profiles_;
+    }
+
+    std::string defaultProfileUid() override {
+        if (!accOk_) return "";
+        AccountUid uid {};
+        if (R_SUCCEEDED(accountGetPreselectedUser(&uid)) && accountUidIsValid(&uid)) return hexAccountUid(uid);
+        if (R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid)) return hexAccountUid(uid);
+        return "";
+    }
+
+    bool profileSelectionApplies() const override {
+        // SAMS RequestToLaunchApplication (0x20) with an explicit account uid is only
+        // deliverable from a LibraryApplet. In Application (title override) mode the
+        // retail system launches the title under the user chosen by the system.
+        return appletGetAppletType() == AppletType_LibraryApplet && hosversionAtLeast(11, 0, 0);
+    }
+
+    bool openGallery() override {
+        const u64 t0 = armGetSystemTick();
+        LOG_INFO("platform: openGallery begin");
+        const Result rc = albumLaShowAllAlbumFiles();
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openGallery result", rc);
+        LOG_INFO("platform: openGallery elapsed_ms=%llu",
+                 static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - t0)));
+        return R_SUCCEEDED(rc);
+    }
+
+    bool openControllersMenu() override {
+        LOG_INFO("platform: openControllersMenu begin");
+        HidLaControllerSupportArg arg {};
+        hidLaCreateControllerSupportArg(&arg);
+        HidLaControllerSupportResultInfo result {};
+        const Result rc = hidLaShowControllerSupport(&result, &arg);
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openControllersMenu result", rc);
+        return R_SUCCEEDED(rc);
     }
 
     LaunchOutcome launchHomebrew(const std::string &path) override {
@@ -1836,6 +1955,9 @@ private:
     int sgdbPublished_ = 0;
     int sgdbPreviewToken_ = 0;
     uint64_t sgdbRevision_ = 0;
+
+    std::vector<ConsoleProfile> profiles_;
+    bool profilesLoaded_ = false;
 };
 
 } // namespace

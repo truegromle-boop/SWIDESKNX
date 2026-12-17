@@ -54,6 +54,7 @@ bool App::init() {
     loadInitialConfig();
     platform_.setLanguage(config_.language);
     applyPalette();
+    loadProfiles();
     LOG_INFO("app: config ready desktops=%zu active=%d firstRun=%d language=%s theme=%s", config_.desktops.size(),
              config_.activeDesktop, config_.firstRun ? 1 : 0, config_.language.c_str(), config_.theme.c_str());
 
@@ -149,7 +150,13 @@ bool App::loadInitialConfig() {
     return loaded;
 }
 
-void App::applyPalette() { pal_ = makePalette(config_.theme, config_.accent); }
+void App::applyPalette() {
+    pal_ = makePalette(config_.theme, config_.accent);
+    gUiStyle.cornerScale = pal_.cornerScale;
+    topbarCacheValid_ = false;
+    bgCacheValid_ = false;
+    widgetSprites_.clear();
+}
 
 bool App::saveConfig() {
     cleanupItemState(config_);
@@ -972,6 +979,9 @@ void App::navigate(uint32_t p) {
     case Overlay::SteamGrid:
         navigateSteamGrid(p);
         return;
+    case Overlay::Profiles:
+        navigateProfiles(p);
+        return;
     case Overlay::None:
         break;
     }
@@ -987,6 +997,42 @@ void App::navigate(uint32_t p) {
 void App::handleAction(const std::string &action) {
     if (action.empty() || action == "swallow" || action == "noop" || action == "menu:disabled") return;
     if (action == "sgdb:none") return;
+    if (action == "top:settings") {
+        if (screen_ != Screen::Settings) settingsReturn_ = screen_;
+        overlay_ = Overlay::None;
+        screen_ = Screen::Settings;
+        settingsSection_ = 2;
+        settingsRow_ = 0;
+        dirty_ = true;
+        return;
+    }
+    if (action == "top:gallery") {
+        const bool ok = platform_.openGallery();
+        if (!ok) showToast(tr("Галерея недоступна", "Gallery unavailable"), 0);
+        dirty_ = true;
+        return;
+    }
+    if (action == "top:pads") {
+        const bool ok = platform_.openControllersMenu();
+        if (!ok) showToast(tr("Меню контроллеров недоступно", "Controllers menu unavailable"), 0);
+        dirty_ = true;
+        return;
+    }
+    if (action == "top:profile") {
+        openProfilePicker();
+        return;
+    }
+    if (action == "profile:panel") return;
+    if (action == "profile:outside" || action == "profile:close") {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    if (startsWith(action, "profile:")) {
+        int idx = 0;
+        if (parseIntStrict(action.substr(8), idx)) selectProfile(idx);
+        return;
+    }
     if (action == "sgdb:close" || action == "sgdb:back") {
         if (!sgdb_.busy) {
             overlay_ = Overlay::None;
@@ -1571,7 +1617,7 @@ void App::executeLaunch() {
             out = platform_.launchHomebrew(path);
         }
     } else {
-        out = platform_.launchGame(launchId_);
+        out = platform_.launchGameAs(launchId_, config_.selectedProfileUid);
     }
 
     if (!out.ok) {

@@ -347,14 +347,16 @@ Config defaultConfig(Lang lang) {
 }
 
 static bool knownTheme(const std::string &s) {
-    return s == "aurora" || s == "sunset" || s == "mint" || s == "mono";
+    return s == "aurora" || s == "sunset" || s == "mint" || s == "mono" || s == "socoma" || s == "win98" ||
+           s == "macos" || s == "psp";
 }
 static bool knownAccent(const std::string &s) {
     return s == "auto" || s == "mint" || s == "sky" || s == "lavender" || s == "coral" || s == "amber" ||
            s == "rose";
 }
 static bool knownWallpaper(const std::string &s) {
-    return s == "aurora" || s == "dusk" || s == "ocean" || s == "ember" || s == "forest" || s == "mono";
+    return s == "aurora" || s == "dusk" || s == "ocean" || s == "ember" || s == "forest" || s == "mono" ||
+           s == "socoma" || s == "win98" || s == "macos" || s == "psp";
 }
 
 static std::string getStr(const json &j, const char *key, const std::string &def) {
@@ -405,6 +407,15 @@ int sanitizeConfig(Config &cfg) {
             if (ch >= 33 && ch <= 126) cleaned.push_back(static_cast<char>(ch));
         }
         cfg.steamGridDbKey = std::move(cleaned);
+    }
+    {
+        std::string cleaned;
+        for (char ch : cfg.selectedProfileUid) {
+            if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+                cleaned.push_back(static_cast<char>(ch >= 'A' && ch <= 'F' ? ch - 'A' + 'a' : ch));
+            }
+        }
+        cfg.selectedProfileUid = cleaned.size() == 32 ? cleaned : std::string();
     }
     if (cfg.sort != "name" && cfg.sort != "recent" && cfg.sort != "size") cfg.sort = "name";
     if (cfg.filter != "all" && cfg.filter != "game" && cfg.filter != "homebrew" && cfg.filter != "widget")
@@ -498,6 +509,7 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.sort = getStr(j, "sort", "name");
     c.filter = getStr(j, "filter", "all");
     c.steamGridDbKey = getStr(j, "steamGridDbKey", "");
+    c.selectedProfileUid = getStr(j, "selectedProfileUid", "");
     bool hasDesktopsKey = false;
     if (j.contains("desktops") && j["desktops"].is_array()) hasDesktopsKey = true;
     c.firstRun = getBool(j, "firstRun", !hasDesktopsKey);
@@ -557,6 +569,7 @@ std::string serializeConfig(const Config &cfg) {
     j["sort"] = cfg.sort;
     j["filter"] = cfg.filter;
     j["steamGridDbKey"] = cfg.steamGridDbKey;
+    j["selectedProfileUid"] = cfg.selectedProfileUid;
     j["firstRun"] = cfg.firstRun;
 
     json items = json::object();

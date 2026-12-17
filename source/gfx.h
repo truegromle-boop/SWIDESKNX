@@ -123,11 +123,17 @@ public:
     void blit(const Canvas &other, float x, float y, float opacity = 1.0f);
 };
 
+// Global UI shape style applied by the drawing primitives (corner rounding).
+struct UiStyle {
+    float cornerScale = 1.0f;
+};
+extern UiStyle gUiStyle;
+
 // Horizontal extent of a rounded rectangle at vertical sample fy.
 // Returns false when the sample is outside the rectangle.
 inline bool roundedRowExtent(float x, float y, float w, float h, float r, float fy, float &xl, float &xr) {
     if (w <= 0.0f || h <= 0.0f || fy <= y || fy >= y + h) return false;
-    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    r = std::clamp(r * gUiStyle.cornerScale, 0.0f, std::min(w, h) * 0.5f);
     const float cx = x + w * 0.5f;
     float half = w * 0.5f;
     float dy = 0.0f;

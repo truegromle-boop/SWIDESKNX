@@ -247,13 +247,13 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         chipFill = rgba255(255, 255, 255, 196);
         chipStroke = rgba255(20, 26, 44, 30);
     } else {
-        ink = rgb(255, 255, 255);
-        dim = ui::whiteDim();
-        track = rgba255(255, 255, 255, 36);
+        ink = pal_.text;
+        dim = pal_.textDim;
+        track = alphaOf(pal_.text, 40);
         fillCol = pal_.accent;
         accentCol = pal_.accent;
-        chipFill = rgba255(255, 255, 255, 24);
-        chipStroke = rgba255(255, 255, 255, 50);
+        chipFill = pal_.chip;
+        chipStroke = pal_.strokeStrong;
     }
 
     const float radius = 20.0f;
@@ -268,28 +268,40 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         top = rgb(247, 249, 253);
         bot = rgb(221, 227, 243);
     } else {
-        top = mixc(rgb(20, 27, 56), pal_.accent, 0.16f);
-        bot = mixc(rgb(8, 11, 24), pal_.accent2, 0.13f);
+        top = pal_.widgetTop;
+        bot = pal_.widgetBot;
     }
     top.a = bot.a = 255;
-    c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(top.r, top.g, top.b, 255));
-    ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);
-    float big = std::max(r.w, r.h);
-    if (accent) {
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.84f, r.y + r.h * 0.10f, big * 0.58f,
-                      rgba255(255, 255, 255, 54));
-    } else if (light) {
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.84f, r.y + r.h * 0.10f, big * 0.62f,
-                      alphaMul(pal_.accent, 0.20f));
+    if (pal_.retroBevel) {
+        c.fillRect(r.x, r.y, r.w, r.h, top);
+        c.fillRect(r.x, r.y, r.w, 2.0f, rgb(255, 255, 255));
+        c.fillRect(r.x, r.y, 2.0f, r.h, rgb(255, 255, 255));
+        c.fillRect(r.x, r.y + r.h - 2.0f, r.w, 2.0f, rgb(64, 64, 64));
+        c.fillRect(r.x + r.w - 2.0f, r.y, 2.0f, r.h, rgb(64, 64, 64));
+        c.fillRect(r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, 1.0f, rgb(223, 223, 223));
+        c.fillRect(r.x + 2.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(223, 223, 223));
+        c.fillRect(r.x + 2.0f, r.y + r.h - 3.0f, r.w - 4.0f, 1.0f, rgb(128, 128, 128));
+        c.fillRect(r.x + r.w - 3.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(128, 128, 128));
     } else {
-        float ga = dark ? 0.16f : 0.30f;
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.82f, r.y + r.h * 0.12f, big * 0.62f,
-                      alphaMul(pal_.accent, ga));
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.10f, r.y + r.h * 0.96f, big * 0.52f,
-                      alphaMul(pal_.accent2, 0.18f));
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(top.r, top.g, top.b, 255));
+        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);
+        float big = std::max(r.w, r.h);
+        if (accent) {
+            ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.84f, r.y + r.h * 0.10f, big * 0.58f,
+                          rgba255(255, 255, 255, 54));
+        } else if (light) {
+            ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.84f, r.y + r.h * 0.10f, big * 0.62f,
+                          alphaMul(pal_.accent, 0.20f));
+        } else {
+            float ga = dark ? 0.16f : 0.30f;
+            ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.82f, r.y + r.h * 0.12f, big * 0.62f,
+                          alphaMul(pal_.accent, ga));
+            ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.10f, r.y + r.h * 0.96f, big * 0.52f,
+                          alphaMul(pal_.accent2, 0.18f));
+        }
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.2f,
+                          (light || accent) ? rgba255(255, 255, 255, 96) : rgba255(255, 255, 255, 42));
     }
-    c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.2f,
-                      (light || accent) ? rgba255(255, 255, 255, 96) : rgba255(255, 255, 255, 42));
 
     // Widget name chip (top-left).
     const bool compactW = r.w < 220.0f;

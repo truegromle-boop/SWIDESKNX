@@ -21,7 +21,7 @@ struct RectF {
 };
 
 enum class Screen { Desktop, Library, Settings };
-enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid };
+enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, ResetAppearance };
 
@@ -229,6 +229,8 @@ private:
     std::string launchId_;
     std::string launchTitle_;
     ObjType launchType_ = ObjType::Game;
+    std::vector<ConsoleProfile> profiles_;
+    int profileIndex_ = 0;
 
     // settings
     int settingsSection_ = 0;
@@ -345,6 +347,12 @@ private:
     void moveCardToDesktop(int cardIndex, int targetDesktop);
     void openCardDetails(const std::string &itemId);
     void openSteamGridPicker(const std::string &itemId);
+    void loadProfiles();
+    const ConsoleProfile *selectedProfile() const;
+    void openProfilePicker();
+    void navigateProfiles(uint32_t p);
+    void selectProfile(int index);
+    void drawProfilesOverlay(Canvas &c);
     void pollSteamGrid();
     void navigateSteamGrid(uint32_t p);
     void sgdbStartAssets(int index);

@@ -46,6 +46,23 @@ void App::addHit(const std::string &action, float x, float y, float w, float h) 
 
 void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool strong, bool shadow) {
     RGBA base = strong ? pal_.glassStrong : pal_.glass;
+    if (pal_.retroBevel) {
+        // Classic Win98-style 3D bevel: light top/left edge, dark bottom/right edge.
+        c.fillRect(x, y, w, h, base);
+        const RGBA hi = rgb(255, 255, 255);
+        const RGBA mid = rgb(223, 223, 223);
+        const RGBA lo = rgb(64, 64, 64);
+        const RGBA midLo = rgb(128, 128, 128);
+        c.fillRect(x, y, w, 2.0f, hi);
+        c.fillRect(x, y, 2.0f, h, hi);
+        c.fillRect(x, y + h - 2.0f, w, 2.0f, lo);
+        c.fillRect(x + w - 2.0f, y, 2.0f, h, lo);
+        c.fillRect(x + 2.0f, y + 2.0f, w - 4.0f, 1.0f, mid);
+        c.fillRect(x + 2.0f, y + 2.0f, 1.0f, h - 4.0f, mid);
+        c.fillRect(x + 2.0f, y + h - 3.0f, w - 4.0f, 1.0f, midLo);
+        c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
+        return;
+    }
     if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
     RGBA top = mixc(base, rgb(255, 255, 255), 0.10f);
     top.a = base.a;
@@ -226,14 +243,17 @@ void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float 
 // ---------------------------------------------------------------------------
 
 void App::drawBackground(Canvas &c) {
+    const RGBA topScrim = pal_.dark ? rgba255(3, 5, 12, 118) : rgba255(255, 255, 255, 0);
+    const RGBA bottomScrim = pal_.dark ? rgba255(3, 5, 12, 158) : rgba255(0, 0, 0, 58);
+    const std::string cacheKey = wpTo_ + "|" + config_.theme;
     if (wpFade_ >= 1.0f) {
-        if (!bgCacheValid_ || bgCache_.w != c.w || bgCache_.h != c.h || bgCacheKey_ != wpTo_) {
+        if (!bgCacheValid_ || bgCache_.w != c.w || bgCache_.h != c.h || bgCacheKey_ != cacheKey) {
             bgCache_.resize(c.w, c.h);
             drawWallpaper(bgCache_, wpTo_, 0, 0, kW, kH, 1.0f);
             // Legibility scrims for the top bar and the dock area.
-            bgCache_.fillVGradient(0, 0, kW, 118, rgba255(3, 5, 12, 118), rgba255(3, 5, 12, 0));
-            bgCache_.fillVGradient(0, 548, kW, 172, rgba255(3, 5, 12, 0), rgba255(3, 5, 12, 158));
-            bgCacheKey_ = wpTo_;
+            bgCache_.fillVGradient(0, 0, kW, 118, topScrim, withAlpha(topScrim, 0));
+            bgCache_.fillVGradient(0, 548, kW, 172, withAlpha(bottomScrim, 0), bottomScrim);
+            bgCacheKey_ = cacheKey;
             bgCacheValid_ = true;
         }
         if (c.w == bgCache_.w && c.h == bgCache_.h) {
@@ -249,8 +269,8 @@ void App::drawBackground(Canvas &c) {
         drawWallpaper(c, wpTo_, 0, 0, kW, kH, 1.0f);
     }
     // Legibility scrims for the top bar and the dock area.
-    c.fillVGradient(0, 0, kW, 118, rgba255(3, 5, 12, 118), rgba255(3, 5, 12, 0));
-    c.fillVGradient(0, 548, kW, 172, rgba255(3, 5, 12, 0), rgba255(3, 5, 12, 158));
+    c.fillVGradient(0, 0, kW, 118, topScrim, withAlpha(topScrim, 0));
+    c.fillVGradient(0, 548, kW, 172, withAlpha(bottomScrim, 0), bottomScrim);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,8 +283,8 @@ void App::drawTopBar(Canvas &c) {
     bs.weight = FontWeight::SemiBold;
     bs.size = 20.0f;
     bs.color = pal_.text;
-    float brandTw = text_.width(bs, "DeskNX");
-    float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
+    const float brandTw = text_.width(bs, "DeskNX");
+    const float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
     drawGlass(c, 24, 14, brandW, 48, 24, false, true);
     ui::roundVGrad(c, 38, 22, 32, 32, 10, pal_.accent, pal_.accent2);
     c.strokeRoundRect(38.5f, 22.5f, 31, 31, 9.5f, 1.0f, alphaOf(rgb(255, 255, 255), 70));
@@ -275,36 +295,44 @@ void App::drawTopBar(Canvas &c) {
     textVC(c, 54, 22, 32, ds, "D");
     textVL(c, 80, 14, 48, bs, "DeskNX");
 
+    // Quick tools: settings, gallery, controllers.
+    const Icon toolIcons[3] = {Icon::Settings, Icon::Folder, Icon::Gamepad};
+    for (int i = 0; i < 3; ++i) {
+        const float bx = 184.0f + static_cast<float>(i) * 48.0f;
+        const bool active = (i == 0 && screen_ == Screen::Settings);
+        drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 14.0f, active, true);
+        if (active) c.strokeRoundRect(bx + 1.0f, 17.0f, 42.0f, 42.0f, 13.0f, 1.6f, pal_.accent);
+        drawIcon(c, toolIcons[i], bx + 22.0f, 38.0f, 20.0f, active ? pal_.accent : pal_.text);
+    }
+
     // Center pill.
-    float cx = kW * 0.5f, pillW = 340.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
+    const float cx = kW * 0.5f, pillW = 280.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
     drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
     if (screen_ == Screen::Desktop) {
-        int n = static_cast<int>(config_.desktops.size());
-        int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
-        // Prev / next chevrons.
+        const int n = static_cast<int>(config_.desktops.size());
+        const int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
         for (int side = 0; side < 2; ++side) {
-            float bx = side == 0 ? pillX + 26.0f : pillX + pillW - 26.0f;
-            float by = pillY + pillH * 0.5f;
-            bool can = n > 1;
-            c.fillCircle(bx, by, 16.0f, rgba255(255, 255, 255, 18));
-            c.strokeCircle(bx, by, 16.0f, 1.0f, alphaOf(rgb(255, 255, 255), 30));
-            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 16.0f,
+            const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
+            const float by = pillY + pillH * 0.5f;
+            const bool can = n > 1;
+            c.fillCircle(bx, by, 14.0f, rgba255(255, 255, 255, 18));
+            c.strokeCircle(bx, by, 14.0f, 1.0f, alphaOf(rgb(255, 255, 255), 30));
+            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 15.0f,
                      can ? pal_.text : pal_.textFaint);
         }
-        std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
+        const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
         ns.weight = FontWeight::SemiBold;
-        ns.size = 16.0f;
+        ns.size = 15.0f;
         ns.color = pal_.text;
-        float maxNameW = pillW - 112.0f;
+        const float maxNameW = pillW - 104.0f;
         textVC(c, cx, pillY + 3.0f, 26.0f, ns, text_.ellipsize(maxNameW, ns, name));
-        // Page dots.
         if (n > 0) {
             const float dotW = 4.0f, activeW = 14.0f, gap = 5.0f;
             float total = 0.0f;
             for (int i = 0; i < n; ++i) total += (i == di ? activeW : dotW) + (i > 0 ? gap : 0.0f);
             float px = cx - total * 0.5f;
-            float py = pillY + 38.0f;
+            const float py = pillY + 38.0f;
             for (int i = 0; i < n; ++i) {
                 if (i == di) {
                     ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
@@ -316,71 +344,85 @@ void App::drawTopBar(Canvas &c) {
             }
         }
     } else {
-        Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
-        drawIcon(c, ic, pillX + 34.0f, pillY + pillH * 0.5f, 20.0f, pal_.accent);
+        const Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
+        drawIcon(c, ic, pillX + 30.0f, pillY + pillH * 0.5f, 20.0f, pal_.accent);
         TextStyle ts;
         ts.weight = FontWeight::SemiBold;
-        ts.size = 17.0f;
+        ts.size = 16.0f;
         ts.color = pal_.text;
-        textVL(c, pillX + 54.0f, pillY, pillH, ts, screen_ == Screen::Library ? tr("Библиотека", "Library")
-                                                                             : tr("Настройки", "Settings"));
+        textVL(c, pillX + 50.0f, pillY, pillH, ts,
+               screen_ == Screen::Library ? tr("Библиотека", "Library") : tr("Настройки", "Settings"));
         TextStyle ss;
         ss.weight = FontWeight::Medium;
-        ss.size = 12.5f;
+        ss.size = 12.0f;
         ss.color = pal_.textDim;
         std::string sub;
         if (screen_ == Screen::Library) sub = objectCountText(static_cast<int>(items_.size()), ru());
         else sub = settingSectionName(settingsSection_, ru());
-        textVR(c, pillX + pillW - 22.0f, pillY, pillH, ss, sub);
+        textVR(c, pillX + pillW - 16.0f, pillY, pillH, ss, text_.ellipsize(84.0f, ss, sub));
+    }
+
+    // Profile pill.
+    drawGlass(c, 792.0f, 14.0f, 166.0f, 48.0f, 24.0f, false, true);
+    const ConsoleProfile *sp = selectedProfile();
+    const float ax = 816.0f, ay = 38.0f;
+    if (sp) {
+        if (sp->avatarValid && sp->avatar.valid()) {
+            c.drawImageCover(sp->avatar, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, 1.0f);
+        } else {
+            ui::roundVGrad(c, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, pal_.accent, pal_.accent2);
+            std::string initial = "?";
+            auto cps = utf8Decode(sp->nickname);
+            if (!cps.empty()) {
+                uint32_t cp = cps.front();
+                if (cp >= 'a' && cp <= 'z') cp = cp - 'a' + 'A';
+                else if (cp >= 0x0430 && cp <= 0x044F) cp = cp - 0x0430 + 0x0410;
+                initial = utf8Encode(cp);
+            }
+            TextStyle its{FontWeight::Bold, 14.0f, pal_.onAccent};
+            textVC(c, ax, ay - 10.0f, 20.0f, its, initial);
+        }
+        TextStyle ps;
+        ps.weight = FontWeight::SemiBold;
+        ps.size = 13.5f;
+        ps.color = pal_.text;
+        textVL(c, 838.0f, 14.0f, 48.0f, ps, text_.ellipsize(108.0f, ps, sp->nickname));
+    } else {
+        c.fillCircle(ax, ay, 14.0f, alphaOf(pal_.textDim, 60));
+        drawIcon(c, Icon::Sparkles, ax, ay, 15.0f, pal_.textDim);
+        TextStyle ps{FontWeight::Medium, 13.0f, pal_.textDim};
+        textVL(c, 838.0f, 14.0f, 48.0f, ps, tr("Профиль", "Profile"));
     }
 
     // Time + date pill.
-    float timeW = 164.0f, timeX = 896.0f;
-    drawGlass(c, timeX, 14, timeW, 48, 24, false, true);
+    drawGlass(c, 970.0f, 14.0f, 148.0f, 48.0f, 24.0f, false, true);
     TextStyle ts;
     ts.weight = FontWeight::SemiBold;
-    ts.size = 17.0f;
+    ts.size = 15.5f;
     ts.color = pal_.text;
-    textVL(c, timeX + 18.0f, 14, 48, ts, formatTime(now_, false));
+    textVL(c, 986.0f, 14.0f, 48.0f, ts, formatTime(now_, false));
     TextStyle dt;
     dt.weight = FontWeight::Regular;
-    dt.size = 12.5f;
+    dt.size = 11.5f;
     dt.color = pal_.textDim;
-    textVR(c, timeX + timeW - 16.0f, 14, 48, dt, formatDateShort(now_));
+    textVR(c, 1102.0f, 14.0f, 48.0f, dt, formatDateShort(now_));
 
     // System pill.
-    float sysX = 1070.0f, sysW = 186.0f;
-    drawGlass(c, sysX, 14, sysW, 48, 24, false, true);
-    float sy = 38.0f;
-    RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
-    drawIcon(c, Icon::Wifi, sysX + 24.0f, sy, 22.0f, wifiCol);
-    if (sysInfo_.netKnown && !sysInfo_.netConnected) c.line(sysX + 15, sy + 11, sysX + 33, sy - 11, 1.8f, pal_.danger);
-    float batX = sysX + 44.0f;
-    drawBatteryGlyph(c, batX, sy, 1.0f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
+    drawGlass(c, 1130.0f, 14.0f, 126.0f, 48.0f, 24.0f, false, true);
+    const float sy = 38.0f;
+    const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
+    drawIcon(c, Icon::Wifi, 1152.0f, sy, 21.0f, wifiCol);
+    if (sysInfo_.netKnown && !sysInfo_.netConnected) c.line(1144.0f, sy + 10.0f, 1160.0f, sy - 10.0f, 1.8f, pal_.danger);
+    drawBatteryGlyph(c, 1170.0f, sy, 1.0f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
     TextStyle ps;
     ps.weight = FontWeight::SemiBold;
-    ps.size = 14.0f;
+    ps.size = 13.5f;
     ps.color = sysInfo_.batteryKnown ? pal_.text : pal_.textFaint;
-    std::string pct = sysInfo_.batteryKnown ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%" : "—";
-    textVL(c, batX + 44.0f, 14, 48, ps, pct);
-    if (sysInfo_.batteryKnown && sysInfo_.charging) {
-        // Small charging bolt.
-        float bx = batX + 44.0f + text_.width(ps, pct) + 13.0f;
-        float by = sy;
-        RGBA bolt = pal_.warning;
-        c.fillSDF(bx - 8, by - 10, 16, 20,
-                  [=](float px, float py) {
-                      float x = px - bx, y = py - by;
-                      // x = 0.30*|y| - 0.14 style lightning bolt
-                      float ax = std::fabs(x);
-                      float d = ax - (0.34f - 0.42f * std::fabs(y));
-                      d = std::max(d, std::fabs(y) - 0.92f);
-                      return d * 9.0f;
-                  },
-                  bolt);
-    }
+    const std::string pct = sysInfo_.batteryKnown
+                                ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%"
+                                : "—";
+    textVL(c, 1210.0f, 14.0f, 48.0f, ps, pct);
 }
-
 void App::addTopBarHits() {
     TextStyle bs;
     bs.weight = FontWeight::SemiBold;
@@ -388,16 +430,20 @@ void App::addTopBarHits() {
     const float brandTw = text_.width(bs, "DeskNX");
     const float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
     addHit("dock:desktop", 24, 14, brandW, 48);
+    addHit("top:settings", 184.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:gallery", 232.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:pads", 280.0f, 16.0f, 44.0f, 44.0f);
     if (screen_ == Screen::Desktop) {
-        const float pillW = 340.0f, pillH = 50.0f, pillY = 13.0f;
+        const float pillW = 280.0f, pillH = 50.0f, pillY = 13.0f;
         const float pillX = kW * 0.5f - pillW * 0.5f;
-        addHit("top:deskpill", pillX + 44, pillY, pillW - 88, pillH);
+        addHit("top:deskpill", pillX + 44.0f, pillY, pillW - 88.0f, pillH);
         for (int side = 0; side < 2; ++side) {
-            const float bx = side == 0 ? pillX + 26.0f : pillX + pillW - 26.0f;
+            const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
             const float by = pillY + pillH * 0.5f;
-            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 22, by - 22, 44, 44);
+            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 20.0f, by - 20.0f, 40.0f, 40.0f);
         }
     }
+    addHit("top:profile", 792.0f, 14.0f, 166.0f, 48.0f);
 }
 
 void App::drawTopBarCached(Canvas &c) {
@@ -410,6 +456,13 @@ void App::drawTopBarCached(Canvas &c) {
     key += config_.accent;
     key += '|';
     key += config_.language;
+    key += '|';
+    key += config_.selectedProfileUid;
+    if (const ConsoleProfile *sp = selectedProfile()) {
+        key += '|';
+        key += sp->nickname;
+        key += sp->avatarValid ? "|a1" : "|a0";
+    }
     key += '|';
     key += formatTime(now_, false);
     key += '|';
@@ -510,21 +563,37 @@ void App::drawDock(Canvas &c) {
 void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right) {
     // Modal overlays cover the screen and carry their own cues; page hints would be stale there.
     if (launching_ || overlay_ != Overlay::None) return;
-    const float y = 694.0f;
-    float x = 24.0f;
-    for (const HintItem &h : left) {
-        float w = keyHintWidth(h.key, h.label);
-        if (x + w > 820.0f) break;
-        drawKeyHint(c, x, y, h.key, h.label);
-        x += w + 16.0f;
+    const float y = 692.0f;
+    const float h = 28.0f;
+    // Left group.
+    std::vector<std::pair<const HintItem *, float>> leftVisible;
+    float leftTotal = 0.0f;
+    for (const HintItem &hint : left) {
+        const float w = keyHintWidth(hint.key, hint.label);
+        if (24.0f + leftTotal + w > 820.0f) break;
+        leftVisible.push_back({&hint, w});
+        leftTotal += w + 16.0f;
+    }
+    if (!leftVisible.empty()) {
+        const float groupW = leftTotal - 16.0f;
+        drawGlass(c, 16.0f, y - 5.0f, groupW + 16.0f, h + 2.0f, 15.0f, false, true);
+        float x = 24.0f;
+        for (const auto &entry : leftVisible) {
+            drawKeyHint(c, x, y, entry.first->key, entry.first->label);
+            x += entry.second + 16.0f;
+        }
     }
     // Right group right-aligned.
     float total = 0.0f;
     for (size_t i = 0; i < right.size(); ++i) total += keyHintWidth(right[i].key, right[i].label) + (i ? 16.0f : 0.0f);
-    float rx = kW - 24.0f - total;
-    for (const HintItem &h : right) {
-        drawKeyHint(c, rx, y, h.key, h.label);
-        rx += keyHintWidth(h.key, h.label) + 16.0f;
+    if (total > 0.0f) {
+        const float rx0 = kW - 24.0f - total;
+        drawGlass(c, rx0 - 8.0f, y - 5.0f, total + 16.0f, h + 2.0f, 15.0f, false, true);
+        float rx = rx0;
+        for (const HintItem &hint : right) {
+            drawKeyHint(c, rx, y, hint.key, hint.label);
+            rx += keyHintWidth(hint.key, hint.label) + 16.0f;
+        }
     }
 }
 

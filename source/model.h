@@ -81,6 +81,7 @@ struct Config {
     std::string sort = "name";   // name | recent | size
     std::string filter = "all";  // all | game | homebrew | widget
     std::string steamGridDbKey;  // SteamGridDB API key for cover artwork
+    std::string selectedProfileUid; // chosen console profile (32 hex chars) for game launches
     bool firstRun = true;
     std::map<std::string, ItemState> items;
     std::vector<Desktop> desktops;

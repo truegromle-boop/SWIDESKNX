@@ -313,6 +313,35 @@ LaunchOutcome HostPlatform::launchGame(const std::string &gameId) {
     return o;
 }
 
+std::vector<ConsoleProfile> HostPlatform::listProfiles() {
+    ConsoleProfile a;
+    a.uid = "00000000000000010000000000000001";
+    a.nickname = "Alex";
+    ConsoleProfile b;
+    b.uid = "00000000000000020000000000000002";
+    b.nickname = "Guest";
+    return {a, b};
+}
+
+std::string HostPlatform::defaultProfileUid() { return "00000000000000010000000000000001"; }
+
+LaunchOutcome HostPlatform::launchGameAs(const std::string &gameId, const std::string &profileUid) {
+    launchLog.push_back("launchGameAs " + gameId + " as " + (profileUid.empty() ? std::string("default") : profileUid));
+    LaunchOutcome o;
+    o.ok = true;
+    return o;
+}
+
+bool HostPlatform::openGallery() {
+    launchLog.push_back("openGallery");
+    return true;
+}
+
+bool HostPlatform::openControllersMenu() {
+    launchLog.push_back("openControllersMenu");
+    return true;
+}
+
 LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {
     launchLog.push_back("launchHomebrew " + path);
     LaunchOutcome o;

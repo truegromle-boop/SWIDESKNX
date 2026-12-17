@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.7.4)
+# DeskNX — архитектура (v1.8.0)
 
-Документ описывает фактическое устройство проекта после релиза 1.7.4 и честно
+Документ описывает фактическое устройство проекта после релиза 1.8.0 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -13,7 +13,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    │      └── HostPlatform (tools/host_platform.{h,cpp}) — симуляция для host-тестов
    │
    └── App (source/app.h, app.cpp, app_nav.cpp, tools_ui.cpp, sgdb_ui.cpp, profiles_ui.cpp)
-          ├── модель/конфиг: model.h, config.cpp (nlohmann::json, схема v2)
+          ├── модель/конфиг: model.h, config.cpp (nlohmann::json, схема v2), limits.h (бюджеты)
           ├── состояние UI, навигация контроллером/тачем, переходы (motion.cpp)
           ├── рендер: render_common/desktop/library/settings/overlays.cpp, tools_render.cpp
           │      ├── Canvas (gfx.cpp/h) — программный RGBA-рендерер 1280×720
@@ -32,9 +32,10 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   (`main: perf ...`), презентацией кадра и корректным завершением. В лог пишутся
   версия и build id (`main: start version=... build=...`).
 - **`Platform`** изолирует всё платформенное: сервисы, SD, сканеры, конфиг-IO,
-  профили, запуск, сеть, кэш-статистику и boot guard. Host-реализация повторяет
-  контракт для сценариев, но **не является эмулятором** — поведение libnx
-  проверяется только на консоли.
+  профили, запуск, сеть, кэш-статистику, lifecycle-события (`pollLifecycle`),
+  интеграцию с `hbmenu.nro` и boot guard. Host-реализация повторяет контракт для
+  сценариев, но **не является эмулятором** — поведение libnx проверяется только
+  на консоли.
 
 ## 2. Жизненный цикл приложения
 
@@ -52,7 +53,8 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    до 6 игр/Homebrew (3×`2×2` сверху и 3×`2×1` снизу); виджеты автоматически не
    добавляются. Если сканирование ещё не завершилось — стол заполнится по его
    окончании.
-4. **Основной цикл.** `App::frame`: обновление часов/системы (раз в 1 с / 4 с),
+4. **Основной цикл.** `App::frame`: опрос lifecycle-событий (`pollLifecycle`),
+   обновление часов/системы (раз в 1 с / 4 с),
    шаг сканера (бюджет ~3 мс/кадр), декодирование иконок в простое (>0.3 с без
    ввода), опрос SGDB-воркера, обновление гиро-параллакса (`updateParallax`,
    `Platform::readMotion`), ввод/навигация, отрисовка (кэши фона с оверсканом,
@@ -60,6 +62,15 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    компоновка перехода (`motion.cpp`), отложенная запись конфига в простое.
    Сессионная телеметрия кадров (avg/p95/max работы, число кадров >20 мс)
    доступна в диагностике.
+   **Lifecycle (1.8.0):** `SwitchPlatform::pollLifecycle()` сравнивает
+   `appletGetFocusState`, `appletGetOperationMode` и `appletGetPerformanceMode`
+   с базой из `init()` и возвращает битовую маску `LifecycleFocusLost/Gained`,
+   `LifecycleDocked/Handheld`, `LifecyclePerformanceChanged`. `App::applyLifecycle`
+   на возврат из HOME/сна или смену дока немедленно перечитывает часы и систему,
+   сбрасывает базу гироскопа и плавный параллакс (перецентровка после смены
+   положения), сбрасывает touch-жесты и проглатывает один кадр ввода, запоминая
+   удерживаемые кнопки в `prevHeld_`, чтобы «залипшая» A/B не запустила плитку
+   на первом видимом кадре. Логи: `app: lifecycle resumed`, `mode=docked/handheld`.
 5. **Выход.** `App::shutdown()`: пометка здорового запуска, отмена SGDB, сброс
    несохранённого конфига, `platform_.shutdown()` (отмена/join воркера, затем
    `curl_global_cleanup`, `socketExit`, выход из сервисов).
@@ -110,6 +121,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   затем дефолты; `sanitizeConfig` чинит значения, режет слишком длинные строки,
   удаляет неверные/пересекающиеся карточки, проверяет пути Homebrew (`..`,
   только `sdmc:/switch/*.nro`).
+- **Бюджеты ресурсов (1.8.0):** `source/limits.h` задаёт `MaxGames=512`,
+  `MaxHomebrew=256`, `MaxWidgets=6` (`MaxLibraryItems=774`), `MaxItemStates=1024`
+  и `MaxConfigBytes=4 МиБ`. `App::updateScan` не добавляет новые игры/Homebrew
+  сверх лимита, считает `scan_.skipped`, пишет `scan: library cap reached` и
+  показывает тост; `sanitizeConfig` отбрасывает лишние записи `items`.
 - **Кэши (SD):**
   - `cache/icons/*.jpg` — иконки игр/Homebrew (атомарная запись tmp+rename);
   - `cache/wallpapers/*.rgba` — миниатюры обоев (заголовок `DNW1`, размеры,
@@ -118,7 +134,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   - `covers/<titleid>.img` — пользовательские обложки (не удаляются кнопкой
     «Очистить кэш», удаляются только явным сбросом обложки);
   - `cache/games.tsv`, `cache/nro-metadata.tsv`, `cache/nro-files.tsv` —
-    метаданные сканеров (tmp+rename).
+    метаданные сканеров (tmp+rename). Формат и разбор строк вынесены в чистый
+    `source/switch_cache_codec.h` (`desknx::switchcache`): строгий разбор чисел,
+    hex-ключи, безопасные пути `sdmc:/switch/*.nro`, заголовок `v1` у списка
+    файлов, очистка `\t\r\n` в полях и лимит файлов; контракт покрыт host-
+    проверками `cache_codec.*`.
   - `queryCacheStats()`/`clearCache()` дают категории и размеры для диагностики;
     `cleanupStaleTempFiles()` при старте убирает `*.tmp` в `cache/`, `cache/icons`,
     `cache/wallpapers`, `covers/` (не трогая пользовательские файлы).
@@ -141,9 +161,6 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   фокуса поверх плоского хрома). В `drawSelectionGlow` маска хранит угол по
   контуру: бегущий блик и волна accent↔accent2 переливаются (20 к/с, 12 к/с в
   Reduced Motion, статично при Анимации выкл), а `App::frame` обновляет кадр
-  таймером `selectionGlowTimer_`. В `drawSelectionGlow` маска хранит угол по
-  контуру: бегущий блик и волна accent↔accent2 переливаются (20 к/с, 12 к/с в
-  Reduced Motion, статично при Анимации выкл), а `App::frame` обновляет кадр
   таймером `selectionGlowTimer_`.
   `drawTopBar`: компактные поверхности 44 px, быстрые кнопки 40 px, пассивные
   часы/статус без кликабельных пилюль; для светлых тем (macOS/Vita) —
@@ -162,11 +179,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - **Фон и параллакс:** `renderDesktop` кэширует только передний план
   (карточки/виджеты) на прозрачном канвасе (`blendSpan` корректно смешивает
   straight-alpha на прозрачной основе), а фон рисуется отдельно из кэша с
-  оверсканом `kBgPad=28` и сдвигается на ±14/±8 px по наклону из
-  `Platform::readMotion`. В `SwitchPlatform::init` стартуют six-axis хэндлы
-  Handheld/FullKey, в `shutdown` — останавливаются; при недоступности сенсора
-  фон статичен. Амплитуда ±26/±16 px (оверскан 36 px), усиление наклона 4.0/3.2
-  и deadzone 0.03/0.72; в Reduced Motion 0.85 амплитуды и медленнее сглаживание.
+  оверсканом `kBgPad=36` и сдвигается на ±26/±16 px по наклону из
+  `Platform::readMotion` (усиление наклона 4.0/3.2, deadzone 0.03/0.72; в
+  Reduced Motion 0.85 амплитуды и более медленное сглаживание). В
+  `SwitchPlatform::init` стартуют six-axis хэндлы Handheld/FullKey, в
+  `shutdown` — останавливаются; при недоступности сенсора фон статичен.
   Полностью выключен при Анимации выкл или выключенных «Живых обоях».
 - **Библиотека:** сетка 4×3 (12 карточек), спрайты карточек кэшируются по ключу
   (тема/акцент/язык/данные/иконка/размер), выделение рисуется поверх; шторка
@@ -180,8 +197,9 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   шрифт и масштаб UI на 11-й строке — доступна скроллом), 11 у «Стола», 11 у
   «Системы», гайд «Управление», 5 у «О программе». Контролы рисуются по
   `cy`, поэтому масштаб текста 1.15 не ломает строки.
-- **Tools/Profiles/Diagnostics:** Tools — компактная панель 1100×256 с пятью
-  карточками без бейджей «Доступно»; Profiles — высота по числу строк (2
+- **Tools/Profiles/Diagnostics:** Tools — компактная панель 1100×256 с шестью
+  карточками без бейджей «Доступно» (Power, Arrange, Add Widgets, Quick
+  Settings, Diagnostics, Homebrew Menu); Profiles — высота по числу строк (2
   профиля → 316 px); Diagnostics — 1060×564, две колонки (система/кадры и
   кэш/конфиг), кнопки «Очистить кэш», «Сохранить отчёт», «Закрыть» (фокус по
   умолчанию — «Закрыть», чтобы A/B закрывали, ←→ выбирают).
@@ -190,25 +208,27 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   через `nsDeleteApplicationCompletely`, homebrew — `remove()` по валидному
   пути `sdmc:/switch/*.nro`; конфиг/карточки очищаются, кэши обложки/иконки и
   запись game-cache удаляются best-effort. Ошибки показываются тостом с кодом.
-- **Удаление из библиотеки:** контекстное меню `LibItemMenu` содержит
-  «Удалить с консоли…» (`ConfirmAction::DeleteLibraryItem`). Игры удаляются
-  через `nsDeleteApplicationCompletely`, homebrew — `remove()` по валидному
-  пути `sdmc:/switch/*.nro`; конфиг/карточки очищаются, кэши обложки/иконки и
-  запись game-cache удаляются best-effort. Ошибки показываются тостом с кодом.
-- **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
-  `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
-  подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
-  «Сеть» показывает их во всех размерах. При старте `pruneCaches()` в
-  `SwitchPlatform` удаляет временные `_preview_*` и по `cache_policy.h` режет
-  `cache/icons` до 24 МиБ и `cache/wallpapers` до 16 МиБ (сначала старые по
-  mtime); пользовательские обложки не затрагиваются.
-- **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
-  `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
-  подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
-  «Сеть» показывает их во всех размерах. При старте `pruneCaches()` в
-  `SwitchPlatform` удаляет временные `_preview_*` и по `cache_policy.h` режет
-  `cache/icons` до 24 МиБ и `cache/wallpapers` до 16 МиБ (сначала старые по
-  mtime); пользовательские обложки не затрагиваются.
+- **DeskNX как меню (1.8.0):** шестая карточка Tools открывает
+  `Overlay::MenuSetup` (`drawMenuSetupOverlay`): экран показывает состояние
+  `sdmc:/hbmenu.nro` (DeskNX актуален / есть обновление / другой файл / нет
+  файла), источник (`sdmc:/switch/de/desknx.nro`, запасной
+  `sdmc:/switch/desknx.nro`), наличие `hbmenu.nro.bak` и две строки действий —
+  установить/обновить DeskNX в `hbmenu.nro` или восстановить `hbmenu.nro.bak`
+  (обе через подтверждение с «Отменой» по умолчанию). `SwitchPlatform`
+  реализует `queryHomebrewMenuState` (FNV-1a 64-бит по файлам + определение
+  DeskNX по NACP-заголовку `DeskNX`), `installHomebrewMenu` (однократная
+  резервная копия прежнего не-DeskNX `hbmenu.nro` в `hbmenu.nro.bak.tmp` →
+  `hbmenu.nro.bak`, затем потоковая копия 64 КиБ в `hbmenu.nro.tmp` + fsync +
+  rename) и `restoreHomebrewMenu` (копия `.bak` → `hbmenu.nro`). Логи:
+  `menu: state ...`, `menu: backup created`, `menu: install ok`, `menu: restore ok`,
+  `menu: install failed`/`restore failed`. Честное ограничение: заменяется меню
+  Homebrew (title override по удержанию R), а не системное HOME-меню (`qlaunch`),
+  которое требует отдельного системного приложения/демона и NRO недоступно.
+- **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
+  `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
+  `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
+  `confirm:ok`/`confirm:cancel` работают как раньше. Это защищает удаление с
+  консоли, удаление стола, сбросы и установку `hbmenu.nro` от случайного A.
 - **Bluetooth и квоты кэша:** `SystemInfo` содержит `btKnown/btEnabled` (из
   `setsysGetBluetoothEnableFlag`) и `btControllersKnown/btControllerCount` (число
   подключённых контроллеров с `hidGetNpadInterfaceType == Bluetooth`); виджет
@@ -221,15 +241,17 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.7.4`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.0`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
 - CI (`.github/workflows/build.yml`): `host-tests` (Ubuntu, `bash
   tools/run_host_tests.sh` + артефакт review-скриншотов), `host-sanitizers`
   (ASan+UBSan, `SANITIZE=1`), `build` (devkitPro-контейнер, NRO).
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
-  `check(...)`, `selftest` — контрактные проверки; код возврата ненулевой при
-  любом провале.
+  `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
+  `cache_codec.*` и `scanner.*`); сценарии `menuspec`, `lifecycle`, `stress`
+  покрывают hbmenu-интеграцию, события возврата/дока и лимиты библиотеки;
+  код возврата ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/
   new_handler/assert; диагностический отчёт `diagnostics.txt` пишется атомарно.
@@ -237,9 +259,10 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 ## 7. Известный технический долг
 
 - `platform_switch.cpp` всё ещё крупный монолит (сервисы + ввод + сканеры +
-  профили + сеть + кэши) — вынесены только чистые модули (JSON-парсер,
-  `NroScanner`, `SteamGridDbClient`, image-лимиты); поэтапное разделение и
-  контрактные тесты — в `docs/MASTER_PLAN.md` (этап 2).
+  профили + сеть + кэши) — вынесены чистые модули (JSON-парсер,
+  `NroScanner`, `SteamGridDbClient`, image-лимиты, `cache_policy.h`,
+  `switch_cache_codec.h`); разделение остальных частей и каталог строк — в
+  `docs/MASTER_PLAN.md` (этап 2, продолжение).
 - Локализация:inline `tr()` остаётся в старом коде; новые строки также пишутся
   через `tr()` — каталог строк запланирован.
 - Layout-примитивы и дизайн-токены внедрены в новые/переработанные области

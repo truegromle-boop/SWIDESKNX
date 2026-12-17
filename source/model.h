@@ -99,8 +99,8 @@ struct Config {
 Config defaultConfig(Lang lang);
 bool parseConfig(const std::string &text, Config &out, std::string &error);
 std::string serializeConfig(const Config &cfg);
-// Clamps values, drops invalid cards/desktops and repairs the active desktop.
-// Returns the number of cards that were dropped.
+// Clamps values, drops invalid cards/desktops/oversized item-state overflow
+// and repairs the active desktop. Returns the number of dropped records.
 int sanitizeConfig(Config &cfg);
 
 const char *typeKey(ObjType t);

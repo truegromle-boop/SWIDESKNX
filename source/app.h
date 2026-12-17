@@ -16,11 +16,12 @@
 
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
-                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding };
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup };
 enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
-enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings };
+enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
+                           InstallHomebrewMenu, RestoreHomebrewMenu };
 
 struct LibraryItem {
     std::string id;
@@ -98,6 +99,7 @@ struct ScanState {
     int total = 0;
     int done = 0;
     int gamesFound = 0, hbFound = 0;
+    int skipped = 0; // items beyond the per-type library cap (limits.h)
     bool gamesOk = false, hbOk = false;
     bool gamesBegun = false, hbBegun = false;
     bool gamesDone = false, hbDone = false;
@@ -321,6 +323,9 @@ private:
     int diagFocus_ = 2; // 0 clear cache, 1 save report, 2 close
     std::vector<CacheCategory> cacheStats_;
     int onboardingFocus_ = 0; // 0 language, 1 theme, 2 UI scale, 3 start
+    // Homebrew Menu (hbmenu.nro) integration overlay state.
+    int menuSetupFocus_ = 0; // 0 install/update, 1 restore, 2 close
+    HomebrewMenuState menuState_;
 
     // settings
     int settingsSection_ = 0;
@@ -347,6 +352,7 @@ private:
     void applyPalette();
     void refreshDate();
     void refreshSystem(bool full);
+    void applyLifecycle(uint32_t events, const RawInput &input, bool &swallowInput);
     void handleInput(const RawInput &input, float dt);
     bool handleTap(float x, float y);
     void handleAction(const std::string &action);
@@ -495,6 +501,12 @@ private:
     void activateDiagAction(int index);
     void drawDiagnosticsOverlay(Canvas &c);
     std::string buildDiagnosticsReport() const;
+    // Homebrew Menu (hbmenu.nro) integration overlay.
+    void openMenuSetup();
+    void refreshMenuState();
+    void navigateMenuSetup(uint32_t p);
+    void activateMenuSetupItem(int index);
+    void drawMenuSetupOverlay(Canvas &c);
 
     // ----- overlays: menus & actions -----
     template <class F> void buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool anchored, float ax, float ay);

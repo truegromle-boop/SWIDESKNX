@@ -1,4 +1,5 @@
 #include "app.h"
+#include "limits.h"
 #include "log.h"
 
 #include <algorithm>
@@ -650,6 +651,10 @@ void App::updateScan(float dt) {
         LibraryItem *li = item(g.id);
         bool created = false;
         if (!li) {
+            if (libraryCount(ObjType::Game) >= static_cast<int>(desknx::limits::MaxGames)) {
+                ++scan_.skipped;
+                return false;
+            }
             LibraryItem n;
             n.id = g.id;
             n.type = ObjType::Game;
@@ -677,6 +682,10 @@ void App::updateScan(float dt) {
         LibraryItem *li = item(id);
         bool created = false;
         if (!li) {
+            if (libraryCount(ObjType::Homebrew) >= static_cast<int>(desknx::limits::MaxHomebrew)) {
+                ++scan_.skipped;
+                return false;
+            }
             LibraryItem n;
             n.id = id;
             n.type = ObjType::Homebrew;
@@ -841,9 +850,17 @@ void App::finishScan() {
     } else if (!hok) {
         showToast(tr("Библиотека: SD-карта недоступна", "Library: SD card unavailable"), 2);
     }
+    if (scan_.skipped > 0) {
+        LOG_WARN("scan: library cap reached skipped=%d games=%zu homebrew=%zu", scan_.skipped,
+                 static_cast<size_t>(libraryCount(ObjType::Game)), static_cast<size_t>(libraryCount(ObjType::Homebrew)));
+        showToast((ru() ? "Лимит библиотеки: " : "Library limit: ") + std::to_string(desknx::limits::MaxGames) +
+                      tr(" игр / ", " games / ") + std::to_string(desknx::limits::MaxHomebrew) +
+                      tr(" Homebrew — пропущено ", " homebrew — skipped ") + std::to_string(scan_.skipped),
+                  2);
+    }
 
-    LOG_INFO("scan: finish manual=%d gamesOk=%d hbOk=%d discovered=%d items=%zu", manual ? 1 : 0, gok ? 1 : 0,
-             hok ? 1 : 0, discovered, items_.size());
+    LOG_INFO("scan: finish manual=%d gamesOk=%d hbOk=%d discovered=%d skipped=%d items=%zu", manual ? 1 : 0,
+             gok ? 1 : 0, hok ? 1 : 0, discovered, scan_.skipped, items_.size());
     scan_.active = false;
     scan_.stage = 0;
     scan_.seen.clear();
@@ -1264,10 +1281,13 @@ void App::navigate(uint32_t p) {
             cancelConfirm();
         } else if (p & Btn::Confirm) {
             activateConfirm();
-        } else if (p & (Btn::Left | Btn::Right | Btn::Up | Btn::Down)) {
+        } else if ((p & Btn::Left) || (p & Btn::Right)) {
             if (confirm_.showCancel) {
-                confirm_.focus = confirm_.focus == 0 ? 1 : 0;
-                dirty_ = true;
+                const int nf = (p & Btn::Left) ? 1 : 0;
+                if (nf != confirm_.focus) {
+                    confirm_.focus = nf;
+                    dirty_ = true;
+                }
             }
         }
         return;
@@ -1310,6 +1330,9 @@ void App::navigate(uint32_t p) {
         return;
     case Overlay::Onboarding:
         navigateOnboarding(p);
+        return;
+    case Overlay::MenuSetup:
+        navigateMenuSetup(p);
         return;
     case Overlay::None:
         break;
@@ -1400,6 +1423,21 @@ void App::handleAction(const std::string &action) {
             if (parseIntStrict(action.substr(11), idx) && idx >= 0 && idx < 8) {
                 toolsFocus_ = idx;
                 activateToolCard(idx);
+            }
+        }
+        return;
+    }
+    if (startsWith(action, "menusetup:")) {
+        if (action == "menusetup:outside") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "menusetup:panel") {
+            return;
+        } else if (startsWith(action, "menusetup:row:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(14), idx) && idx >= 0 && idx < 3) {
+                menuSetupFocus_ = idx;
+                activateMenuSetupItem(idx);
             }
         }
         return;
@@ -2002,11 +2040,55 @@ void App::handleAction(const std::string &action) {
 // Per-frame update
 // ---------------------------------------------------------------------------
 
+void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowInput) {
+    if (events == 0) return;
+    const bool focusLost = (events & LifecycleFocusLost) != 0;
+    const bool focusGained = (events & LifecycleFocusGained) != 0;
+    const bool docked = (events & LifecycleDocked) != 0;
+    const bool handheld = (events & LifecycleHandheld) != 0;
+    if (focusLost) LOG_INFO("app: lifecycle focus lost");
+    if (focusGained) LOG_INFO("app: lifecycle resumed");
+    if (docked) LOG_INFO("app: lifecycle mode=docked");
+    if (handheld) LOG_INFO("app: lifecycle mode=handheld");
+    if (events & LifecyclePerformanceChanged) LOG_INFO("app: lifecycle performance mode changed");
+    // Resume from HOME/sleep or dock/undock: re-read clock and sensors right
+    // away, recentre the gyro posture and drop any button/touch held from the
+    // old session so stale input cannot activate a tile on the first frame.
+    if (focusGained || docked || handheld) {
+        refreshSystem(true);
+        refreshDate();
+        dateTimer_ = 1.0f;
+        sysTimer_ = 4.0f;
+        gyroBaseValid_ = false;
+        gyroSmoothX_ = gyroSmoothY_ = 0.0f;
+        gyroInvalidTime_ = 0.0f;
+        parallaxAnimating_ = false;
+        touchTapPending_ = false;
+        touchDragging_ = false;
+        touchScrollAccum_ = 0.0f;
+        editTouchDrag_ = false;
+        editTouchMoved_ = false;
+        desktopTouchPending_ = false;
+        desktopTouchIndex_ = -1;
+        desktopTouchHold_ = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            holdTime_[i] = 0.0f;
+            nextRepeat_[i] = 0.38f;
+        }
+        prevHeld_ = input.held;
+        swallowInput = true;
+        dirty_ = true;
+    }
+    if (focusLost) dirty_ = true;
+}
+
 bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     static bool firstRenderLogged = false;
     static bool firstRenderDone = false;
     const auto workStart = std::chrono::steady_clock::now();
     dt = std::clamp(dt, 0.001f, 0.05f);
+    bool swallowInput = false;
+    applyLifecycle(platform_.pollLifecycle(), input, swallowInput);
     animTime_ += dt;
     if (!bootHealthyMarked_) {
         bootHealthyTimer_ += dt;
@@ -2099,7 +2181,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         launchElapsed_ += dt;
         dirty_ = true;
         prevHeld_ = input.held;
-    } else {
+    } else if (!swallowInput) {
         handleInput(input, dt);
     }
 

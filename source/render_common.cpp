@@ -767,7 +767,7 @@ void App::drawDock(Canvas &c) {
     if (!switchDock) drawGlass(c, panel.x, panel.y, panel.w, panel.h, 23.0f, false, true);
     const bool toolsOverlay = overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
                               overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
-                              overlay_ == Overlay::Diagnostics;
+                              overlay_ == Overlay::Diagnostics || overlay_ == Overlay::MenuSetup;
     for (int i = 0; i < 4; ++i) {
         bool active = false;
         if (i == 0) active = (screen_ == Screen::Desktop && overlay_ == Overlay::None);

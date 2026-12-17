@@ -1,4 +1,5 @@
 #include "model.h"
+#include "limits.h"
 
 #define JSON_NOEXCEPTION
 #include "../vendor/json.hpp"
@@ -488,6 +489,10 @@ int sanitizeConfig(Config &cfg) {
     std::map<std::string, ItemState> items;
     for (auto &kv : cfg.items) {
         if (!isValidItemId(kv.first)) continue;
+        if (items.size() >= desknx::limits::MaxItemStates) {
+            ++dropped;
+            continue;
+        }
         ItemState st = kv.second;
         st.customTitle = sanitizeUtf8(st.customTitle, 80, true);
         if (!isValidCoverStyle(st.cover)) st.cover = "auto";
@@ -501,7 +506,7 @@ int sanitizeConfig(Config &cfg) {
 bool parseConfig(const std::string &text, Config &out, std::string &error) {
     error.clear();
     if (text.empty()) { error = "empty"; return false; }
-    if (text.size() > 4 * 1024 * 1024) { error = "too_large"; return false; }
+    if (text.size() > desknx::limits::MaxConfigBytes) { error = "too_large"; return false; }
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         error = "invalid_json";

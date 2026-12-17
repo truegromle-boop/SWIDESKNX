@@ -200,6 +200,44 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.0** is the first platform-quality step of Stage 2 and adds the
+  "DeskNX as the menu" integration:
+  - **Homebrew Menu (hbmenu) integration:** Tools now has a sixth card
+    **Меню Homebrew / Homebrew Menu** that inspects `sdmc:/hbmenu.nro`,
+    installs or updates DeskNX there (the previous file is preserved once as
+    `hbmenu.nro.bak` and later updates never overwrite that backup) and can
+    restore it. After installation, holding **R** while starting any game makes
+    Atmosphère open DeskNX as the Homebrew Menu with full title-override access.
+    The screen states honestly that this replaces the Homebrew Menu, not the
+    system HOME menu (`qlaunch`): sleep, screenshots and system settings stay
+    in HOS, and an NRO cannot replace `qlaunch`. The Switch backend streams the
+    copy with fsync + atomic rename and recognises an existing DeskNX copy by
+    size/hash (or NACP title) so a stock hbmenu is always backed up first.
+  - **Defaults-safe confirmation dialogs:** confirmation dialogs now really
+    honour their focused button on controller input — A on the default-focused
+    Cancel cancels instead of confirming a destructive action; Left/Right moves
+    focus explicitly to Confirm/Cancel. This applies to delete-from-console,
+    desktop deletion, reset and hbmenu install/restore confirmations.
+  - **Lifecycle events:** `Platform::pollLifecycle()` reports focus lost/gained
+    (HOME/sleep resume), dock/undock and performance-mode changes. On resume or
+    a dock change DeskNX refreshes the clock/system info, recentres gyro
+    parallax and discards a button/touch held from the old session so stale
+    input cannot launch a tile on the first visible frame. The Switch backend
+    polls `appletGetFocusState`, `appletGetOperationMode` and
+    `appletGetPerformanceMode`.
+  - **Bounded resources / OOM degradation:** new `source/limits.h` caps
+    discovered games at 512 and Homebrew at 256 (plus the six fixed widgets),
+    caps config item-state entries at 1024 and shares the 4 MiB config guard.
+    Extra items are skipped with a toast and `scan: library cap reached` log
+    line instead of growing memory without limit; the `stress` scenario checks
+    the caps with 600 game + 300 homebrew fixtures.
+  - **Modular backend contract tests:** TSV cache parsing/formatting moved out
+    of the Switch monolith into pure `source/switch_cache_codec.h` (strict
+    numeric parsing, hex keys, safe `sdmc:/switch/*.nro` paths, `v1` file-list
+    header, field sanitisation); `selftest` covers round-trips, corrupt/unsafe
+    lines and file caps, and exercises `NroScanner` on a nested fixture tree
+    including the depth limit. New `menuspec` and `lifecycle` scenarios cover
+    the hbmenu flow (cancel/install/restore/error) and resume/dock input safety.
 
 ## Features
 
@@ -342,11 +380,13 @@ controls, atomic config persistence, and honest error/unavailable states.
   is refused in the current mode, a toast explains it.
 - **Dock and Tools menu (L3 or dock “Tools”).** The bottom dock has four tabs:
   Desktop, Library, Desktops and Tools (Settings lives only in the top bar).
-  Tools contains the five essential functions: Power (reboot, shutdown, exit;
-  sleep is intentionally omitted because an NRO cannot hold it — use the
-  Power button), Arrange / Edit, Add Widgets, Quick Settings (theme,
-  wallpaper, animations, Reduced Motion, desktop manager, full Settings) and
-  Runtime Diagnostics.
+  Tools contains six cards: Power (reboot, shutdown, exit; sleep is
+  intentionally omitted because an NRO cannot hold it — use the Power button),
+  Arrange / Edit, Add Widgets, Quick Settings (theme, wallpaper, animations,
+  Reduced Motion, desktop manager, full Settings), Runtime Diagnostics and
+  **Меню Homebrew / Homebrew Menu** (install/update DeskNX as
+  `sdmc:/hbmenu.nro` or restore `hbmenu.nro.bak`; see “Replacing the Homebrew
+  Menu” below).
 - **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
   Motion, Desktop manager entry and a shortcut to full Settings; every change
   applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
@@ -432,9 +472,10 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
   under the cursor or held; Y toggles favourite; B cancels a held card, then
   exits edit mode; ZL exits edit mode.
 - **Menus:** D-pad selects, A confirms, B closes; tapping outside closes the
-  menu. **Confirmation dialogs:** Left/Right switches focus, A confirms, B
-  cancels; buttons are tappable. Error and details dialogs close with A, B, X
-  or a tap.
+  menu. **Confirmation dialogs:** Cancel is focused by default, so A cancels
+  destructive actions; Left/Right moves focus between Confirm and Cancel, A
+  activates the focused button, B cancels; buttons are tappable. Error and
+  details dialogs close with A, B, X or a tap.
 - **Desktop manager** (tap the desktop pill in the top bar or open it from
   Settings): D-pad moves tile focus, A opens a desktop or activates the “+”
   tile, X deletes (with confirmation), Y renames, + adds a desktop, L/R
@@ -506,6 +547,32 @@ executable without fonts or metadata.
      clear message is shown. Widgets are never “launched”.
 3. Exit DeskNX from **Settings → About → Exit DeskNX** (config is saved first).
 
+### Replacing the Homebrew Menu (hbmenu)
+
+DeskNX can be installed as the NRO that Atmosphère's title override loads in
+place of hbmenu:
+
+1. Copy `desknx.nro` to `sdmc:/switch/de/desknx.nro` and start DeskNX from
+   hbmenu as usual.
+2. Open **Tools → Меню Homebrew / Homebrew Menu**, choose **Install DeskNX as
+   hbmenu** and confirm. The current `sdmc:/hbmenu.nro` is copied once to
+   `sdmc:/hbmenu.nro.bak` (never overwritten by later updates); DeskNX then
+   writes itself atomically to `sdmc:/hbmenu.nro`.
+3. From now on, hold **R** while starting any installed game (title override)
+   to open DeskNX as the Homebrew Menu with full access.
+4. To update, copy the new NRO to `sdmc:/switch/de/desknx.nro` and open Tools →
+   Homebrew Menu — the screen offers **Update the hbmenu copy**. **Restore
+   previous hbmenu** copies `hbmenu.nro.bak` back to `hbmenu.nro`; DeskNX
+   itself stays in `switch/de/`.
+
+**Honest platform limit:** this replaces the *Homebrew Menu* (`hbmenu`), not
+Nintendo's system HOME menu (`qlaunch`). Replacing the HOME menu requires a
+custom system application installed under `atmosphere/contents/0100000000001000`
+with its own launch/suspend daemon, which is outside what a libnx `.nro` can
+do; DeskNX does not pretend otherwise. Sleep, screenshots, the system HOME
+overlay and system applets stay in HOS, and after launching a game DeskNX exits
+exactly like hbmenu.
+
 Runtime paths and notes:
 
 - Config: `sdmc:/switch/DeskNX/config.json` (backup `config.json.bak`;
@@ -548,16 +615,19 @@ and uploads `host-review-shots`. `selftest` covers config v1→v2 migration,
 rejection/sanitisation, WCAG contrast for every theme/accent, image dimension
 limits, SteamGridDB JSON fixtures (Unicode escapes, malformed, oversized,
 caps), layout invariants, host config atomic backup, cache categories/clear,
-diagnostics report and boot-guard safe mode. Scenarios cover
-onboarding + game-first first run, rich desktop, edit/move, launch states,
-library filters/search/drawer/actions, settings/language/theme/UI-scale,
-confirmation dialogs, desktop manager, theme review (Win98, SOCOMA, macOS,
-PSP, Switch, Vita), top-bar shortcuts, profile picker/launch UID propagation,
-title-override notice, Tools/Quick Settings/Add Widgets/Power/Diagnostics,
-Reduced Motion persistence, top-bar focus, touch drag/swipe, cross-desktop
-drag (touch + controller), wallpapers (album PNG/JPG, persistence, touch,
-Win98 solid accent), custom fonts, honest unknown sensors and corrupt-config
-recovery. `hostbuild/` is git-ignored. See `docs/TESTING.md` for details and
+library/config caps, Switch cache codec round-trips and malformed/unsafe
+lines, NRO scanner fixtures/depth limit, diagnostics report and boot-guard
+safe mode. Scenarios cover onboarding + game-first first run, rich desktop,
+edit/move, launch states, library filters/search/drawer/actions,
+settings/language/theme/UI-scale, confirmation dialogs, desktop manager,
+theme review (Win98, SOCOMA, macOS, PSP, Switch, Vita), top-bar shortcuts,
+profile picker/launch UID propagation, title-override notice,
+Tools/Quick Settings/Add Widgets/Power/Diagnostics/Homebrew Menu,
+hbmenu install/restore/cancel/error (`menuspec`), resume/dock input safety
+(`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
+focus, touch drag/swipe, cross-desktop drag (touch + controller), wallpapers
+(album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
+unknown sensors and corrupt-config recovery. `hostbuild/` is git-ignored. See `docs/TESTING.md` for details and
 the device smoke-test checklist.
 
 ## Project layout
@@ -566,6 +636,8 @@ the device smoke-test checklist.
   (`main.cpp`, `platform_switch.cpp`, `app*.cpp`, `render_*.cpp`,
   `profiles_ui.cpp`, `sgdb_ui.cpp`, `steamgriddb_client.cpp`, etc.)
 - `source/theme.*` — themes, wallpapers, palettes and chrome style flags
+- `source/limits.h` — bounded library/config budgets shared by app, sanitizer and tests
+- `source/switch_cache_codec.h` — pure Switch cache TSV codecs (contract-tested on host)
 - `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
   (4 columns), details drawer, settings panels; draw and hit-test code read the
   same values instead of duplicating coordinates
@@ -607,7 +679,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.7.4) are exercised by the host harness/CI and
+  newer releases (up to 1.8.0) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode and onboarding).
@@ -615,6 +687,10 @@ the device smoke-test checklist.
   98/XP-style hybrid with requested rounded title plates, SOCOMA is an
   Apple-dark styling, macOS/PSP Wave/Switch/Vita use DeskNX's own 6×3 grid
   rather than the original OS/console layouts (see `docs/THEMES.md`).
+- DeskNX can replace the Homebrew Menu (`hbmenu.nro`) via title override, not
+  the system HOME menu (`qlaunch`): true qlaunch replacement needs a separate
+  custom system application/daemon and is not attempted by this NRO. After a
+  game is launched, DeskNX exits to HOS exactly like hbmenu.
 - In title-override (Application) mode retail HOS does not let a launcher
   choose the account; profile selection only takes effect in Album applet mode
   (HOS 11.0+, SAMS `0x20`) or on environments that accept the debug

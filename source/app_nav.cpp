@@ -2262,6 +2262,13 @@ void App::openConfirm(const ConfirmState &cs) {
 }
 
 void App::activateConfirm() {
+    // The dialog focuses Cancel by default (especially for destructive actions):
+    // A/Confirm on the focused Cancel button must cancel, not confirm. Touch
+    // "confirm:ok" sets focus=0 explicitly before calling this.
+    if (confirm_.showCancel && confirm_.focus == 1) {
+        cancelConfirm();
+        return;
+    }
     confirm_.focus = 0;
     performConfirm();
 }
@@ -2353,6 +2360,28 @@ void App::performConfirm() {
         const std::string id = confirm_.payloadId;
         overlay_ = Overlay::None;
         performDeleteLibraryItem(id);
+        return;
+    }
+    if (act == ConfirmAction::InstallHomebrewMenu || act == ConfirmAction::RestoreHomebrewMenu) {
+        const Overlay ret = confirm_.returnTo;
+        std::string err;
+        const bool install = act == ConfirmAction::InstallHomebrewMenu;
+        const bool ok = install ? platform_.installHomebrewMenu(err) : platform_.restoreHomebrewMenu(err);
+        refreshMenuState();
+        overlay_ = ret;
+        dirty_ = true;
+        if (ok) {
+            showToast(install ? tr("DeskNX установлен как hbmenu.nro — удерживайте R при запуске игры",
+                                   "DeskNX installed as hbmenu.nro — hold R while starting a game")
+                              : tr("Прежний hbmenu восстановлен из hbmenu.nro.bak",
+                                   "Previous hbmenu restored from hbmenu.nro.bak"),
+                      1);
+        } else {
+            LOG_WARN("app: hbmenu %s failed: %s", install ? "install" : "restore", err.c_str());
+            showToast(err.empty() ? std::string(tr("Не удалось изменить hbmenu.nro", "Could not update hbmenu.nro"))
+                                  : sanitizeUtf8(err, 140, true),
+                      2);
+        }
         return;
     }
     if (act == ConfirmAction::DeleteDesktop) {

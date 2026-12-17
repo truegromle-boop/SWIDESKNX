@@ -46,6 +46,16 @@ SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
   (mtime, при равенстве — имя), сохранение файлов в пределах квоты и очистку при
   нулевой квоте; Switch-бэкенд применяет её при старте вместе с удалением
   временных `_preview_*`.
+- **Бюджеты ресурсов:** `limits.*` проверяет `MaxGames=512`, `MaxHomebrew=256`,
+  `MaxLibraryItems=774`, `MaxItemStates=1024`, `MaxConfigBytes=4 МиБ` и
+  обрезку конфига с 1500 записями `items` до 1024.
+- **Контракты Switch-кэшей:** `cache_codec.*` покрывает round-trip `games.tsv`
+  (с очисткой `\t/\n` в названии), `nro-metadata.tsv` и `nro-files.tsv`,
+  отклонение битых строк/неверных чисел/неhex-ключей/небезопасных путей
+  (`sdmc:/other`, `..`), обязательный заголовок `v1`, пропуск плохих строк и
+  лимит числа файлов.
+- **Сканер NRO:** `scanner.*` собирает вложенное дерево с `.nro`/`.NRO`,
+  игнорирует не-NRO, проверяет константы лимитов и усечение по `MaxDepth`.
 - **Boot guard:** при `boot.state=3` конфиг переносится в `config.json.crash`,
   после 2 с здоровой работы `boot.state` удаляется, сохраняются дефолтные
   настройки.
@@ -66,7 +76,13 @@ Favorites, настройки), `touchspec` (drag в edit mode, свайп би�
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
 profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
 controller carry, mid-slide, short swipe ignored), `deletespec` (game uninstall
-and homebrew file deletion via library context menu/confirm), `parallax` (synthetic gyro
+and homebrew file deletion via library context menu/confirm), `menuspec` (шестая
+карточка Tools → экран «DeskNX как меню»: отмена по умолчанию в диалоге,
+установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы),
+`lifecycle` (события focus/dock/perf: удержанная A не запускает игру после
+возврата, системная информация обновляется, ввод снова работает), `stress`
+(600 игр + 300 Homebrew: лимиты 512/256 и итог 774 элемента в отчёте),
+`parallax` (synthetic gyro
 tilt shifts the background while cached cards stay pixel-identical), `wallpapers`
 (album JPG/PNG, reload, touch pick,
 Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
@@ -76,7 +92,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.7.4)
+## 2. Чек-лист проверки на консоли (1.8.0)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -110,7 +126,10 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
    кнопки работают с контроллера (←→, A, B) и тачем.
 7. **Жизненный цикл:** сон/пробуждение, док/анбокс, отключение/подключение
    Joy-Con, выход во время сканирования, запуск Homebrew/игры с выбранным
-   профилем, возврат после ошибки запуска.
+   профилем, возврат после ошибки запуска. В логе после возврата/смены дока —
+   `app: lifecycle resumed` и/или `app: lifecycle mode=docked/handheld`;
+   удержанная в момент возврата A/B не активирует плитку, часы/батарея
+   обновляются, параллакс перецентрован.
 8. **SD/изображения:** битый `.jpg/.png` в `DeskNX/media` / `Nintendo/Album`
    не роняет приложение; PNG и JPG открываются как обои; пользовательский
    `.ttf` из `DeskNX/fonts` применяется, битый шрифт откатывается на Inter;
@@ -135,7 +154,16 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     консоли (`nsDeleteApplicationCompletely`, проверить исчезновение из HOME),
     Homebrew-файл исчезает с SD-карты; карточки на столах и запись библиотеки
     удаляются; ошибки показывают код консоли.
-13. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+13. **DeskNX как меню (hbmenu):** Tools → «Меню Homebrew»: экран показывает
+    состояние `hbmenu.nro`, источник и резервную копию; «Установить DeskNX как
+    hbmenu» → диалог с «Отменой» по умолчанию (A на «Отмене» ничего не меняет,
+    Right + A — устанавливает). В логе `menu: backup created` (если прежний
+    hbmenu отличался от DeskNX), `menu: install ok`; удержание R при запуске
+    игры открывает DeskNX (title override). «Восстановить прежний hbmenu»
+    возвращает `hbmenu.nro` из `hbmenu.nro.bak` (`menu: restore ok`), сам
+    DeskNX остаётся в `switch/de/desknx.nro`. На экране явно указано, что
+    системное HOME-меню (qlaunch) не заменяется.
+14. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
@@ -148,9 +176,12 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.7.4 log start`, `main: start version=1.7.4
-  build=...`, `platform: firmware=`, `platform: sixaxis`, `sgdb: http`,
-  `platform: cache trimmed`, `deleteApplication:`, `deleteHomebrew:`,
+- Полезные маркеры: `=== DeskNX 1.8.0 log start`, `main: start version=1.8.0
+  build=...`, `platform: firmware=`, `platform: sixaxis`,
+  `platform: lifecycle baseline`, `app: lifecycle resumed`,
+  `app: lifecycle mode=`, `menu: state`, `menu: install ok`, `menu: restore ok`,
+  `scan: library cap reached`, `sgdb: http`, `platform: cache trimmed`,
+  `deleteApplication:`, `deleteHomebrew:`,
   `app: boot healthy marker written`,
   `scanGames: done`, `scanHomebrew: done`, `platform: album scan root=`,
   `sgdb:`, `flushConfigSave failed`, `assertion failed`, `fatal signal`,

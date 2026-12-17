@@ -10,6 +10,7 @@
 #include "cache_policy.h"
 #include "log.h"
 #include "model.h"
+#include "switch_cache_codec.h"
 #include "album_util.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbClient.hpp"
@@ -66,6 +67,10 @@ constexpr const char *kCorruptConfig = "config.json.corrupt";
 constexpr const char *kTmpConfig = "config.json.tmp";
 constexpr const char *kTmpBackup = "config.json.bak.tmp";
 constexpr const char *kHomebrewRoot = "sdmc:/switch/";
+constexpr const char *kHbmenuPath = "sdmc:/hbmenu.nro";
+constexpr const char *kHbmenuTmp = "sdmc:/hbmenu.nro.tmp";
+constexpr const char *kHbmenuBackup = "sdmc:/hbmenu.nro.bak";
+constexpr const char *kHbmenuBackupTmp = "sdmc:/hbmenu.nro.bak.tmp";
 constexpr size_t kMaxNroEntries = 200;
 constexpr size_t kMaxIconBytes = 0x40000;
 
@@ -190,27 +195,6 @@ void pruneCaches() {
     }
 }
 
-std::string tsvClean(const std::string &s) {
-    std::string r = s;
-    for (char &c : r) {
-        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-    }
-    return r;
-}
-
-std::vector<std::string> splitTabs(const std::string &line) {
-    std::vector<std::string> out;
-    size_t start = 0;
-    while (start <= line.size()) {
-        size_t end = line.find('\t', start);
-        if (end == std::string::npos) end = line.size();
-        out.push_back(line.substr(start, end - start));
-        if (end == line.size()) break;
-        start = end + 1;
-    }
-    return out;
-}
-
 std::string iconCachePath(const std::string &hexId) { return std::string(kCacheIconsDir) + "/" + hexId + ".jpg"; }
 bool parseGameId(const std::string &id, u64 &out);
 std::string hexTitleId(u64 id);
@@ -312,6 +296,93 @@ bool copyFileSynced(const std::string &from, const std::string &to) {
     std::string data;
     if (!readWholeFile(from, data)) return false;
     return writeFileSynced(to, data);
+}
+
+// Streaming 64 KiB copy used for the Homebrew Menu integration (the NRO is a
+// few MiB, so avoid holding both copies in RAM). Writes tmp, fsyncs, then
+// replaces dest; returns false on any short read/write or empty source.
+bool copyFileAtomic(const std::string &from, const std::string &tmp, const std::string &dest, uint64_t *bytesOut) {
+    if (bytesOut) *bytesOut = 0;
+    FILE *in = std::fopen(from.c_str(), "rb");
+    if (!in) return false;
+    FILE *out = std::fopen(tmp.c_str(), "wb");
+    if (!out) {
+        std::fclose(in);
+        return false;
+    }
+    unsigned char buf[65536];
+    uint64_t total = 0;
+    bool ok = true;
+    for (;;) {
+        const size_t got = std::fread(buf, 1, sizeof(buf), in);
+        if (got > 0) {
+            if (std::fwrite(buf, 1, got, out) != got) {
+                ok = false;
+                break;
+            }
+            total += got;
+        }
+        if (got < sizeof(buf)) {
+            if (std::ferror(in)) ok = false;
+            break;
+        }
+    }
+    std::fclose(in);
+    if (ok) ok = std::fflush(out) == 0;
+    if (ok) {
+        const int fd = fileno(out);
+        if (fd >= 0) fsync(fd);
+    }
+    if (std::fclose(out) != 0) ok = false;
+    if (!ok || total == 0) {
+        remove(tmp.c_str());
+        return false;
+    }
+    if (rename(tmp.c_str(), dest.c_str()) != 0) {
+        // FAT-backed SD may refuse overwriting rename; fall back to remove+rename.
+        remove(dest.c_str());
+        if (rename(tmp.c_str(), dest.c_str()) != 0) {
+            remove(tmp.c_str());
+            return false;
+        }
+    }
+    if (bytesOut) *bytesOut = total;
+    return true;
+}
+
+bool hashFileFnv(const std::string &path, uint64_t &sizeOut, uint64_t &hashOut) {
+    sizeOut = 0;
+    hashOut = 0;
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint64_t h = 1469598103934665603ull;
+    uint64_t total = 0;
+    unsigned char buf[65536];
+    for (;;) {
+        const size_t got = std::fread(buf, 1, sizeof(buf), f);
+        if (got > 0) {
+            total += got;
+            if (total > 128ull * 1024ull * 1024ull) {
+                std::fclose(f);
+                return false;
+            }
+            for (size_t i = 0; i < got; ++i) {
+                h ^= buf[i];
+                h *= 1099511628211ull;
+            }
+        }
+        if (got < sizeof(buf)) {
+            if (std::ferror(f)) {
+                std::fclose(f);
+                return false;
+            }
+            break;
+        }
+    }
+    std::fclose(f);
+    sizeOut = total;
+    hashOut = h;
+    return true;
 }
 
 std::string boundedField(const char *s, size_t maxLen) {
@@ -516,6 +587,17 @@ void readNroMeta(const std::string &path, u64 fileSize, const std::string &lang,
         out.iconSize = asset.icon.size;
     }
     std::fclose(f);
+}
+
+// Best-effort identification of an existing /hbmenu.nro for the menu integration:
+// a DeskNX build carries NACP title "DeskNX". A stock hbmenu or unrelated NRO
+// returns false, so it is preserved as hbmenu.nro.bak before being replaced.
+bool nroLooksLikeDeskNx(const std::string &path) {
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+    NroMeta meta;
+    readNroMeta(path, static_cast<u64>(st.st_size), "en", meta);
+    return lowerCopy(trimCopy(meta.title)) == "desknx";
 }
 
 uint32_t fnv1a32(const std::string &s) {
@@ -786,6 +868,19 @@ public:
 
         LOG_INFO("platform: appletGetAppletType");
         appletMode_ = appletGetAppletType();
+        // Lifecycle baseline: only transitions observed after init are reported.
+        // Guard against an unset focus/performance value before the first
+        // appletMainLoop() message so boot does not look like a resume.
+        lastFocusState_ = appletGetFocusState();
+        if (lastFocusState_ != AppletFocusState_InFocus && lastFocusState_ != AppletFocusState_OutOfFocus &&
+            lastFocusState_ != AppletFocusState_Background)
+            lastFocusState_ = AppletFocusState_InFocus;
+        lastOperationMode_ = appletGetOperationMode();
+        lastPerfMode_ = appletGetPerformanceMode();
+        if (lastPerfMode_ != ApmPerformanceMode_Normal && lastPerfMode_ != ApmPerformanceMode_Boost)
+            lastPerfMode_ = ApmPerformanceMode_Normal;
+        LOG_INFO("platform: lifecycle baseline focus=%d mode=%d perf=%d", static_cast<int>(lastFocusState_),
+                 static_cast<int>(lastOperationMode_), static_cast<int>(lastPerfMode_));
         LOG_INFO("platform: services ns=%d psm=%d nifm=%d setsys=%d time=%d acc=%d appletMode=%d",
                  nsOk_ ? 1 : 0, psmOk_ ? 1 : 0, nifmOk_ ? 1 : 0, setsysOk_ ? 1 : 0, timeOk_ ? 1 : 0,
                  accOk_ ? 1 : 0, static_cast<int>(appletMode_));
@@ -1150,6 +1245,29 @@ public:
         return in;
     }
 
+    uint32_t pollLifecycle() override {
+        uint32_t ev = 0;
+        const AppletFocusState fs = appletGetFocusState();
+        if (fs != lastFocusState_) {
+            if (lastFocusState_ == AppletFocusState_InFocus && fs != AppletFocusState_InFocus)
+                ev |= LifecycleFocusLost;
+            else if (lastFocusState_ != AppletFocusState_InFocus && fs == AppletFocusState_InFocus)
+                ev |= LifecycleFocusGained;
+            lastFocusState_ = fs;
+        }
+        const AppletOperationMode om = appletGetOperationMode();
+        if (om != lastOperationMode_) {
+            ev |= (om == AppletOperationMode_Console) ? LifecycleDocked : LifecycleHandheld;
+            lastOperationMode_ = om;
+        }
+        const ApmPerformanceMode pm = appletGetPerformanceMode();
+        if (pm != lastPerfMode_) {
+            ev |= LifecyclePerformanceChanged;
+            lastPerfMode_ = pm;
+        }
+        return ev;
+    }
+
     bool readMotion(MotionSample &out) override {
         out = MotionSample{};
         auto tryHandle = [&](const HidSixAxisSensorHandle &handle) -> bool {
@@ -1169,6 +1287,100 @@ public:
         if (sixFullKeyOk_ && tryHandle(sixFullKey_)) return true;
         out = MotionSample{};
         return false;
+    }
+
+    HomebrewMenuState queryHomebrewMenuState() override {
+        HomebrewMenuState st;
+        st.supported = true;
+        st.backupAvailable = pathIsFile(kHbmenuBackup);
+        st.targetPresent = pathIsFile(kHbmenuPath);
+        uint64_t srcSize = 0, srcHash = 0;
+        static const char *candidates[] = {"sdmc:/switch/de/desknx.nro", "sdmc:/switch/desknx.nro"};
+        for (const char *cand : candidates) {
+            if (!pathIsFile(cand)) continue;
+            uint64_t sz = 0, h = 0;
+            if (!hashFileFnv(cand, sz, h) || sz == 0) continue;
+            st.sourceAvailable = true;
+            st.sourcePath = cand;
+            srcSize = sz;
+            srcHash = h;
+            break;
+        }
+        if (st.targetPresent) {
+            uint64_t dstSize = 0, dstHash = 0;
+            const bool dstOk = hashFileFnv(kHbmenuPath, dstSize, dstHash);
+            if (st.sourceAvailable && dstOk && dstSize == srcSize && dstHash == srcHash) {
+                st.installed = true;
+                st.upToDate = true;
+            } else if (dstOk && nroLooksLikeDeskNx(kHbmenuPath)) {
+                st.installed = true;
+                st.upToDate = !st.sourceAvailable;
+            }
+        }
+        return st;
+    }
+
+    bool installHomebrewMenu(std::string &error) override {
+        error.clear();
+        const HomebrewMenuState st = queryHomebrewMenuState();
+        if (!st.sourceAvailable) {
+            error = language_ == "ru" ? "Не найден desknx.nro в sdmc:/switch/de/ для установки."
+                                       : "desknx.nro was not found in sdmc:/switch/de/ to install from.";
+            LOG_WARN("menu: install failed source missing");
+            return false;
+        }
+        if (st.upToDate) {
+            LOG_INFO("menu: install ok already up to date src=%s", st.sourcePath.c_str());
+            return true;
+        }
+        uint64_t srcSize = 0, srcHash = 0;
+        if (!hashFileFnv(st.sourcePath, srcSize, srcHash) || srcSize == 0) {
+            error = language_ == "ru" ? "Не удалось прочитать desknx.nro." : "Could not read desknx.nro.";
+            LOG_ERROR("menu: install failed source read");
+            return false;
+        }
+        // Preserve the original non-DeskNX hbmenu once; existing backup is never overwritten.
+        bool backupCreated = false;
+        if (st.targetPresent && !st.installed && !st.backupAvailable) {
+            uint64_t backupBytes = 0;
+            if (!copyFileAtomic(kHbmenuPath, kHbmenuBackupTmp, kHbmenuBackup, &backupBytes)) {
+                error = language_ == "ru" ? "Не удалось сохранить резервную копию hbmenu.nro.bak."
+                                           : "Could not create the hbmenu.nro.bak backup.";
+                LOG_ERROR("menu: backup failed");
+                return false;
+            }
+            backupCreated = true;
+            LOG_INFO("menu: backup created bytes=%llu", static_cast<unsigned long long>(backupBytes));
+        }
+        uint64_t copied = 0;
+        if (!copyFileAtomic(st.sourcePath, kHbmenuTmp, kHbmenuPath, &copied) || copied != srcSize) {
+            error = language_ == "ru" ? "Не удалось записать sdmc:/hbmenu.nro." : "Could not write sdmc:/hbmenu.nro.";
+            LOG_ERROR("menu: install copy failed copied=%llu expected=%llu", static_cast<unsigned long long>(copied),
+                      static_cast<unsigned long long>(srcSize));
+            return false;
+        }
+        LOG_INFO("menu: install ok src=%s bytes=%llu backup_created=%d", st.sourcePath.c_str(),
+                 static_cast<unsigned long long>(copied), backupCreated ? 1 : 0);
+        return true;
+    }
+
+    bool restoreHomebrewMenu(std::string &error) override {
+        error.clear();
+        if (!pathIsFile(kHbmenuBackup)) {
+            error = language_ == "ru" ? "Резервная копия hbmenu.nro.bak не найдена."
+                                       : "Backup hbmenu.nro.bak was not found.";
+            LOG_WARN("menu: restore failed backup missing");
+            return false;
+        }
+        uint64_t copied = 0;
+        if (!copyFileAtomic(kHbmenuBackup, kHbmenuTmp, kHbmenuPath, &copied)) {
+            error = language_ == "ru" ? "Не удалось восстановить hbmenu.nro из резервной копии."
+                                       : "Could not restore hbmenu.nro from the backup.";
+            LOG_ERROR("menu: restore copy failed");
+            return false;
+        }
+        LOG_INFO("menu: restore ok bytes=%llu", static_cast<unsigned long long>(copied));
+        return true;
     }
 
     bool loadConfigFile(std::string &out, bool backup) override {
@@ -2288,25 +2500,17 @@ private:
     u32 touchFinger_ = 0;
     float lastTouchX_ = 0.0f;
     float lastTouchY_ = 0.0f;
+    AppletFocusState lastFocusState_ = AppletFocusState_InFocus;
+    AppletOperationMode lastOperationMode_ = AppletOperationMode_Handheld;
+    ApmPerformanceMode lastPerfMode_ = ApmPerformanceMode_Normal;
 
-    struct GameCacheEntry {
-        std::string title, author, version;
-        u64 size = 0;
-        bool sizeKnown = false;
-    };
-    struct NroCacheEntry {
-        u64 size = 0, mtime = 0;
-        std::string title, author, version;
-        bool hasIcon = false;
-    };
+    using GameCacheEntry = desknx::switchcache::GameCacheRow;
+    using NroCacheEntry = desknx::switchcache::NroCacheRow;
     struct PendingDir {
         std::string path;
         int depth = 0;
     };
-    struct NroFileEntry {
-        std::string path;
-        u64 size = 0, mtime = 0;
-    };
+    using NroFileEntry = desknx::switchcache::NroFileRow;
 
     void loadGameCache() {
         if (gameCacheLoaded_) return;
@@ -2319,18 +2523,11 @@ private:
             size_t nl = data.find('\n', pos);
             if (nl == std::string::npos) nl = data.size();
             std::string line = data.substr(pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
             pos = nl + 1;
             ++lines;
-            auto f = splitTabs(line);
-            if (f.size() < 6 || f[0].size() != 16) continue;
+            std::string key;
             GameCacheEntry e;
-            e.title = f[1];
-            e.author = f[2];
-            e.version = f[3];
-            e.size = std::strtoull(f[4].c_str(), nullptr, 10);
-            e.sizeKnown = f[5] == "1";
-            gameCache_[f[0]] = std::move(e);
+            if (desknx::switchcache::parseGameCacheLine(line, key, e)) gameCache_[key] = std::move(e);
         }
         LOG_INFO("scanGames: cache loaded entries=%zu", gameCache_.size());
     }
@@ -2339,20 +2536,7 @@ private:
         ensureCacheDirs();
         std::string out;
         out.reserve(gameCache_.size() * 96 + 32);
-        for (const auto &kv : gameCache_) {
-            out += kv.first;
-            out += '\t';
-            out += tsvClean(kv.second.title);
-            out += '\t';
-            out += tsvClean(kv.second.author);
-            out += '\t';
-            out += tsvClean(kv.second.version);
-            out += '\t';
-            out += std::to_string(kv.second.size);
-            out += '\t';
-            out += kv.second.sizeKnown ? "1" : "0";
-            out += '\n';
-        }
+        for (const auto &kv : gameCache_) out += desknx::switchcache::formatGameCacheLine(kv.first, kv.second);
         if (!writeFileSynced(kGamesCacheTmp, out)) return false;
         remove(kGamesCachePath);
         return rename(kGamesCacheTmp, kGamesCachePath) == 0;
@@ -2369,19 +2553,11 @@ private:
             size_t nl = data.find('\n', pos);
             if (nl == std::string::npos) nl = data.size();
             std::string line = data.substr(pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
             pos = nl + 1;
             ++lines;
-            auto f = splitTabs(line);
-            if (f.size() < 7 || f[0].empty()) continue;
+            std::string key;
             NroCacheEntry e;
-            e.size = std::strtoull(f[1].c_str(), nullptr, 10);
-            e.mtime = std::strtoull(f[2].c_str(), nullptr, 10);
-            e.title = f[3];
-            e.author = f[4];
-            e.version = f[5];
-            e.hasIcon = f[6] == "1";
-            nroCache_[f[0]] = std::move(e);
+            if (desknx::switchcache::parseNroCacheLine(line, key, e)) nroCache_[key] = std::move(e);
         }
         LOG_INFO("scanHomebrew: cache loaded entries=%zu", nroCache_.size());
     }
@@ -2390,22 +2566,7 @@ private:
         ensureCacheDirs();
         std::string out;
         out.reserve(nroCache_.size() * 128 + 32);
-        for (const auto &kv : nroCache_) {
-            out += kv.first;
-            out += '\t';
-            out += std::to_string(kv.second.size);
-            out += '\t';
-            out += std::to_string(kv.second.mtime);
-            out += '\t';
-            out += tsvClean(kv.second.title);
-            out += '\t';
-            out += tsvClean(kv.second.author);
-            out += '\t';
-            out += tsvClean(kv.second.version);
-            out += '\t';
-            out += kv.second.hasIcon ? "1" : "0";
-            out += '\n';
-        }
+        for (const auto &kv : nroCache_) out += desknx::switchcache::formatNroCacheLine(kv.first, kv.second);
         if (!writeFileSynced(kNroCacheTmp, out)) return false;
         remove(kNroCachePath);
         return rename(kNroCacheTmp, kNroCachePath) == 0;
@@ -2414,44 +2575,12 @@ private:
     bool loadNroFileList(std::vector<NroFileEntry> &out) {
         std::string data;
         if (!readWholeFile(kNroFilesCachePath, data)) return false;
-        out.clear();
-        size_t pos = 0;
-        bool headerOk = false;
-        while (pos < data.size() && out.size() < desknx::nro_scan::MaxFiles) {
-            size_t nl = data.find('\n', pos);
-            if (nl == std::string::npos) nl = data.size();
-            std::string line = data.substr(pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            pos = nl + 1;
-            if (!headerOk) {
-                headerOk = (line == "v1");
-                if (!headerOk) return false;
-                continue;
-            }
-            if (line.empty()) continue;
-            auto f = splitTabs(line);
-            if (f.size() < 3 || f[0].rfind("sdmc:/switch/", 0) != 0) continue;
-            NroFileEntry e;
-            e.path = f[0];
-            e.size = std::strtoull(f[1].c_str(), nullptr, 10);
-            e.mtime = std::strtoull(f[2].c_str(), nullptr, 10);
-            out.push_back(std::move(e));
-        }
-        return headerOk;
+        return desknx::switchcache::parseNroFileListText(data, out, desknx::nro_scan::MaxFiles);
     }
 
     bool writeNroFileList(const std::vector<NroFileEntry> &files) {
         ensureCacheDirs();
-        std::string out = "v1\n";
-        out.reserve(files.size() * 96 + 16);
-        for (const NroFileEntry &f : files) {
-            out += f.path;
-            out += '\t';
-            out += std::to_string(f.size);
-            out += '\t';
-            out += std::to_string(f.mtime);
-            out += '\n';
-        }
+        const std::string out = desknx::switchcache::formatNroFileListText(files);
         if (!writeFileSynced(kNroFilesCacheTmp, out)) return false;
         remove(kNroFilesCachePath);
         return rename(kNroFilesCacheTmp, kNroFilesCachePath) == 0;

@@ -140,8 +140,8 @@ void App::drawToolsOverlay(Canvas &c) {
     textVL(c, headX, py + 12.0f, 30.0f, ts, tr("Инструменты", "Tools"));
     TextStyle sub{FontWeight::Regular, 12.4f, pal_.textDim};
     textVL(c, headX, py + 40.0f, 20.0f, sub,
-           tr("Питание, компоновка, виджеты, быстрые настройки и диагностика.",
-              "Power, arrange, widgets, quick settings and diagnostics."));
+           tr("Питание, компоновка, виджеты, настройки, диагностика и меню.",
+              "Power, arrange, widgets, quick settings, diagnostics and the menu."));
     c.fillRect(px + 26.0f, py + 66.0f, pw - 52.0f, 1.0f, alphaOf(pal_.text, 24));
 
     struct ToolDef {
@@ -151,25 +151,27 @@ void App::drawToolsOverlay(Canvas &c) {
         const char *descRu;
         const char *descEn;
     };
-    static const ToolDef defs[5] = {
+    static const ToolDef defs[6] = {
         {Icon::Warning, "Питание", "Power",
          "Перезагрузка, выключение и выход из DeskNX.", "Reboot, shut down or exit DeskNX."},
         {Icon::Move, "Компоновка", "Arrange",
          "Переместить карточки и изменить их размер.", "Move cards and change their size."},
         {Icon::Sparkles, "Добавить виджеты", "Add Widgets",
          "Разместить часы, батарею и другие виджеты.", "Place clock, battery and other widgets."},
-        {Icon::Edit, "Быстрые настройки", "Quick Settings",
+        {Icon::Edit, "Настройки", "Quick Settings",
          "Тема, анимации, Reduced Motion и обои.", "Theme, animations, Reduced Motion and wallpaper."},
         {Icon::Info, "Диагностика", "Diagnostics",
          "Кадры, память, сеть, кэш и состояние компонентов.", "Frames, memory, network, cache and components."},
+        {Icon::Home, "Меню Homebrew", "Homebrew Menu",
+         "DeskNX вместо hbmenu: установка и возврат.", "Make DeskNX the hbmenu or restore it."},
     };
 
     const float contentY = py + 78.0f;
     const float gap = 12.0f;
-    const float cw = (pw - 48.0f - gap * 4.0f) / 5.0f;
+    const float cw = (pw - 48.0f - gap * 5.0f) / 6.0f;
     const float ch = 128.0f;
     const float fp = focusPhase();
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const float cx = px + 24.0f + static_cast<float>(i) * (cw + gap);
         const float cy = contentY;
         const bool focused = (i == toolsFocus_);
@@ -461,6 +463,153 @@ void App::drawPowerOverlay(Canvas &c) {
     hx += keyHintWidth("A", tr("Выполнить", "Run")) + 16.0f;
     drawKeyHint(c, hx, hy, "B", tr("Назад", "Back"));
     addHit("power:close", px + 20.0f, py + ph - 60.0f, 240.0f, 48.0f);
+}
+
+// ---------------------------------------------------------------------------
+// Homebrew Menu (hbmenu.nro) integration
+// ---------------------------------------------------------------------------
+
+void App::drawMenuSetupOverlay(Canvas &c) {
+    modalScrim(c, pal_);
+    addHit("menusetup:outside", 0.0f, 0.0f, kW, kH);
+    const float pw = 880.0f, ph = 560.0f;
+    const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
+    drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 34.0f);
+    addHit("menusetup:panel", px, py, pw, ph);
+
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
+    TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("DeskNX как меню", "DeskNX as a menu"));
+    TextStyle sub{FontWeight::Regular, 13.0f, pal_.textDim};
+    textVL(c, headX, py + 52.0f, 22.0f, sub,
+           text_.ellipsize(pw - (headX - px) - 30.0f, sub,
+                           tr("Замена Homebrew Menu (hbmenu.nro) · системное HOME-меню не затрагивается",
+                              "Replaces Homebrew Menu (hbmenu.nro) · system HOME menu is not changed")));
+    c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
+
+    // Status panel.
+    const float sx = px + 28.0f, sy = py + 98.0f, sw = pw - 56.0f, sh = 118.0f;
+    c.fillRoundRect(sx, sy, sw, sh, 16.0f, alphaOf(pal_.text, pal_.dark ? 12 : 16));
+    c.strokeRoundRect(sx + 0.5f, sy + 0.5f, sw - 1.0f, sh - 1.0f, 15.5f, 1.0f, pal_.stroke);
+    std::string targetLine;
+    RGBA targetColor = pal_.text;
+    if (!menuState_.supported) {
+        targetLine = tr("Интеграция недоступна на этой платформе", "Integration is unavailable on this platform");
+        targetColor = pal_.textDim;
+    } else if (menuState_.installed && menuState_.upToDate) {
+        targetLine = tr("DeskNX (актуальная версия)", "DeskNX (up to date)");
+    } else if (menuState_.installed) {
+        targetLine = tr("DeskNX (доступно обновление)", "DeskNX (update available)");
+        targetColor = pal_.warning;
+    } else if (menuState_.targetPresent) {
+        targetLine = tr("другой файл — будет сохранён в hbmenu.nro.bak", "another file — will be kept as hbmenu.nro.bak");
+    } else {
+        targetLine = tr("файла нет — будет создан", "not present — will be created");
+    }
+    const std::string sourceLine =
+        menuState_.sourceAvailable
+            ? menuState_.sourcePath
+            : std::string(tr("не найден (нужен sdmc:/switch/de/desknx.nro)", "not found (need sdmc:/switch/de/desknx.nro)"));
+    const std::string backupLine = menuState_.backupAvailable ? tr("hbmenu.nro.bak есть", "hbmenu.nro.bak present")
+                                                               : tr("hbmenu.nro.bak нет", "hbmenu.nro.bak missing");
+    TextStyle kts{FontWeight::Medium, 12.6f, pal_.textDim};
+    TextStyle vts{FontWeight::SemiBold, 12.8f, pal_.text};
+    auto statusRow = [&](float y, const std::string &k, const std::string &v, RGBA vc) {
+        textVL(c, sx + 18.0f, y, 24.0f, kts, k);
+        TextStyle vs = vts;
+        vs.color = vc;
+        textVL(c, sx + 190.0f, y, 24.0f, vs, text_.ellipsize(sw - 208.0f, vs, v));
+    };
+    statusRow(sy + 12.0f, "sdmc:/hbmenu.nro", targetLine, targetColor);
+    statusRow(sy + 47.0f, tr("Источник", "Source"), sourceLine, menuState_.sourceAvailable ? pal_.text : pal_.textDim);
+    statusRow(sy + 82.0f, tr("Резервная копия", "Backup"), backupLine,
+              menuState_.backupAvailable ? pal_.text : pal_.textDim);
+
+    // Honest explanation of what this does and does not replace.
+    TextStyle nts{FontWeight::Regular, 12.4f, pal_.textDim};
+    const auto noteLines = text_.wrap(
+        pw - 76.0f, nts,
+        tr("Удерживайте R при запуске игры — Atmosphère откроет DeskNX вместо hbmenu (полный доступ, title override). "
+           "Это заменяет меню Homebrew; системное HOME-меню (qlaunch) NRO заменить не может: сон, скриншоты и настройки "
+           "остаются в нём.",
+           "Hold R while starting a game — Atmosphère opens DeskNX instead of hbmenu (full-access title override). "
+           "This replaces the Homebrew Menu; an NRO cannot replace the system HOME menu (qlaunch): sleep, screenshots and "
+           "settings stay there."),
+        3);
+    float ny = sy + sh + 8.0f;
+    for (const std::string &line : noteLines) {
+        textVL(c, px + 30.0f, ny, 17.0f, nts, line);
+        ny += 17.0f;
+    }
+
+    struct MenuActionDef {
+        Icon icon;
+        std::string label;
+        std::string desc;
+        bool enabled;
+    };
+    const bool sourceOk = menuState_.supported && menuState_.sourceAvailable;
+    const bool installedCurrent = menuState_.installed && menuState_.upToDate;
+    MenuActionDef actions[3];
+    actions[0].icon = Icon::Home;
+    if (!menuState_.installed) {
+        actions[0].label = tr("Установить DeskNX как hbmenu", "Install DeskNX as hbmenu");
+        actions[0].desc = sourceOk
+                              ? tr("Скопировать NRO в sdmc:/hbmenu.nro (прежний файл — в .bak).",
+                                   "Copy the NRO to sdmc:/hbmenu.nro (old file kept as .bak).")
+                              : tr("Источник не найден: sdmc:/switch/de/desknx.nro", "Source not found: sdmc:/switch/de/desknx.nro");
+    } else if (!menuState_.upToDate) {
+        actions[0].label = tr("Обновить копию hbmenu", "Update the hbmenu copy");
+        actions[0].desc = sourceOk ? tr("Заменить старую копию DeskNX новым NRO в hbmenu.nro.",
+                                        "Replace the older DeskNX copy with the current NRO in hbmenu.nro.")
+                                   : tr("Источник не найден: sdmc:/switch/de/desknx.nro", "Source not found: sdmc:/switch/de/desknx.nro");
+    } else {
+        actions[0].label = tr("DeskNX уже установлен как hbmenu", "DeskNX is already installed as hbmenu");
+        actions[0].desc = tr("Файл hbmenu.nro уже совпадает с DeskNX.", "hbmenu.nro already matches DeskNX.");
+    }
+    actions[0].enabled = sourceOk && !installedCurrent;
+
+    actions[1].icon = Icon::Refresh;
+    actions[1].label = tr("Восстановить прежний hbmenu", "Restore previous hbmenu");
+    actions[1].desc = menuState_.backupAvailable
+                          ? tr("Вернуть hbmenu.nro из резервной копии hbmenu.nro.bak.", "Restore hbmenu.nro from hbmenu.nro.bak.")
+                          : tr("Резервная копия hbmenu.nro.bak не найдена.", "Backup hbmenu.nro.bak was not found.");
+    actions[1].enabled = menuState_.supported && menuState_.backupAvailable;
+
+    actions[2].icon = Icon::Close;
+    actions[2].label = tr("Закрыть", "Close");
+    actions[2].desc = tr("Вернуться к рабочему столу.", "Return to the desktop.");
+    actions[2].enabled = true;
+
+    const float rowH = 60.0f, gap = 8.0f, listY = sy + sh + 64.0f;
+    const float rx = px + 28.0f, rw = pw - 56.0f;
+    const float fp = focusPhase();
+    for (int i = 0; i < 3; ++i) {
+        const float ry = listY + static_cast<float>(i) * (rowH + gap);
+        const float cy = ry + rowH * 0.5f;
+        const bool focused = (i == menuSetupFocus_);
+        focusCardBackground(c, pal_, rx, ry, rw, rowH, 16.0f, focused, fp);
+        addHit("menusetup:row:" + std::to_string(i), rx, ry, rw, rowH);
+        const RGBA ic = actions[i].enabled ? pal_.accent : pal_.textFaint;
+        c.fillCircle(rx + 34.0f, cy, 17.0f, alphaOf(ic, 34));
+        c.strokeCircle(rx + 34.0f, cy, 17.0f, 1.0f, alphaOf(ic, 100));
+        drawIcon(c, actions[i].icon, rx + 34.0f, cy, 17.0f, ic);
+        TextStyle tts{FontWeight::SemiBold, 15.0f, actions[i].enabled ? pal_.text : pal_.textFaint};
+        textVL(c, rx + 64.0f, ry + 8.0f, 24.0f, tts,
+               text_.ellipsize(rw - 88.0f, tts, actions[i].label));
+        TextStyle dts{FontWeight::Regular, 12.0f, actions[i].enabled ? pal_.textDim : pal_.textFaint};
+        textVL(c, rx + 64.0f, ry + 32.0f, 18.0f, dts,
+               text_.ellipsize(rw - 88.0f, dts, actions[i].desc));
+    }
+
+    float hx = px + 30.0f;
+    const float hy = py + ph - 42.0f;
+    drawKeyHint(c, hx, hy, "A", tr("Выбрать", "Select"));
+    hx += keyHintWidth("A", tr("Выбрать", "Select")) + 16.0f;
+    drawKeyHint(c, hx, hy, "↑↓", tr("Навигация", "Navigate"));
+    hx += keyHintWidth("↑↓", tr("Навигация", "Navigate")) + 16.0f;
+    drawKeyHint(c, hx, hy, "B", tr("Закрыть", "Close"));
 }
 
 // ---------------------------------------------------------------------------

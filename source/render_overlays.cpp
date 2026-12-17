@@ -145,6 +145,7 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::AddWidgets: drawAddWidgetsOverlay(c); break;
     case Overlay::Power: drawPowerOverlay(c); break;
     case Overlay::Diagnostics: drawDiagnosticsOverlay(c); break;
+    case Overlay::MenuSetup: drawMenuSetupOverlay(c); break;
     case Overlay::Wallpapers: drawWallpapersOverlay(c); break;
     case Overlay::Onboarding: drawOnboardingOverlay(c); break;
     case Overlay::None:

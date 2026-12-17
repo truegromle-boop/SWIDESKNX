@@ -125,6 +125,31 @@ enum class ScanStepStatus {
     Error,   // scan failed; error contains a message
 };
 
+// Platform lifecycle transitions observed between frames (bitmask returned by
+// Platform::pollLifecycle). The app uses them to recentre motion, refresh
+// system info and drop stale held input after sleep/HOME or dock changes.
+enum LifecycleEvent : uint32_t {
+    LifecycleFocusLost = 1u << 0,
+    LifecycleFocusGained = 1u << 1,
+    LifecycleHandheld = 1u << 2,
+    LifecycleDocked = 1u << 3,
+    LifecyclePerformanceChanged = 1u << 4,
+};
+
+// Status of the Homebrew Menu integration: Atmosphère's hbloader chain-loads
+// /hbmenu.nro for title override (hold R while starting a game), so copying
+// DeskNX there makes it the menu opened by that shortcut. This does not and
+// cannot replace the system HOME menu (qlaunch) from an NRO.
+struct HomebrewMenuState {
+    bool supported = false;
+    bool targetPresent = false;    // sdmc:/hbmenu.nro exists
+    bool sourceAvailable = false;  // a DeskNX NRO copy was found to install from
+    bool installed = false;        // hbmenu.nro is DeskNX
+    bool upToDate = false;         // hbmenu.nro matches the source DeskNX NRO
+    bool backupAvailable = false;  // sdmc:/hbmenu.nro.bak exists
+    std::string sourcePath;
+};
+
 struct LaunchOutcome {
     bool ok = false;
     std::string error;
@@ -219,8 +244,22 @@ public:
     virtual void setLanguage(const std::string &lang) { (void)lang; }
     virtual SystemInfo querySystemInfo(bool full) = 0;
     virtual RawInput pollInput() = 0;
+    // Bitmask of LifecycleEvent transitions since the previous call (0 if none).
+    virtual uint32_t pollLifecycle() { return 0; }
     virtual bool readMotion(MotionSample &out) {
         (void)out;
+        return false;
+    }
+
+    // Homebrew Menu (hbmenu) integration. The Switch backend copies the DeskNX
+    // NRO to sdmc:/hbmenu.nro (backing up the previous file) and restores it.
+    virtual HomebrewMenuState queryHomebrewMenuState() { return HomebrewMenuState{}; }
+    virtual bool installHomebrewMenu(std::string &error) {
+        (void)error;
+        return false;
+    }
+    virtual bool restoreHomebrewMenu(std::string &error) {
+        (void)error;
         return false;
     }
 

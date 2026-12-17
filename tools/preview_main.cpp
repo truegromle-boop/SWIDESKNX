@@ -7,12 +7,16 @@
 #include "album_fixtures.h"
 #include "../source/album_util.h"
 #include "../source/cache_policy.h"
+#include "../source/limits.h"
+#include "../source/switch_cache_codec.h"
+#include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -400,6 +404,119 @@ static void scnSelfTest() {
         const auto evTie = desknx::cacheFilesToEvict({{"b.bin", 10, 5}, {"a.bin", 10, 5}}, 10);
         check(evTie.size() == 1 && evTie[0] == "a.bin", "cache_policy.mtime_tie_by_name");
         check(desknx::cacheFilesToEvict(files, 300).empty(), "cache_policy.under_quota_keeps_all");
+    }
+
+    // --- Resource budgets: library caps and config item-state cap --------------------------------
+    {
+        using namespace desknx::limits;
+        check(MaxLibraryItems == MaxGames + MaxHomebrew + MaxWidgets && MaxGames >= 256 && MaxHomebrew >= 128 &&
+                  MaxConfigBytes == 4u * 1024u * 1024u,
+              "limits.library_budgets");
+        std::string big = "{\"version\":2,\"theme\":\"aurora\",\"items\":{";
+        for (int i = 0; i < 1500; ++i) {
+            if (i) big += ",";
+            char id[48];
+            std::snprintf(id, sizeof(id), "game:%016llx", static_cast<unsigned long long>(0x0100000000000000ull + i));
+            big += "\"" + std::string(id) + "\":{\"favorite\":true,\"lastPlayed\":" + std::to_string(1000 + i) + "}";
+        }
+        big += "},\"desktops\":[{\"name\":\"D\",\"wallpaper\":\"aurora\",\"cards\":[]}]}";
+        Config capped;
+        std::string err;
+        const bool ok = parseConfig(big, capped, err);
+        check(ok && capped.items.size() == MaxItemStates, "limits.config_item_states_capped");
+    }
+
+    // --- Switch cache codec contract: round-trips, sanitisation, malformed/unsafe lines ----------
+    {
+        using namespace desknx::switchcache;
+        GameCacheRow gr;
+        gr.title = "Zelda\tEchoes\nDeluxe";
+        gr.author = "Nintendo";
+        gr.version = "1.2.0";
+        gr.size = 9019431322ull;
+        gr.sizeKnown = true;
+        const std::string gkey = "0100a1b2c3d4e501";
+        const std::string gline = formatGameCacheLine(gkey, gr);
+        std::string gotKey;
+        GameCacheRow g2;
+        check(parseGameCacheLine(gline, gotKey, g2) && gotKey == gkey && g2.title == "Zelda Echoes Deluxe" &&
+                  g2.author == "Nintendo" && g2.size == gr.size && g2.sizeKnown,
+              "cache_codec.game_roundtrip_sanitizes");
+        GameCacheRow bad;
+        check(!parseGameCacheLine("short\tline", gotKey, bad) &&
+                  !parseGameCacheLine("zzzzzzzzzzzzzzzz\tT\tA\tV\t12\t1", gotKey, bad) &&
+                  !parseGameCacheLine("0100a1b2c3d4e501\tT\tA\tV\tnotanumber\t1", gotKey, bad) &&
+                  !parseGameCacheLine("0100a1b2c3d4e501\tT\tA\tV\t12", gotKey, bad),
+              "cache_codec.game_rejects_malformed");
+        NroCacheRow nr;
+        nr.size = 1258291;
+        nr.mtime = 1797000000;
+        nr.title = "Daybreak";
+        nr.author = "Atmosphere-NX";
+        nr.version = "1.6.2";
+        nr.hasIcon = true;
+        const std::string npath = "sdmc:/switch/daybreak.nro";
+        std::string gotPath;
+        NroCacheRow n2;
+        check(parseNroCacheLine(formatNroCacheLine(npath, nr), gotPath, n2) && gotPath == npath &&
+                  n2.size == nr.size && n2.mtime == nr.mtime && n2.title == "Daybreak" && n2.hasIcon,
+              "cache_codec.nro_roundtrip");
+        check(!parseNroCacheLine("sdmc:/other/bad.nro\t1\t2\tT\tA\tV\t1", gotPath, n2) &&
+                  !parseNroCacheLine("sdmc:/switch/../evil.nro\t1\t2\tT\tA\tV\t1", gotPath, n2) &&
+                  !parseNroCacheLine("sdmc:/switch/a.nro\t-1\t2\tT\tA\tV\t1", gotPath, n2) &&
+                  !parseNroCacheLine("sdmc:/switch/a.nro\t1\t2\tT\tA\tV", gotPath, n2),
+              "cache_codec.nro_rejects_unsafe_paths_and_numbers");
+        std::vector<NroFileRow> rows = {{"sdmc:/switch/a.nro", 10, 20}, {"sdmc:/switch/sub/b.nro", 30, 40}};
+        const std::string listText = formatNroFileListText(rows);
+        std::vector<NroFileRow> parsed;
+        check(parseNroFileListText(listText, parsed, desknx::nro_scan::MaxFiles) && parsed.size() == 2 &&
+                  parsed[1].path == rows[1].path && parsed[1].mtime == 40,
+              "cache_codec.file_list_roundtrip");
+        check(!parseNroFileListText("v2\nsdmc:/switch/a.nro\t1\t2\n", parsed, 10),
+              "cache_codec.file_list_rejects_bad_header");
+        const std::string mixed =
+            "v1\nsdmc:/switch/a.nro\t10\t20\nsdmc:/other/evil.nro\t1\t2\nsdmc:/switch/../x.nro\t1\t2\nbroken\n"
+            "sdmc:/switch/b.nro\t30\t40\n";
+        check(parseNroFileListText(mixed, parsed, 10) && parsed.size() == 2 &&
+                  parsed[0].path == "sdmc:/switch/a.nro" && parsed[1].path == "sdmc:/switch/b.nro",
+              "cache_codec.file_list_skips_unsafe_lines");
+        check(parseNroFileListText(listText, parsed, 1) && parsed.size() == 1, "cache_codec.file_list_caps_files");
+    }
+
+    // --- NRO scanner contract on a fixture tree --------------------------------------------------
+    {
+        const std::string base = gCfgRoot + "/selftest_scan";
+        const std::string root = base + "/switch";
+        std::error_code ec;
+        fs::remove_all(base, ec);
+        fs::create_directories(root + "/sub/deep", ec);
+        auto touch = [&](const std::string &rel, const char *body) {
+            std::ofstream f(root + "/" + rel, std::ios::binary | std::ios::trunc);
+            f << body;
+        };
+        touch("a.nro", "A");
+        touch("b.NRO", "BB");
+        touch("note.txt", "x");
+        touch("sub/c.nro", "CCC");
+        touch("sub/deep/d.nro", "DDDD");
+        std::vector<desknx::nro_scan::File> files;
+        const auto report = desknx::nro_scan::Collect(root, files);
+        check(report.rootOpened && report.complete && !report.limitReached && files.size() == 4,
+              "scanner.collect_finds_nested_nro_case_insensitive");
+        check(desknx::nro_scan::MaxFiles == 512 && desknx::nro_scan::MaxEntries >= 4096 &&
+                  desknx::nro_scan::MaxDepth >= 4,
+              "scanner.caps_defined");
+        const std::string deepRoot = base + "/deep";
+        std::string rel;
+        for (int i = 0; i <= desknx::nro_scan::MaxDepth; ++i) rel += "/d" + std::to_string(i);
+        fs::create_directories(deepRoot + rel, ec);
+        {
+            std::ofstream f(deepRoot + rel + "/deep.nro", std::ios::binary | std::ios::trunc);
+            f << "D";
+        }
+        std::vector<desknx::nro_scan::File> deepFiles;
+        const auto deepReport = desknx::nro_scan::Collect(deepRoot, deepFiles);
+        check(!deepReport.complete && deepFiles.empty(), "scanner.depth_limit_truncates");
     }
 
     // --- Boot guard / safe mode -----------------------------------------------------------------
@@ -1702,6 +1819,161 @@ static void scnDeleteSpec() {
     }
 }
 
+static void scnMenuSpec() {
+    Session s("menuspec", kRichRu);
+    s.boot();
+    // Tools is now a 6-card panel; card 5 opens the Homebrew Menu setup screen.
+    s.press(Btn::Tools);
+    s.settle(12, 0.02f);
+    s.shot("menu_00_tools_6cards");
+    for (int i = 0; i < 5; ++i) s.press(Btn::Right);
+    s.press(Btn::Confirm);
+    s.settle(14, 0.02f);
+    s.shot("menu_01_setup_not_installed");
+
+    // Row 0 focused: A opens the confirmation with Cancel focused by default.
+    // A on the focused Cancel button must cancel (destructive overwrite safety).
+    s.press(Btn::Confirm);
+    s.settle(10, 0.02f);
+    s.shot("menu_02_confirm_install");
+    s.press(Btn::Confirm); // default focus is Cancel -> stays on the setup screen
+    s.settle(10, 0.02f);
+    const bool cancelProtected = !s.plat.hbmenuInstalled && s.plat.hbmenuInstallCalls == 0;
+    s.shot("menu_03_after_cancel");
+
+    // Confirm install: A opens confirm, Right moves focus to Install, A applies.
+    s.press(Btn::Confirm);
+    s.settle(8, 0.02f);
+    s.press(Btn::Right);
+    s.press(Btn::Confirm);
+    s.settle(16, 0.02f);
+    s.shot("menu_04_installed");
+    const bool installed = s.plat.hbmenuInstalled && s.plat.hbmenuUpToDate && s.plat.hbmenuInstallCalls == 1;
+
+    // Restore row (index 1): Down, A, Right, A.
+    s.press(Btn::Down);
+    s.settle(6, 0.02f);
+    s.shot("menu_05_restore_focus");
+    s.press(Btn::Confirm);
+    s.settle(8, 0.02f);
+    s.press(Btn::Right);
+    s.press(Btn::Confirm);
+    s.settle(16, 0.02f);
+    s.shot("menu_06_restored");
+    const bool restored = !s.plat.hbmenuInstalled && s.plat.hbmenuRestoreCalls == 1 && s.plat.hbmenuBackupAvailable;
+
+    // Error path: platform failure keeps the overlay open, state unchanged, toast shown.
+    s.plat.hbmenuInstallFails = true;
+    s.press(Btn::Up); // back to install row
+    s.settle(6, 0.02f);
+    s.press(Btn::Confirm);
+    s.settle(8, 0.02f);
+    s.press(Btn::Right);
+    s.press(Btn::Confirm);
+    s.settle(14, 0.02f);
+    s.shot("menu_07_install_error");
+    const bool errorKeptState = !s.plat.hbmenuInstalled && s.plat.hbmenuInstallCalls >= 2;
+
+    // B closes the setup overlay back to the desktop.
+    s.press(Btn::Back);
+    s.settle(8, 0.02f);
+    std::printf("[menuspec] cancel_protected=%d installed=%d restored=%d error_kept=%d log=%zu\n", cancelProtected ? 1 : 0,
+                installed ? 1 : 0, restored ? 1 : 0, errorKeptState ? 1 : 0, s.plat.menuLog.size());
+    check(cancelProtected && installed && restored && errorKeptState, "menuspec.hbmenu_install_restore_and_cancel");
+}
+
+static void scnLifecycle() {
+    Session s("lifecycle", kRichRu);
+    s.boot();
+    // The first desktop card is focused. Simulate a HOME/sleep resume + dock
+    // transition while A is held: the held button belongs to the old session
+    // and must not launch the focused game on the first visible frame.
+    const int queriesBefore = s.plat.systemInfoCalls;
+    RawInput held;
+    held.held = Btn::Confirm;
+    s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleFocusGained | LifecycleDocked;
+    s.frame(held, 0.03f);
+    const bool inputDropped = s.plat.launchLog.empty();
+    const bool refreshed = s.plat.systemInfoCalls > queriesBefore;
+    s.frame({}, 0.03f);
+    s.settle(6, 0.02f);
+    check(inputDropped && refreshed, "lifecycle.resume_drops_held_input_and_refreshes");
+
+    // Normal input works again after the resume frame.
+    s.press(Btn::Confirm);
+    s.settle(10, 0.02f);
+    const bool launchesAfter = !s.plat.launchLog.empty();
+    check(launchesAfter, "lifecycle.input_works_after_resume");
+
+    // A handheld/performance transition alone also refreshes system info.
+    const int queries2 = s.plat.systemInfoCalls;
+    s.plat.lifecycleQueue = LifecycleHandheld | LifecyclePerformanceChanged;
+    s.frame({}, 0.03f);
+    check(s.plat.systemInfoCalls > queries2, "lifecycle.mode_change_refreshes");
+}
+
+static void scnStress() {
+    // Oversized fixtures: the scan admits at most MaxGames games and MaxHomebrew
+    // homebrew, keeps the UI responsive and stays within the library budget.
+    const std::string cfg = R"JSON({
+      "version":2,"theme":"aurora","accent":"auto","language":"ru","animations":true,"reduceMotion":false,
+      "wallpaperEffects":true,"clock24":true,"activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
+      "desktops":[{"name":"Стресс","wallpaper":"aurora","cards":[]}]
+    })JSON";
+    Session s("stress", cfg);
+    s.plat.fakeGames.clear();
+    for (int i = 0; i < 600; ++i) {
+        char id[32];
+        std::snprintf(id, sizeof(id), "game:%016llx",
+                      static_cast<unsigned long long>(0x0100c00000000000ull + static_cast<unsigned long long>(i)));
+        char title[48];
+        std::snprintf(title, sizeof(title), "Stress Game %03d", i);
+        s.plat.fakeGames.push_back({id, title, "Test", "1.0", 1024ull * static_cast<uint64_t>(i + 1), true});
+    }
+    s.plat.fakeHb.clear();
+    for (int i = 0; i < 300; ++i) {
+        char path[64];
+        std::snprintf(path, sizeof(path), "sdmc:/switch/stress%03d.nro", i);
+        char title[48];
+        std::snprintf(title, sizeof(title), "Stress HB %03d", i);
+        s.plat.fakeHb.push_back({path, title, "Test", "1.0", 2048ull, true, true});
+    }
+    s.boot(80);
+    // Open Tools -> Diagnostics -> Save report (default focus Close, Left to Save).
+    s.press(Btn::Tools);
+    s.settle(10, 0.02f);
+    for (int i = 0; i < 4; ++i) s.press(Btn::Right);
+    s.press(Btn::Confirm);
+    s.settle(12, 0.02f);
+    s.press(Btn::Left);
+    s.press(Btn::Confirm);
+    s.settle(8, 0.02f);
+    s.shot("stress_01_diagnostics");
+    std::string rep;
+    {
+        std::ifstream f(s.cfgDir + "/diagnostics.txt", std::ios::binary);
+        rep.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    auto field = [&](const std::string &key) -> long long {
+        const std::string pat = key + "=";
+        const size_t p = rep.find(pat);
+        if (p == std::string::npos) return -1;
+        const size_t start = p + pat.size();
+        size_t e = start;
+        while (e < rep.size() && rep[e] >= '0' && rep[e] <= '9') ++e;
+        return std::atoll(rep.substr(start, e - start).c_str());
+    };
+    const long long items = field("items");
+    const long long games = field("games");
+    const long long hb = field("homebrew");
+    const long long widgets = field("widgets");
+    std::printf("[stress] items=%lld games=%lld homebrew=%lld widgets=%lld\n", items, games, hb, widgets);
+    check(games == static_cast<long long>(desknx::limits::MaxGames), "stress.games_capped");
+    check(hb == static_cast<long long>(desknx::limits::MaxHomebrew), "stress.homebrew_capped");
+    check(items == static_cast<long long>(desknx::limits::MaxLibraryItems) && widgets == 6,
+          "stress.total_within_budget");
+}
+
 static void scnParallax() {
     for (int rm = 0; rm < 2; ++rm) {
         const std::string name = rm ? "parallax_reduced" : "parallax";
@@ -1783,6 +2055,9 @@ int main(int argc, char **argv) {
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
     if (want("deletespec")) scnDeleteSpec();
+    if (want("menuspec")) scnMenuSpec();
+    if (want("lifecycle")) scnLifecycle();
+    if (want("stress")) scnStress();
     if (want("parallax")) scnParallax();
     if (want("wallpapers")) scnWallpapers();
     if (want("fontspec")) scnFontSpec();

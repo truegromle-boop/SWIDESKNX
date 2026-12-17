@@ -95,6 +95,7 @@ bool HostPlatform::getDateTime(DateTime &out) {
 
 SystemInfo HostPlatform::querySystemInfo(bool full) {
     (void)full;
+    ++systemInfoCalls;
     SystemInfo si;
     si.fullApplication = true;
     si.atmosphere = true;
@@ -470,6 +471,50 @@ bool HostPlatform::deleteHomebrewFile(const std::string &path, std::string &erro
     }
     error = "Homebrew file not found";
     return false;
+}
+
+HomebrewMenuState HostPlatform::queryHomebrewMenuState() {
+    HomebrewMenuState st;
+    st.supported = true;
+    st.targetPresent = hbmenuTargetPresent;
+    st.sourceAvailable = hbmenuSourceAvailable;
+    st.sourcePath = hbmenuSourceAvailable ? "sdmc:/switch/de/desknx.nro" : std::string();
+    st.installed = hbmenuInstalled;
+    st.upToDate = hbmenuInstalled && hbmenuUpToDate;
+    st.backupAvailable = hbmenuBackupAvailable;
+    return st;
+}
+
+bool HostPlatform::installHomebrewMenu(std::string &error) {
+    ++hbmenuInstallCalls;
+    error.clear();
+    if (hbmenuInstallFails) {
+        error = "Не удалось записать sdmc:/hbmenu.nro.";
+        return false;
+    }
+    if (!hbmenuSourceAvailable) {
+        error = "Не найден desknx.nro в sdmc:/switch/de/ для установки.";
+        return false;
+    }
+    if (hbmenuTargetPresent && !hbmenuInstalled && !hbmenuBackupAvailable) hbmenuBackupAvailable = true;
+    hbmenuTargetPresent = true;
+    hbmenuInstalled = true;
+    hbmenuUpToDate = true;
+    menuLog.push_back("installHomebrewMenu");
+    return true;
+}
+
+bool HostPlatform::restoreHomebrewMenu(std::string &error) {
+    ++hbmenuRestoreCalls;
+    error.clear();
+    if (!hbmenuBackupAvailable) {
+        error = "Резервная копия hbmenu.nro.bak не найдена.";
+        return false;
+    }
+    hbmenuInstalled = false;
+    hbmenuUpToDate = false;
+    menuLog.push_back("restoreHomebrewMenu");
+    return true;
 }
 
 std::vector<ConsoleProfile> HostPlatform::listProfiles() {

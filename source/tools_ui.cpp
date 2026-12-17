@@ -1,11 +1,12 @@
 #include "app.h"
+#include "log.h"
 
 #include <algorithm>
 
 namespace {
 
-constexpr int kToolCount = 5;
-constexpr int kToolCols = 5;
+constexpr int kToolCount = 6;
+constexpr int kToolCols = 6;
 
 } // namespace
 
@@ -66,8 +67,106 @@ void App::activateToolCard(int index) {
     case 4: // Runtime Diagnostics
         openDiagnostics();
         return;
+    case 5: // Homebrew Menu (hbmenu.nro) integration
+        openMenuSetup();
+        return;
     default:
         return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Homebrew Menu (hbmenu.nro) integration
+// ---------------------------------------------------------------------------
+
+void App::refreshMenuState() {
+    menuState_ = platform_.queryHomebrewMenuState();
+    LOG_INFO("menu: state supported=%d target=%d source=%d installed=%d upToDate=%d backup=%d", menuState_.supported ? 1 : 0,
+             menuState_.targetPresent ? 1 : 0, menuState_.sourceAvailable ? 1 : 0, menuState_.installed ? 1 : 0,
+             menuState_.upToDate ? 1 : 0, menuState_.backupAvailable ? 1 : 0);
+}
+
+void App::openMenuSetup() {
+    overlay_ = Overlay::MenuSetup;
+    menuSetupFocus_ = 0;
+    focusArea_ = FocusArea::Content;
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
+    refreshMenuState();
+    dirty_ = true;
+}
+
+void App::navigateMenuSetup(uint32_t p) {
+    if (p & (Btn::Back | Btn::Context)) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    const int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
+    if (dy) {
+        menuSetupFocus_ = ((menuSetupFocus_ + dy) % 3 + 3) % 3;
+        bumpFocus();
+        dirty_ = true;
+        return;
+    }
+    if (p & Btn::Confirm) activateMenuSetupItem(menuSetupFocus_);
+}
+
+void App::activateMenuSetupItem(int index) {
+    if (index == 0) {
+        if (menuState_.installed && menuState_.upToDate) {
+            showToast(tr("DeskNX уже установлен как hbmenu.nro", "DeskNX is already installed as hbmenu.nro"), 0);
+            return;
+        }
+        if (!menuState_.sourceAvailable) {
+            showToast(tr("Не найден desknx.nro в sdmc:/switch/de/ — скопируйте его туда и откройте экран снова",
+                         "desknx.nro not found in sdmc:/switch/de/ — copy it there and reopen this screen"),
+                      2);
+            return;
+        }
+        ConfirmState cs;
+        cs.title = menuState_.installed ? tr("Обновить DeskNX в hbmenu?", "Update DeskNX in hbmenu?")
+                                         : tr("Установить DeskNX как hbmenu?", "Install DeskNX as hbmenu?");
+        cs.message =
+            tr("Файл sdmc:/hbmenu.nro будет заменён копией DeskNX. Прежний hbmenu сохранится как hbmenu.nro.bak — "
+               "его можно вернуть на этом экране. После установки удерживайте R при запуске игры. Системное HOME-меню "
+               "(qlaunch) это не заменяет.",
+               "sdmc:/hbmenu.nro will be replaced by a copy of DeskNX. The previous hbmenu is kept as hbmenu.nro.bak "
+               "and can be restored from this screen. Afterwards hold R while starting a game. This does not replace "
+               "the system HOME menu (qlaunch).");
+        cs.confirmLabel = menuState_.installed ? tr("Обновить", "Update") : tr("Установить", "Install");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = ConfirmAction::InstallHomebrewMenu;
+        cs.destructive = true;
+        cs.showCancel = true;
+        cs.focus = 1;
+        cs.returnTo = Overlay::MenuSetup;
+        openConfirm(cs);
+    } else if (index == 1) {
+        if (!menuState_.backupAvailable) {
+            showToast(tr("Резервная копия hbmenu.nro.bak не найдена",
+                         "Backup hbmenu.nro.bak was not found"),
+                      0);
+            return;
+        }
+        ConfirmState cs;
+        cs.title = tr("Восстановить прежний hbmenu?", "Restore the previous hbmenu?");
+        cs.message =
+            tr("Файл sdmc:/hbmenu.nro будет заменён копией из hbmenu.nro.bak. Сам DeskNX останется на SD-карте "
+               "(sdmc:/switch/de/desknx.nro).",
+               "sdmc:/hbmenu.nro will be replaced by the copy stored in hbmenu.nro.bak. DeskNX itself stays on the SD "
+               "card (sdmc:/switch/de/desknx.nro).");
+        cs.confirmLabel = tr("Восстановить", "Restore");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = ConfirmAction::RestoreHomebrewMenu;
+        cs.destructive = false;
+        cs.showCancel = true;
+        cs.focus = 1;
+        cs.returnTo = Overlay::MenuSetup;
+        openConfirm(cs);
+    } else {
+        overlay_ = Overlay::None;
+        dirty_ = true;
     }
 }
 

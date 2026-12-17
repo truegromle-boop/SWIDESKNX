@@ -23,6 +23,11 @@ public:
     void setLanguage(const std::string &lang) override { lang_ = lang; }
     SystemInfo querySystemInfo(bool full) override;
     RawInput pollInput() override { return RawInput{}; }
+    uint32_t pollLifecycle() override {
+        const uint32_t ev = lifecycleQueue;
+        lifecycleQueue = 0;
+        return ev;
+    }
     bool readMotion(MotionSample &out) override {
         if (!motionValid) {
             out = MotionSample{};
@@ -65,6 +70,9 @@ public:
     LaunchOutcome launchHomebrew(const std::string &path) override;
     bool deleteInstalledApplication(const std::string &gameId, std::string &error) override;
     bool deleteHomebrewFile(const std::string &path, std::string &error) override;
+    HomebrewMenuState queryHomebrewMenuState() override;
+    bool installHomebrewMenu(std::string &error) override;
+    bool restoreHomebrewMenu(std::string &error) override;
     std::vector<ConsoleProfile> listProfiles() override;
     std::string defaultProfileUid() override;
     bool profileSelectionApplies() const override { return profileApplies_; }
@@ -88,6 +96,19 @@ public:
     std::vector<DiscoveredGame> fakeGames;
     std::vector<DiscoveredHomebrew> fakeHb;
     std::vector<std::string> launchLog;
+    std::vector<std::string> menuLog;
+    int systemInfoCalls = 0;
+    // Lifecycle events returned once by the next pollLifecycle() call.
+    uint32_t lifecycleQueue = 0;
+    // Simulated Homebrew Menu (hbmenu.nro) installation state.
+    bool hbmenuInstalled = false;
+    bool hbmenuUpToDate = false;
+    bool hbmenuTargetPresent = true;
+    bool hbmenuBackupAvailable = true;
+    bool hbmenuSourceAvailable = true;
+    bool hbmenuInstallFails = false;
+    int hbmenuInstallCalls = 0;
+    int hbmenuRestoreCalls = 0;
 
 private:
     std::string cfgPath(const char *file) const;

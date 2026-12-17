@@ -162,8 +162,9 @@ void App::drawToolsOverlay(Canvas &c) {
          "Тема, анимации, Reduced Motion и обои.", "Theme, animations, Reduced Motion and wallpaper."},
         {Icon::Info, "Диагностика", "Diagnostics",
          "Кадры, память, сеть, кэш и состояние компонентов.", "Frames, memory, network, cache and components."},
-        {Icon::Home, "Меню Homebrew", "Homebrew Menu",
-         "DeskNX вместо hbmenu: установка и возврат.", "Make DeskNX the hbmenu or restore it."},
+        {Icon::Home, "Меню и лаунчер", "Menus & launcher",
+         "DeskNX вместо hbmenu и HOME-меню: установка и возврат.",
+         "Make DeskNX the hbmenu or HOME menu, or restore them."},
     };
 
     const float contentY = py + 78.0f;
@@ -398,7 +399,10 @@ void App::drawAddWidgetsOverlay(Canvas &c) {
 void App::drawPowerOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("power:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 560.0f, ph = 436.0f;
+    const bool host = platform_.isHomeMenuHost();
+    const int rowCount = powerRowCount();
+    const float pw = 620.0f;
+    const float ph = host ? 488.0f : 436.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     drawTrafficLights(c, px + 34.0f, py + 35.0f);
@@ -409,7 +413,8 @@ void App::drawPowerOverlay(Canvas &c) {
     textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Питание", "Power"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
     textVL(c, headX, py + 52.0f, 22.0f, sub,
-           tr("Настройки сохраняются перед выполнением действия.", "Settings are saved before the action runs."));
+           host ? tr("Режим HOME-меню: системные действия консоли.", "HOME-menu host: system console actions.")
+                : tr("Настройки сохраняются перед выполнением действия.", "Settings are saved before the action runs."));
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
     struct PowerDef {
@@ -419,19 +424,30 @@ void App::drawPowerOverlay(Canvas &c) {
         const char *descRu;
         const char *descEn;
     };
-    static const PowerDef defs[3] = {
-        {Icon::Refresh, "Перезагрузка консоли", "Reboot console",
-         "Запросить у системы перезагрузку Switch.", "Ask the system to reboot the Switch."},
-        {Icon::Close, "Выключение консоли", "Shutdown console",
-         "Запросить у системы полное выключение.", "Ask the system to power off completely."},
-        {Icon::Back, "Выход из DeskNX", "Exit DeskNX",
-         "Сохранить настройки и вернуться в hbmenu / систему.", "Save settings and return to hbmenu / system."},
-    };
-    const float rowH = 62.0f, gap = 8.0f;
-    const float listY = py + 96.0f;
+    PowerDef defs[4];
+    if (host) {
+        defs[0] = {Icon::Moon, "Сон консоли", "Sleep console",
+                   "Перевести консоль в режим сна.", "Put the console into sleep mode."};
+        defs[1] = {Icon::Refresh, "Перезагрузка консоли", "Reboot console",
+                   "Запросить у системы перезагрузку Switch.", "Ask the system to reboot the Switch."};
+        defs[2] = {Icon::Close, "Выключение консоли", "Shutdown console",
+                   "Запросить у системы полное выключение.", "Ask the system to power off completely."};
+        defs[3] = {Icon::Home, "Вернуться в системный лаунчер", "Return to system launcher",
+                   "Отключить DeskNX из автозапуска HOME-меню и перезагрузиться в системный лаунчер.",
+                   "Disable DeskNX from HOME-menu autostart and reboot into the system launcher."};
+    } else {
+        defs[0] = {Icon::Refresh, "Перезагрузка консоли", "Reboot console",
+                   "Запросить у системы перезагрузку Switch.", "Ask the system to reboot the Switch."};
+        defs[1] = {Icon::Close, "Выключение консоли", "Shutdown console",
+                   "Запросить у системы полное выключение.", "Ask the system to power off completely."};
+        defs[2] = {Icon::Back, "Выход из DeskNX", "Exit DeskNX",
+                   "Сохранить настройки и вернуться в hbmenu / систему.", "Save settings and return to hbmenu / system."};
+    }
+    const float rowH = host ? 56.0f : 62.0f, gap = host ? 6.0f : 8.0f;
+    const float listY = py + (host ? 92.0f : 96.0f);
     const float rx = px + 28.0f, rw = pw - 56.0f;
     const float fp = focusPhase();
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < rowCount; ++i) {
         const float ry = listY + static_cast<float>(i) * (rowH + gap);
         const float cy = ry + rowH * 0.5f;
         const bool focused = (i == powerFocus_);
@@ -441,24 +457,27 @@ void App::drawPowerOverlay(Canvas &c) {
         c.strokeCircle(rx + 34.0f, cy, 17.0f, 1.0f, alphaOf(pal_.accent, 100));
         drawIcon(c, defs[i].icon, rx + 34.0f, cy, 17.0f, pal_.accent);
         TextStyle tts{FontWeight::SemiBold, 15.5f, pal_.text};
-        textVL(c, rx + 64.0f, ry + 8.0f, 24.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn);
-        TextStyle dts{FontWeight::Regular, 12.0f, pal_.textDim};
-        textVL(c, rx + 64.0f, ry + 33.0f, 18.0f, dts,
-               text_.ellipsize(rw - 80.0f, dts, ru() ? defs[i].descRu : defs[i].descEn));
+        textVL(c, rx + 64.0f, ry + 7.0f, 24.0f, tts,
+               text_.ellipsize(rw - 84.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn));
+        TextStyle dts{FontWeight::Regular, 11.8f, pal_.textDim};
+        textVL(c, rx + 64.0f, ry + (host ? 30.0f : 33.0f), 17.0f, dts,
+               text_.ellipsize(rw - 84.0f, dts, ru() ? defs[i].descRu : defs[i].descEn));
     }
 
     TextStyle note{FontWeight::Regular, 11.5f, pal_.textFaint};
     const auto noteLines = text_.wrap(pw - 64.0f, note,
-                                      tr("Сон консоли не поддерживается homebrew-приложением — используйте кнопку Power на корпусе.",
-                                         "Console sleep is not supported by homebrew apps — use the Power button on the console."),
+                                      host ? tr("Сон, перезагрузка и возврат в системный лаунчер работают через системный контроллер HOME-меню.",
+                                                "Sleep, reboot and returning to the system launcher use the system HOME-menu controller.")
+                                           : tr("Сон консоли не поддерживается homebrew-приложением — используйте кнопку Power на корпусе.",
+                                                "Console sleep is not supported by homebrew apps — use the Power button on the console."),
                                       2);
-    float ly = py + ph - 98.0f;
+    float ly = py + ph - 92.0f;
     for (const std::string &line : noteLines) {
         textVL(c, px + 32.0f, ly, 17.0f, note, line);
         ly += 16.0f;
     }
     float hx = px + 30.0f;
-    const float hy = py + ph - 46.0f;
+    const float hy = py + ph - 44.0f;
     drawKeyHint(c, hx, hy, "A", tr("Выполнить", "Run"));
     hx += keyHintWidth("A", tr("Выполнить", "Run")) + 16.0f;
     drawKeyHint(c, hx, hy, "B", tr("Назад", "Back"));
@@ -472,24 +491,25 @@ void App::drawPowerOverlay(Canvas &c) {
 void App::drawMenuSetupOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("menusetup:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 880.0f, ph = 560.0f;
+    const bool host = platform_.isHomeMenuHost();
+    const float pw = 920.0f, ph = 640.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
-    drawTrafficLights(c, px + 34.0f, py + 34.0f);
+    drawTrafficLights(c, px + 34.0f, py + 32.0f);
     addHit("menusetup:panel", px, py, pw, ph);
 
     const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
-    TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("DeskNX как меню", "DeskNX as a menu"));
-    TextStyle sub{FontWeight::Regular, 13.0f, pal_.textDim};
-    textVL(c, headX, py + 52.0f, 22.0f, sub,
+    TextStyle ts{FontWeight::SemiBold, 22.5f, pal_.text};
+    textVL(c, headX, py + 14.0f, 32.0f, ts, tr("DeskNX как меню", "DeskNX as a menu"));
+    TextStyle sub{FontWeight::Regular, 12.6f, pal_.textDim};
+    textVL(c, headX, py + 46.0f, 20.0f, sub,
            text_.ellipsize(pw - (headX - px) - 30.0f, sub,
-                           tr("Замена Homebrew Menu (hbmenu.nro) · системное HOME-меню не затрагивается",
-                              "Replaces Homebrew Menu (hbmenu.nro) · system HOME menu is not changed")));
-    c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
+                           tr("Homebrew Menu (hbmenu.nro) и замена системного HOME-меню (qlaunch)",
+                              "Homebrew Menu (hbmenu.nro) and system HOME-menu (qlaunch) replacement")));
+    c.fillRect(px + 26.0f, py + 76.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
-    // Status panel.
-    const float sx = px + 28.0f, sy = py + 98.0f, sw = pw - 56.0f, sh = 118.0f;
+    // Status panel: both targets and both sources in one compact block.
+    const float sx = px + 28.0f, sy = py + 88.0f, sw = pw - 56.0f, sh = 128.0f;
     c.fillRoundRect(sx, sy, sw, sh, 16.0f, alphaOf(pal_.text, pal_.dark ? 12 : 16));
     c.strokeRoundRect(sx + 0.5f, sy + 0.5f, sw - 1.0f, sh - 1.0f, 15.5f, 1.0f, pal_.stroke);
     std::string targetLine;
@@ -507,40 +527,60 @@ void App::drawMenuSetupOverlay(Canvas &c) {
     } else {
         targetLine = tr("файла нет — будет создан", "not present — will be created");
     }
+    std::string homeTargetLine;
+    RGBA homeTargetColor = pal_.text;
+    if (!homeMenuState_.supported) {
+        homeTargetLine = tr("Замена недоступна на этой платформе", "Replacement is unavailable here");
+        homeTargetColor = pal_.textDim;
+    } else if (homeMenuState_.installed && homeMenuState_.upToDate) {
+        homeTargetLine = tr("DeskNX (актуальная версия)", "DeskNX (up to date)");
+    } else if (homeMenuState_.installed) {
+        homeTargetLine = tr("DeskNX (доступно обновление)", "DeskNX (update available)");
+        homeTargetColor = pal_.warning;
+    } else if (homeMenuState_.targetPresent) {
+        homeTargetLine = tr("другой файл — будет сохранён в .desknx-backup", "another file — kept in .desknx-backup");
+    } else {
+        homeTargetLine = tr("файла нет — будет создан", "not present — will be created");
+    }
     const std::string sourceLine =
         menuState_.sourceAvailable
             ? menuState_.sourcePath
             : std::string(tr("не найден (нужен sdmc:/switch/de/desknx.nro)", "not found (need sdmc:/switch/de/desknx.nro)"));
-    const std::string backupLine = menuState_.backupAvailable ? tr("hbmenu.nro.bak есть", "hbmenu.nro.bak present")
-                                                               : tr("hbmenu.nro.bak нет", "hbmenu.nro.bak missing");
-    TextStyle kts{FontWeight::Medium, 12.6f, pal_.textDim};
-    TextStyle vts{FontWeight::SemiBold, 12.8f, pal_.text};
+    const std::string homeSourceLine =
+        homeMenuState_.sourceAvailable
+            ? homeMenuState_.sourcePath
+            : std::string(tr("не найден (нужен sdmc:/switch/de/desknx_qlaunch.nsp)",
+                             "not found (need sdmc:/switch/de/desknx_qlaunch.nsp)"));
+    TextStyle kts{FontWeight::Medium, 12.0f, pal_.textDim};
+    TextStyle vts{FontWeight::SemiBold, 12.4f, pal_.text};
     auto statusRow = [&](float y, const std::string &k, const std::string &v, RGBA vc) {
-        textVL(c, sx + 18.0f, y, 24.0f, kts, k);
+        textVL(c, sx + 16.0f, y, 20.0f, kts, k);
         TextStyle vs = vts;
         vs.color = vc;
-        textVL(c, sx + 190.0f, y, 24.0f, vs, text_.ellipsize(sw - 208.0f, vs, v));
+        textVL(c, sx + 132.0f, y, 20.0f, vs, text_.ellipsize(sw - 148.0f, vs, v));
     };
-    statusRow(sy + 12.0f, "sdmc:/hbmenu.nro", targetLine, targetColor);
-    statusRow(sy + 47.0f, tr("Источник", "Source"), sourceLine, menuState_.sourceAvailable ? pal_.text : pal_.textDim);
-    statusRow(sy + 82.0f, tr("Резервная копия", "Backup"), backupLine,
-              menuState_.backupAvailable ? pal_.text : pal_.textDim);
+    statusRow(sy + 9.0f, "hbmenu.nro", targetLine, targetColor);
+    statusRow(sy + 38.0f, tr("HOME-меню", "HOME menu"), homeTargetLine, homeTargetColor);
+    statusRow(sy + 67.0f, tr("Источник NRO", "NRO source"), sourceLine,
+              menuState_.sourceAvailable ? pal_.text : pal_.textDim);
+    statusRow(sy + 96.0f, tr("Источник NSP", "NSP source"), homeSourceLine,
+              homeMenuState_.sourceAvailable ? pal_.text : pal_.textDim);
 
-    // Honest explanation of what this does and does not replace.
-    TextStyle nts{FontWeight::Regular, 12.4f, pal_.textDim};
+    // Honest explanation of what each row replaces and how to recover.
+    TextStyle nts{FontWeight::Regular, 11.6f, pal_.textDim};
     const auto noteLines = text_.wrap(
-        pw - 76.0f, nts,
-        tr("Удерживайте R при запуске игры — Atmosphère откроет DeskNX вместо hbmenu (полный доступ, title override). "
-           "Это заменяет меню Homebrew; системное HOME-меню (qlaunch) NRO заменить не может: сон, скриншоты и настройки "
-           "остаются в нём.",
-           "Hold R while starting a game — Atmosphère opens DeskNX instead of hbmenu (full-access title override). "
-           "This replaces the Homebrew Menu; an NRO cannot replace the system HOME menu (qlaunch): sleep, screenshots and "
-           "settings stay there."),
+        pw - 68.0f, nts,
+        tr("hbmenu: удерживайте R при запуске игры (title override). HOME-меню: после установки и перезагрузки DeskNX "
+           "заменит qlaunch; Homebrew идут в режиме апплета. Риск CFW/бан. Восстановление — кнопкой в DeskNX или "
+           "удалением папки 0100000000001000 при выключенной консоли.",
+           "hbmenu: hold R while starting a game (title override). HOME menu: after install and reboot DeskNX replaces "
+           "qlaunch; Homebrew runs in applet mode. CFW/ban risk applies. Recovery — the button in DeskNX or deleting "
+           "the 0100000000001000 folder with the console off."),
         3);
-    float ny = sy + sh + 8.0f;
+    float ny = sy + sh + 5.0f;
     for (const std::string &line : noteLines) {
-        textVL(c, px + 30.0f, ny, 17.0f, nts, line);
-        ny += 17.0f;
+        textVL(c, px + 30.0f, ny, 15.0f, nts, line);
+        ny += 15.0f;
     }
 
     struct MenuActionDef {
@@ -549,26 +589,28 @@ void App::drawMenuSetupOverlay(Canvas &c) {
         std::string desc;
         bool enabled;
     };
-    const bool sourceOk = menuState_.supported && menuState_.sourceAvailable;
-    const bool installedCurrent = menuState_.installed && menuState_.upToDate;
-    MenuActionDef actions[3];
+    const bool hbSrcOk = menuState_.supported && menuState_.sourceAvailable;
+    const bool hbCurrent = menuState_.installed && menuState_.upToDate;
+    const bool homeSrcOk = homeMenuState_.supported && homeMenuState_.sourceAvailable;
+    const bool homeCurrent = homeMenuState_.installed && homeMenuState_.upToDate;
+    MenuActionDef actions[5];
     actions[0].icon = Icon::Home;
     if (!menuState_.installed) {
         actions[0].label = tr("Установить DeskNX как hbmenu", "Install DeskNX as hbmenu");
-        actions[0].desc = sourceOk
+        actions[0].desc = hbSrcOk
                               ? tr("Скопировать NRO в sdmc:/hbmenu.nro (прежний файл — в .bak).",
                                    "Copy the NRO to sdmc:/hbmenu.nro (old file kept as .bak).")
                               : tr("Источник не найден: sdmc:/switch/de/desknx.nro", "Source not found: sdmc:/switch/de/desknx.nro");
     } else if (!menuState_.upToDate) {
         actions[0].label = tr("Обновить копию hbmenu", "Update the hbmenu copy");
-        actions[0].desc = sourceOk ? tr("Заменить старую копию DeskNX новым NRO в hbmenu.nro.",
-                                        "Replace the older DeskNX copy with the current NRO in hbmenu.nro.")
-                                   : tr("Источник не найден: sdmc:/switch/de/desknx.nro", "Source not found: sdmc:/switch/de/desknx.nro");
+        actions[0].desc = hbSrcOk ? tr("Заменить старую копию DeskNX новым NRO в hbmenu.nro.",
+                                       "Replace the older DeskNX copy with the current NRO in hbmenu.nro.")
+                                  : tr("Источник не найден: sdmc:/switch/de/desknx.nro", "Source not found: sdmc:/switch/de/desknx.nro");
     } else {
         actions[0].label = tr("DeskNX уже установлен как hbmenu", "DeskNX is already installed as hbmenu");
         actions[0].desc = tr("Файл hbmenu.nro уже совпадает с DeskNX.", "hbmenu.nro already matches DeskNX.");
     }
-    actions[0].enabled = sourceOk && !installedCurrent;
+    actions[0].enabled = hbSrcOk && !hbCurrent;
 
     actions[1].icon = Icon::Refresh;
     actions[1].label = tr("Восстановить прежний hbmenu", "Restore previous hbmenu");
@@ -577,34 +619,77 @@ void App::drawMenuSetupOverlay(Canvas &c) {
                           : tr("Резервная копия hbmenu.nro.bak не найдена.", "Backup hbmenu.nro.bak was not found.");
     actions[1].enabled = menuState_.supported && menuState_.backupAvailable;
 
-    actions[2].icon = Icon::Close;
-    actions[2].label = tr("Закрыть", "Close");
-    actions[2].desc = tr("Вернуться к рабочему столу.", "Return to the desktop.");
-    actions[2].enabled = true;
+    actions[2].icon = Icon::Sparkles;
+    if (!homeMenuState_.supported) {
+        actions[2].label = tr("HOME-меню недоступно на этой платформе", "HOME menu is unavailable on this platform");
+        actions[2].desc = tr("Пакет qlaunch поддерживается только на Switch.", "The qlaunch package is Switch-only.");
+    } else if (!homeMenuState_.installed) {
+        actions[2].label = tr("Установить DeskNX как HOME-меню", "Install DeskNX as the HOME menu");
+        actions[2].desc = homeSrcOk
+                              ? tr("Заменить qlaunch; hbloader, шрифты и hbmenu.nro готовятся автоматически.",
+                                   "Replace qlaunch; hbloader, fonts and hbmenu.nro are prepared automatically.")
+                              : tr("Источник не найден: sdmc:/switch/de/desknx_qlaunch.nsp",
+                                   "Source not found: sdmc:/switch/de/desknx_qlaunch.nsp");
+    } else if (!homeMenuState_.upToDate) {
+        actions[2].label = tr("Обновить HOME-меню DeskNX", "Update the DeskNX HOME menu");
+        actions[2].desc = homeSrcOk ? tr("Заменить exefs.nsp новой версией; перезагрузка применит её.",
+                                         "Replace exefs.nsp with the new build; reboot to apply it.")
+                                    : tr("Источник не найден: sdmc:/switch/de/desknx_qlaunch.nsp",
+                                         "Source not found: sdmc:/switch/de/desknx_qlaunch.nsp");
+    } else {
+        actions[2].label = tr("DeskNX уже установлен как HOME-меню", "DeskNX is already installed as HOME menu");
+        actions[2].desc = homeMenuState_.hblReady
+                              ? tr("exefs.nsp совпадает; hbloader, шрифты и hbmenu.nro готовы.", "exefs.nsp matches; hbloader, fonts and hbmenu.nro are ready.")
+                              : tr("exefs.nsp совпадает, но компоненты Homebrew не готовы — установите заново.",
+                                   "exefs.nsp matches, but Homebrew components are not ready — reinstall.");
+    }
+    actions[2].enabled = homeSrcOk && !homeCurrent;
 
-    const float rowH = 60.0f, gap = 8.0f, listY = sy + sh + 64.0f;
+    if (host) {
+        actions[3].icon = Icon::Home;
+        actions[3].label = tr("Вернуться в системный лаунчер", "Return to system launcher");
+        actions[3].desc = tr("Отключить DeskNX из автозапуска HOME-меню и перезагрузить консоль.",
+                             "Disable DeskNX from HOME-menu autostart and reboot the console.");
+        actions[3].enabled = true;
+    } else {
+        actions[3].icon = Icon::Refresh;
+        actions[3].label = tr("Удалить DeskNX из HOME-меню", "Remove DeskNX from the HOME menu");
+        actions[3].desc = homeMenuState_.installed
+                              ? tr("Вернуть прежнее HOME-меню из .desknx-backup или системное (после перезагрузки).",
+                                   "Restore the previous HOME menu from .desknx-backup or the system one (after reboot).")
+                              : tr("DeskNX не установлен как HOME-меню.", "DeskNX is not installed as the HOME menu.");
+        actions[3].enabled = homeMenuState_.supported && homeMenuState_.installed && !host;
+    }
+
+    actions[4].icon = Icon::Close;
+    actions[4].label = tr("Закрыть", "Close");
+    actions[4].desc = tr("Вернуться к рабочему столу.", "Return to the desktop.");
+    actions[4].enabled = true;
+
+    const float rowH = 52.0f, gap = 6.0f;
+    const float listY = std::max(ny + 24.0f, sy + sh + 52.0f);
     const float rx = px + 28.0f, rw = pw - 56.0f;
     const float fp = focusPhase();
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const float ry = listY + static_cast<float>(i) * (rowH + gap);
         const float cy = ry + rowH * 0.5f;
         const bool focused = (i == menuSetupFocus_);
-        focusCardBackground(c, pal_, rx, ry, rw, rowH, 16.0f, focused, fp);
+        focusCardBackground(c, pal_, rx, ry, rw, rowH, 14.0f, focused, fp);
         addHit("menusetup:row:" + std::to_string(i), rx, ry, rw, rowH);
         const RGBA ic = actions[i].enabled ? pal_.accent : pal_.textFaint;
-        c.fillCircle(rx + 34.0f, cy, 17.0f, alphaOf(ic, 34));
-        c.strokeCircle(rx + 34.0f, cy, 17.0f, 1.0f, alphaOf(ic, 100));
-        drawIcon(c, actions[i].icon, rx + 34.0f, cy, 17.0f, ic);
-        TextStyle tts{FontWeight::SemiBold, 15.0f, actions[i].enabled ? pal_.text : pal_.textFaint};
-        textVL(c, rx + 64.0f, ry + 8.0f, 24.0f, tts,
-               text_.ellipsize(rw - 88.0f, tts, actions[i].label));
-        TextStyle dts{FontWeight::Regular, 12.0f, actions[i].enabled ? pal_.textDim : pal_.textFaint};
-        textVL(c, rx + 64.0f, ry + 32.0f, 18.0f, dts,
-               text_.ellipsize(rw - 88.0f, dts, actions[i].desc));
+        c.fillCircle(rx + 32.0f, cy, 16.0f, alphaOf(ic, 34));
+        c.strokeCircle(rx + 32.0f, cy, 16.0f, 1.0f, alphaOf(ic, 100));
+        drawIcon(c, actions[i].icon, rx + 32.0f, cy, 16.0f, ic);
+        TextStyle tts{FontWeight::SemiBold, 14.4f, actions[i].enabled ? pal_.text : pal_.textFaint};
+        textVL(c, rx + 60.0f, ry + 5.0f, 22.0f, tts,
+               text_.ellipsize(rw - 82.0f, tts, actions[i].label));
+        TextStyle dts{FontWeight::Regular, 11.6f, actions[i].enabled ? pal_.textDim : pal_.textFaint};
+        textVL(c, rx + 60.0f, ry + 27.0f, 17.0f, dts,
+               text_.ellipsize(rw - 82.0f, dts, actions[i].desc));
     }
 
     float hx = px + 30.0f;
-    const float hy = py + ph - 42.0f;
+    const float hy = py + ph - 36.0f;
     drawKeyHint(c, hx, hy, "A", tr("Выбрать", "Select"));
     hx += keyHintWidth("A", tr("Выбрать", "Select")) + 16.0f;
     drawKeyHint(c, hx, hy, "↑↓", tr("Навигация", "Navigate"));

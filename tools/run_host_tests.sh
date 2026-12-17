@@ -45,12 +45,12 @@ fi
 
 if [[ "${SANITIZE:-0}" == "1" ]]; then
   SCENARIOS=(selftest first rich edit launch library settings confirm dm themes profiles toolspec touchspec
-             dndspec deletespec menuspec lifecycle stress parallax wallpapers fontspec honest corrupt)
+             dndspec deletespec menuspec homespec lifecycle stress parallax wallpapers fontspec honest corrupt)
   export ASAN_OPTIONS="detect_leaks=0:halt_on_error=1"
   export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
 else
   SCENARIOS=(selftest first rich edit launch library settings confirm dm themes profiles toolspec touchspec
-             review dndspec deletespec menuspec lifecycle stress parallax wallpapers fontspec honest corrupt)
+             review dndspec deletespec menuspec homespec lifecycle stress parallax wallpapers fontspec honest corrupt)
 fi
 
 echo "== running host scenarios: ${SCENARIOS[*]} =="

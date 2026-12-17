@@ -76,14 +76,20 @@ void App::activateToolCard(int index) {
 }
 
 // ---------------------------------------------------------------------------
-// Homebrew Menu (hbmenu.nro) integration
+// DeskNX as a menu: Homebrew Menu (hbmenu.nro) + HOME-menu (qlaunch) package
 // ---------------------------------------------------------------------------
 
 void App::refreshMenuState() {
     menuState_ = platform_.queryHomebrewMenuState();
-    LOG_INFO("menu: state supported=%d target=%d source=%d installed=%d upToDate=%d backup=%d", menuState_.supported ? 1 : 0,
-             menuState_.targetPresent ? 1 : 0, menuState_.sourceAvailable ? 1 : 0, menuState_.installed ? 1 : 0,
-             menuState_.upToDate ? 1 : 0, menuState_.backupAvailable ? 1 : 0);
+    homeMenuState_ = platform_.queryHomeMenuState();
+    LOG_INFO("menu: hbmenu supported=%d target=%d source=%d installed=%d upToDate=%d backup=%d",
+             menuState_.supported ? 1 : 0, menuState_.targetPresent ? 1 : 0, menuState_.sourceAvailable ? 1 : 0,
+             menuState_.installed ? 1 : 0, menuState_.upToDate ? 1 : 0, menuState_.backupAvailable ? 1 : 0);
+    LOG_INFO("menu: home supported=%d target=%d source=%d installed=%d upToDate=%d hbl=%d host=%d",
+             homeMenuState_.supported ? 1 : 0, homeMenuState_.targetPresent ? 1 : 0,
+             homeMenuState_.sourceAvailable ? 1 : 0, homeMenuState_.installed ? 1 : 0,
+             homeMenuState_.upToDate ? 1 : 0, homeMenuState_.hblReady ? 1 : 0,
+             platform_.isHomeMenuHost() ? 1 : 0);
 }
 
 void App::openMenuSetup() {
@@ -104,12 +110,33 @@ void App::navigateMenuSetup(uint32_t p) {
     }
     const int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
     if (dy) {
-        menuSetupFocus_ = ((menuSetupFocus_ + dy) % 3 + 3) % 3;
+        menuSetupFocus_ = ((menuSetupFocus_ + dy) % 5 + 5) % 5;
         bumpFocus();
         dirty_ = true;
         return;
     }
     if (p & Btn::Confirm) activateMenuSetupItem(menuSetupFocus_);
+}
+
+void App::requestReturnToSystemLauncher(Overlay returnTo) {
+    ConfirmState cs;
+    cs.title = tr("Вернуться в системный лаунчер?", "Return to the system launcher?");
+    cs.message = tr("DeskNX будет отключён из автозапуска HOME-меню: файл atmosphere/contents/0100000000001000/exefs.nsp "
+                    "удаляется, прежнее HOME-меню возвращается из .desknx-backup (если он есть). Консоль перезагрузится "
+                    "в системный лаунчер. Настройки и файлы DeskNX останутся на SD-карте, а hbmenu.nro продолжит "
+                    "открывать DeskNX по R.",
+                    "DeskNX will be disabled from HOME-menu autostart: atmosphere/contents/0100000000001000/exefs.nsp "
+                    "is removed and the previous HOME menu is restored from .desknx-backup (if present). The console "
+                    "reboots into the system launcher. DeskNX settings and files stay on the SD card, and hbmenu.nro "
+                    "keeps launching DeskNX with R.");
+    cs.confirmLabel = tr("Отключить и перезагрузить", "Disable & reboot");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    cs.action = ConfirmAction::ReturnToSystemLauncher;
+    cs.destructive = true;
+    cs.showCancel = true;
+    cs.focus = 1;
+    cs.returnTo = returnTo;
+    openConfirm(cs);
 }
 
 void App::activateMenuSetupItem(int index) {
@@ -130,10 +157,10 @@ void App::activateMenuSetupItem(int index) {
         cs.message =
             tr("Файл sdmc:/hbmenu.nro будет заменён копией DeskNX. Прежний hbmenu сохранится как hbmenu.nro.bak — "
                "его можно вернуть на этом экране. После установки удерживайте R при запуске игры. Системное HOME-меню "
-               "(qlaunch) это не заменяет.",
+               "(qlaunch) это не заменяет — для него есть отдельный пункт.",
                "sdmc:/hbmenu.nro will be replaced by a copy of DeskNX. The previous hbmenu is kept as hbmenu.nro.bak "
                "and can be restored from this screen. Afterwards hold R while starting a game. This does not replace "
-               "the system HOME menu (qlaunch).");
+               "the system HOME menu (qlaunch); a separate row handles that.");
         cs.confirmLabel = menuState_.installed ? tr("Обновить", "Update") : tr("Установить", "Install");
         cs.cancelLabel = tr("Отмена", "Cancel");
         cs.action = ConfirmAction::InstallHomebrewMenu;
@@ -160,6 +187,66 @@ void App::activateMenuSetupItem(int index) {
         cs.cancelLabel = tr("Отмена", "Cancel");
         cs.action = ConfirmAction::RestoreHomebrewMenu;
         cs.destructive = false;
+        cs.showCancel = true;
+        cs.focus = 1;
+        cs.returnTo = Overlay::MenuSetup;
+        openConfirm(cs);
+    } else if (index == 2) {
+        if (!homeMenuState_.supported) {
+            showToast(tr("Замена HOME-меню недоступна на этой платформе", "HOME-menu replacement is unavailable here"),
+                      0);
+            return;
+        }
+        if (homeMenuState_.installed && homeMenuState_.upToDate) {
+            showToast(tr("DeskNX уже установлен как HOME-меню", "DeskNX is already installed as the HOME menu"), 0);
+            return;
+        }
+        if (!homeMenuState_.sourceAvailable) {
+            showToast(tr("Не найден desknx_qlaunch.nsp в sdmc:/switch/de/ — скопируйте его на SD-карту и откройте экран снова",
+                         "desknx_qlaunch.nsp not found in sdmc:/switch/de/ — copy it to the SD card and reopen this screen"),
+                      2);
+            return;
+        }
+        ConfirmState cs;
+        cs.title = homeMenuState_.installed ? tr("Обновить HOME-меню DeskNX?", "Update DeskNX HOME menu?")
+                                            : tr("Установить DeskNX как HOME-меню?", "Install DeskNX as the HOME menu?");
+        cs.message =
+            tr("DeskNX заменит системное HOME-меню (atmosphere/contents/0100000000001000/exefs.nsp; прежнее — в "
+               ".desknx-backup) и станет hbmenu.nro. Нужна перезагрузка. Homebrew — в режиме апплета. Риск CFW/бан. "
+               "Восстановление: кнопка возврата в DeskNX или удаление папки 0100000000001000 при выключенной консоли.",
+               "DeskNX will replace the system HOME menu (atmosphere/contents/0100000000001000/exefs.nsp; previous kept "
+               "in .desknx-backup) and become hbmenu.nro. A reboot is required. Homebrew runs in applet mode. CFW/ban "
+               "risk applies. Recovery: the return button in DeskNX or delete the 0100000000001000 folder with the "
+               "console off.");
+        cs.confirmLabel = homeMenuState_.installed ? tr("Обновить", "Update") : tr("Установить", "Install");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = ConfirmAction::InstallHomeMenu;
+        cs.destructive = true;
+        cs.showCancel = true;
+        cs.focus = 1;
+        cs.returnTo = Overlay::MenuSetup;
+        openConfirm(cs);
+    } else if (index == 3) {
+        if (platform_.isHomeMenuHost()) {
+            requestReturnToSystemLauncher(Overlay::MenuSetup);
+            return;
+        }
+        if (!homeMenuState_.installed) {
+            showToast(tr("DeskNX не установлен как HOME-меню", "DeskNX is not installed as the HOME menu"), 0);
+            return;
+        }
+        ConfirmState cs;
+        cs.title = tr("Удалить DeskNX из HOME-меню?", "Remove DeskNX from the HOME menu?");
+        cs.message = tr("Файл atmosphere/contents/0100000000001000/exefs.nsp будет удалён; прежнее HOME-меню вернётся из "
+                        ".desknx-backup, если копия есть. Изменения вступят после перезагрузки. sdmc:/hbmenu.nro и "
+                        "данные DeskNX останутся на SD-карте.",
+                        "atmosphere/contents/0100000000001000/exefs.nsp will be removed; the previous HOME menu returns "
+                        "from .desknx-backup if present. Changes apply after a reboot. sdmc:/hbmenu.nro and DeskNX data "
+                        "stay on the SD card.");
+        cs.confirmLabel = tr("Удалить", "Remove");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = ConfirmAction::RestoreHomeMenu;
+        cs.destructive = true;
         cs.showCancel = true;
         cs.focus = 1;
         cs.returnTo = Overlay::MenuSetup;
@@ -352,15 +439,18 @@ void App::openPowerMenu() {
     dirty_ = true;
 }
 
+int App::powerRowCount() const { return platform_.isHomeMenuHost() ? 4 : 3; }
+
 void App::navigatePowerMenu(uint32_t p) {
     if (p & Btn::Back) {
         overlay_ = Overlay::None;
         dirty_ = true;
         return;
     }
+    const int rows = powerRowCount();
     int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
     if (dy) {
-        powerFocus_ = ((powerFocus_ + dy) % 3 + 3) % 3;
+        powerFocus_ = ((powerFocus_ + dy) % rows + rows) % rows;
         bumpFocus();
         dirty_ = true;
         return;
@@ -369,6 +459,40 @@ void App::navigatePowerMenu(uint32_t p) {
 }
 
 void App::activatePowerItem(int index) {
+    const bool host = platform_.isHomeMenuHost();
+    if (host) {
+        if (index == 0) {
+            saveConfig();
+            flushConfigSave();
+            const bool ok = platform_.requestSleep();
+            overlay_ = Overlay::None;
+            showToast(ok ? tr("Запрошен сон консоли", "Console sleep requested")
+                         : tr("Система отклонила запрос сна", "The system rejected the sleep request"),
+                      ok ? 1 : 2);
+            dirty_ = true;
+        } else if (index == 1) {
+            saveConfig();
+            flushConfigSave();
+            const bool ok = platform_.requestReboot();
+            overlay_ = Overlay::None;
+            showToast(ok ? tr("Запрошена перезагрузка консоли", "Console reboot requested")
+                         : tr("Система отклонила запрос перезагрузки", "The system rejected the reboot request"),
+                      ok ? 1 : 2);
+            dirty_ = true;
+        } else if (index == 2) {
+            saveConfig();
+            flushConfigSave();
+            const bool ok = platform_.requestShutdown();
+            overlay_ = Overlay::None;
+            showToast(ok ? tr("Запрошено выключение консоли", "Console shutdown requested")
+                         : tr("Система отклонила запрос выключения", "The system rejected the shutdown request"),
+                      ok ? 1 : 2);
+            dirty_ = true;
+        } else if (index == 3) {
+            requestReturnToSystemLauncher(Overlay::Power);
+        }
+        return;
+    }
     if (index == 0) {
         saveConfig();
         flushConfigSave();

@@ -517,6 +517,58 @@ bool HostPlatform::restoreHomebrewMenu(std::string &error) {
     return true;
 }
 
+HomeMenuState HostPlatform::queryHomeMenuState() {
+    HomeMenuState st;
+    st.supported = homeMenuSupported;
+    st.targetPresent = homeMenuTargetPresent;
+    st.sourceAvailable = homeMenuSourceAvailable;
+    st.sourcePath = homeMenuSourceAvailable ? "sdmc:/switch/de/desknx_qlaunch.nsp" : std::string();
+    st.installed = homeMenuInstalled;
+    st.upToDate = homeMenuInstalled && homeMenuUpToDate;
+    st.hblReady = homeMenuHblReady;
+    return st;
+}
+
+bool HostPlatform::installHomeMenu(std::string &error) {
+    ++homeMenuInstallCalls;
+    error.clear();
+    if (homeMenuInstallFails) {
+        error = "Не удалось записать exefs.nsp HOME-меню на SD-карту.";
+        return false;
+    }
+    if (!homeMenuSupported) {
+        error = "Замена HOME-меню недоступна на этой платформе.";
+        return false;
+    }
+    if (!homeMenuSourceAvailable) {
+        error = "Не найден desknx_qlaunch.nsp в sdmc:/switch/de/.";
+        return false;
+    }
+    homeMenuTargetPresent = true;
+    homeMenuInstalled = true;
+    homeMenuUpToDate = true;
+    homeMenuHblReady = true;
+    menuLog.push_back("installHomeMenu");
+    return true;
+}
+
+bool HostPlatform::restoreHomeMenu(std::string &error) {
+    ++homeMenuRestoreCalls;
+    error.clear();
+    if (homeMenuRestoreFails) {
+        error = "Не удалось удалить exefs.nsp HOME-меню.";
+        return false;
+    }
+    if (!homeMenuInstalled) {
+        error = "DeskNX не установлен как HOME-меню.";
+        return false;
+    }
+    homeMenuInstalled = false;
+    homeMenuUpToDate = false;
+    menuLog.push_back("restoreHomeMenu");
+    return true;
+}
+
 std::vector<ConsoleProfile> HostPlatform::listProfiles() {
     ConsoleProfile a;
     a.uid = "00000000000000010000000000000001";
@@ -554,6 +606,12 @@ bool HostPlatform::requestReboot() {
 bool HostPlatform::requestShutdown() {
     launchLog.push_back("requestShutdown");
     return true;
+}
+
+bool HostPlatform::requestSleep() {
+    ++sleepCalls;
+    launchLog.push_back("requestSleep");
+    return sleepSucceeds;
 }
 
 std::vector<AlbumScreenshot> HostPlatform::listAlbumScreenshots() {
@@ -636,6 +694,9 @@ bool HostPlatform::loadFontFile(const std::string &path, std::vector<uint8_t> &o
 
 LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {
     launchLog.push_back("launchHomebrew " + path);
+    // Outside the HOME-menu host, envSetNextLoad() arms a chain-load and the
+    // NRO exits. As qlaunch host DeskNX stays alive and waits in background.
+    homebrewExitArmed = !homeMenuHostMode;
     LaunchOutcome o;
     o.ok = true;
     return o;

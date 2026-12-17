@@ -150,6 +150,20 @@ struct HomebrewMenuState {
     std::string sourcePath;
 };
 
+// Status of the optional HOME-menu (qlaunch) replacement: DeskNX can be
+// installed as the ExeFS override at atmosphere/contents/0100000000001000.
+// This is an optional package (desknx_qlaunch.nsp) and requires Atmosphère's
+// hbl.nsp for applet-mode Homebrew launches. Recovery: delete the override.
+struct HomeMenuState {
+    bool supported = false;
+    bool targetPresent = false;   // atmosphere/contents/0100000000001000/exefs.nsp exists
+    bool sourceAvailable = false; // desknx_qlaunch.nsp found on the SD card
+    bool installed = false;       // qlaunch override exefs.nsp is DeskNX
+    bool upToDate = false;        // installed override matches the source NSP
+    bool hblReady = false;        // fonts/hbmenu loader/hbl-applet helper files present
+    std::string sourcePath;
+};
+
 struct LaunchOutcome {
     bool ok = false;
     std::string error;
@@ -263,6 +277,26 @@ public:
         return false;
     }
 
+    // HOME-menu (qlaunch) replacement package.
+    virtual HomeMenuState queryHomeMenuState() { return HomeMenuState{}; }
+    virtual bool installHomeMenu(std::string &error) {
+        (void)error;
+        return false;
+    }
+    virtual bool restoreHomeMenu(std::string &error) {
+        (void)error;
+        return false;
+    }
+    // True when DeskNX is running as the system HOME menu (qlaunch).
+    virtual bool isHomeMenuHost() const { return false; }
+    // Library id (game:<hex>) of an installed application suspended in the
+    // background while the HOME menu is visible, or empty.
+    virtual std::string suspendedHomeAppId() const { return ""; }
+    // qlaunch host loop hooks used by the NSO entry point.
+    virtual void menuHostPoll() {}
+    virtual bool menuHostShouldRender() const { return true; }
+    virtual void menuHostWaitBackground() {}
+
     // Persistent config primitives. saveConfigFile must be atomic (tmp + fsync + rename) and rotate .bak.
     virtual bool loadConfigFile(std::string &out, bool backup) = 0;
     virtual bool saveConfigFile(const std::string &data, bool rotateBackup) = 0;
@@ -368,8 +402,15 @@ public:
     // System power requests. Return true when the system accepted the request.
     virtual bool requestReboot() { return false; }
     virtual bool requestShutdown() { return false; }
+    virtual bool requestSleep() { return false; }
 
     virtual bool isSimulated() const { return false; }
     virtual bool exitRequested() const { return false; } // e.g. a successful game launch on Switch
     virtual void logLine(const std::string &) {}
 };
+
+// NRO entry helper (Switch builds): when DeskNX is installed as hbmenu.nro and
+// hbloader starts it for the HOME-menu Homebrew handoff, chain-load the NRO
+// requested in sdmc:/switch/DeskNX/qlaunch_next.txt and exit when it finishes.
+// Returns true when main() must exit without starting the UI.
+bool desknxQlaunchLoaderHandoff();

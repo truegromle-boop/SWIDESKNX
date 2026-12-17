@@ -1435,7 +1435,7 @@ void App::handleAction(const std::string &action) {
             return;
         } else if (startsWith(action, "menusetup:row:")) {
             int idx = 0;
-            if (parseIntStrict(action.substr(14), idx) && idx >= 0 && idx < 3) {
+            if (parseIntStrict(action.substr(14), idx) && idx >= 0 && idx < 5) {
                 menuSetupFocus_ = idx;
                 activateMenuSetupItem(idx);
             }
@@ -1497,7 +1497,7 @@ void App::handleAction(const std::string &action) {
             return;
         } else if (startsWith(action, "power:row:")) {
             int idx = 0;
-            if (parseIntStrict(action.substr(10), idx) && idx >= 0 && idx < 3) {
+            if (parseIntStrict(action.substr(10), idx) && idx >= 0 && idx < powerRowCount()) {
                 powerFocus_ = idx;
                 activatePowerItem(idx);
             }
@@ -2372,11 +2372,10 @@ void App::executeLaunch() {
     rebuildVisible();
     ensureSelectionVisible();
     dirty_ = true;
-    if (launchType_ == ObjType::Homebrew) {
-        // envSetNextLoad() is armed; main returns so the loader can chain-load the NRO.
-        quitRequested_ = true;
-    } else if (platform_.exitRequested()) {
-        // System launch request accepted: exit so the requested title can start.
+    if (platform_.exitRequested()) {
+        // NRO loader chain-load armed (envSetNextLoad) or an accepted system launch
+        // request: exit so the requested title can start. The HOME-menu host keeps
+        // running and waits in its background loop instead.
         quitRequested_ = true;
     } else if (platform_.isSimulated()) {
         showToast((ru() ? "Запуск (симуляция): " : "Launch (simulated): ") + launchTitle_, 0);

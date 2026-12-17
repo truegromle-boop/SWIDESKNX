@@ -2,8 +2,12 @@
 //
 // The whole UI is rendered into a software Canvas by App::frame(); this file
 // only owns the window framebuffer, the main loop, input sampling and timing.
+// The same UI loop also runs inside the optional HOME-menu (qlaunch) package,
+// where platform->menuHostPoll()/menuHostWaitBackground() drive applet messages
+// and foreground handoffs instead of appletMainLoop().
 
 #include "app.h"
+#include "app_entry.h"
 #include "gfx.h"
 #include "log.h"
 #include "platform.h"
@@ -57,14 +61,7 @@ bool presentCanvas(Framebuffer &fb, const Canvas &canvas) {
 
 } // namespace
 
-int main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
-
-    logInit("DeskNX", DESKNX_VERSION);
-    logInstallCrashHandlers();
-    LOG_INFO("main: start version=%s build=%s", DESKNX_VERSION, DESKNX_BUILD_ID);
-
+int desknxRunUi() {
     Framebuffer fb {};
     NWindow *win = nwindowGetDefault();
     if (!win) {
@@ -91,6 +88,8 @@ int main(int argc, char **argv) {
 
     std::unique_ptr<Platform> platform = createPlatform();
     LOG_INFO("main: platform created");
+    const bool hostMode = platform->isHomeMenuHost();
+    LOG_INFO("main: home menu host mode=%d", hostMode ? 1 : 0);
     App app(*platform);
     LOG_INFO("main: app constructed");
     if (!app.init()) {
@@ -111,7 +110,8 @@ int main(int argc, char **argv) {
     bool haveLast = false;
 
     // Paint the first frame immediately so the screen never shows stale memory.
-    const bool firstPresented = presentCanvas(fb, canvas);
+    // In host mode the system shows our first real frame once we are foreground.
+    const bool firstPresented = hostMode ? false : presentCanvas(fb, canvas);
     LOG_INFO("main: first frame presented=%d", firstPresented ? 1 : 0);
 
     LOG_INFO("main: entering loop");
@@ -121,7 +121,20 @@ int main(int argc, char **argv) {
     u32 perfFrames = 0, perfRedraws = 0;
     const u64 ticksPerFrame = std::max<u64>(1ull, tickFreq / 60ull);
     u64 frameDeadline = armGetSystemTick() + ticksPerFrame;
-    while ((appletAlive = appletMainLoop()) && !app.quitRequested()) {
+    while (true) {
+        if (hostMode) {
+            platform->menuHostPoll();
+            if (app.quitRequested()) break;
+            if (!platform->menuHostShouldRender()) {
+                platform->menuHostWaitBackground();
+                haveLast = false;
+                continue;
+            }
+            if (!haveLast) frameDeadline = armGetSystemTick() + ticksPerFrame;
+        } else {
+            appletAlive = appletMainLoop();
+            if (!appletAlive || app.quitRequested()) break;
+        }
         const u64 nowTick = armGetSystemTick();
         float dt = 1.0f / 60.0f;
         if (haveLast && nowTick > lastTick) {
@@ -134,6 +147,13 @@ int main(int argc, char **argv) {
 
         RawInput input = platform->pollInput();
         const bool redrawn = app.frame(canvas, input, dt);
+        // A game/applet launch or HOME handoff can happen inside app.frame():
+        // stop drawing immediately instead of presenting one more frame over the
+        // newly foregrounded content.
+        if (hostMode && !platform->menuHostShouldRender()) {
+            haveLast = false;
+            continue;
+        }
         const u64 afterFrame = armGetSystemTick();
         u64 afterPresent = afterFrame;
         if (redrawn) {
@@ -186,3 +206,24 @@ int main(int argc, char **argv) {
     logShutdown();
     return 0;
 }
+
+#ifndef DESKNX_QLAUNCH
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+
+    logInit("DeskNX", DESKNX_VERSION);
+    logInstallCrashHandlers();
+    LOG_INFO("main: start version=%s build=%s", DESKNX_VERSION, DESKNX_BUILD_ID);
+
+    // When DeskNX runs as the HOME menu, hbloader uses this NRO as hbmenu.nro
+    // to chain-load the requested Homebrew NRO and returns here afterwards.
+    if (desknxQlaunchLoaderHandoff()) {
+        LOG_INFO("main: qlaunch loader handoff done");
+        logShutdown();
+        return 0;
+    }
+
+    return desknxRunUi();
+}
+#endif

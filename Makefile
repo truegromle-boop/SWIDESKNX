@@ -29,7 +29,7 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	DeskNX
 APP_AUTHOR	:=	truegromle-boop
-APP_VERSION	:=	1.8.0
+APP_VERSION	:=	1.8.1
 BUILD_ID	:=	$(shell git rev-parse --short HEAD 2>/dev/null || echo local)
 
 #---------------------------------------------------------------------------------
@@ -104,6 +104,7 @@ $(BUILD):
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+	@rm -fr build_qlaunch desknx_qlaunch.nsp desknx_qlaunch.nso desknx_qlaunch.npdm desknx_qlaunch.elf desknx_qlaunch.map desknx_qlaunch.lst
 
 else
 .PHONY:	all

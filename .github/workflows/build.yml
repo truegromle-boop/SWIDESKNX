@@ -56,10 +56,14 @@ jobs:
       - name: Build NRO
         run: make -j"$(nproc)"
 
-      - name: Verify NRO
+      - name: Build HOME-menu NSP
+        run: make -f Makefile.qlaunch -j"$(nproc)"
+
+      - name: Verify artifacts
         run: |
-          ls -la desknx.nro desknx.nacp
+          ls -la desknx.nro desknx.nacp desknx_qlaunch.nsp
           test -s desknx.nro
+          test -s desknx_qlaunch.nsp
 
       - name: Upload NRO artifact
         uses: actions/upload-artifact@v7
@@ -68,4 +72,12 @@ jobs:
           path: |
             desknx.nro
             desknx.nacp
+          if-no-files-found: error
+
+      - name: Upload HOME-menu NSP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: desknx-qlaunch-nsp
+          path: |
+            desknx_qlaunch.nsp
           if-no-files-found: error

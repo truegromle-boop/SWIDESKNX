@@ -10,6 +10,7 @@
 #include "cache_policy.h"
 #include "log.h"
 #include "model.h"
+#include "qlaunch_assets.h"
 #include "switch_cache_codec.h"
 #include "album_util.h"
 #include "../include/desknx/NroScanner.hpp"
@@ -71,6 +72,28 @@ constexpr const char *kHbmenuPath = "sdmc:/hbmenu.nro";
 constexpr const char *kHbmenuTmp = "sdmc:/hbmenu.nro.tmp";
 constexpr const char *kHbmenuBackup = "sdmc:/hbmenu.nro.bak";
 constexpr const char *kHbmenuBackupTmp = "sdmc:/hbmenu.nro.bak.tmp";
+
+// DeskNX HOME-menu (qlaunch) package paths.
+constexpr const char *kAtmosContentsDir = "sdmc:/atmosphere/contents";
+constexpr const char *kQlaunchTargetDir = "sdmc:/atmosphere/contents/0100000000001000";
+constexpr const char *kQlaunchTargetNsp = "sdmc:/atmosphere/contents/0100000000001000/exefs.nsp";
+constexpr const char *kQlaunchBackupDir = "sdmc:/atmosphere/contents/0100000000001000.desknx-backup";
+constexpr const char *kQlDataDir = "sdmc:/switch/DeskNX/qlaunch";
+constexpr const char *kQlRomfsDir = "sdmc:/switch/DeskNX/qlaunch/romfs";
+constexpr const char *kQlFontsDir = "sdmc:/switch/DeskNX/qlaunch/romfs/fonts";
+constexpr const char *kQlHblDir = "sdmc:/switch/DeskNX/qlaunch/hbl-applet";
+constexpr const char *kQlNextPath = "sdmc:/switch/DeskNX/qlaunch_next.txt";
+constexpr const char *kQlChainPidPath = "sdmc:/switch/DeskNX/qlaunch_chain.pid";
+constexpr const char *kQlFlagPath = "sdmc:/switch/DeskNX/qlaunch.installed";
+constexpr const char *kPhotoViewerRoot = "sdmc:/atmosphere/contents/010000000000100D";
+constexpr const char *kPhotoViewerExefs = "sdmc:/atmosphere/contents/010000000000100D/exefs";
+constexpr const char *kHblNspPath = "sdmc:/atmosphere/hbl.nsp";
+constexpr const char *kNroSourceCandidates[] = {"sdmc:/switch/de/desknx.nro", "sdmc:/switch/desknx.nro"};
+constexpr const char *kQlaunchSourceCandidates[] = {"sdmc:/switch/de/desknx_qlaunch.nsp",
+                                                     "sdmc:/switch/desknx_qlaunch.nsp",
+                                                     "sdmc:/switch/DeskNX/desknx_qlaunch.nsp"};
+constexpr const char *kFontFilesQl[] = {"fonts/Inter-Regular.ttf", "fonts/Inter-Medium.ttf",
+                                        "fonts/Inter-SemiBold.ttf", "fonts/Inter-Bold.ttf"};
 constexpr size_t kMaxNroEntries = 200;
 constexpr size_t kMaxIconBytes = 0x40000;
 
@@ -84,6 +107,26 @@ bool pathIsDirectory(const std::string &path) {
 bool pathIsFile(const std::string &path) {
     struct stat st {};
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+bool ensureDirTree(const std::string &path) {
+    if (path.empty()) return false;
+    if (pathIsDirectory(path)) return true;
+    std::string cur;
+    size_t i = 0;
+    if (path.rfind("sdmc:/", 0) == 0) {
+        cur = "sdmc:/";
+        i = 6;
+    }
+    for (; i <= path.size(); ++i) {
+        if (i == path.size() || path[i] == '/') {
+            if (!cur.empty() && cur != "sdmc:/" && !pathIsDirectory(cur)) mkdir(cur.c_str(), 0777);
+            if (i < path.size()) cur += '/';
+        } else {
+            cur += path[i];
+        }
+    }
+    return pathIsDirectory(path);
 }
 
 bool ensureConfigDir() {
@@ -600,6 +643,420 @@ bool nroLooksLikeDeskNx(const std::string &path) {
     return lowerCopy(trimCopy(meta.title)) == "desknx";
 }
 
+const char *pickMsg(bool ru, const char *ruText, const char *enText) { return ru ? ruText : enText; }
+
+bool readSmallText(const std::string &path, std::string &out, size_t maxBytes = 1024) {
+    out.clear();
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char buf[512];
+    while (out.size() < maxBytes) {
+        const size_t got = std::fread(buf, 1, std::min(sizeof(buf), maxBytes - out.size()), f);
+        if (got == 0) break;
+        out.append(buf, got);
+    }
+    std::fclose(f);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    return true;
+}
+
+bool writeTextAtomic(const std::string &path, const std::string &data) {
+    const std::string tmp = path + ".tmp";
+    if (!writeFileSynced(tmp, data)) return false;
+    if (rename(tmp.c_str(), path.c_str()) == 0) return true;
+    remove(path.c_str());
+    if (rename(tmp.c_str(), path.c_str()) == 0) return true;
+    remove(tmp.c_str());
+    return false;
+}
+
+bool fileContentEquals(const std::string &a, const std::string &b) {
+    uint64_t sa = 0, ha = 0, sb = 0, hb = 0;
+    if (!hashFileFnv(a, sa, ha) || !hashFileFnv(b, sb, hb)) return false;
+    return sa == sb && ha == hb;
+}
+
+bool findNroSource(std::string &path) {
+    for (const char *cand : kNroSourceCandidates) {
+        if (pathIsFile(cand)) {
+            struct stat st {};
+            if (stat(cand, &st) == 0 && st.st_size > 1000) {
+                path = cand;
+                return true;
+            }
+        }
+    }
+    path.clear();
+    return false;
+}
+
+bool validateNspHeaderFile(const std::string &path) {
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    if (st.st_size < 0x40 || st.st_size > 64ll * 1024ll * 1024ll) return false;
+    const uint64_t fileSize = static_cast<uint64_t>(st.st_size);
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    unsigned char hdr[16] = {};
+    bool ok = std::fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr) && std::memcmp(hdr, "PFS0", 4) == 0;
+    auto le32 = [&](int off) -> uint32_t {
+        return static_cast<uint32_t>(hdr[off]) | (static_cast<uint32_t>(hdr[off + 1]) << 8) |
+               (static_cast<uint32_t>(hdr[off + 2]) << 16) | (static_cast<uint32_t>(hdr[off + 3]) << 24);
+    };
+    if (ok) {
+        const uint32_t count = le32(4);
+        const uint32_t strings = le32(8);
+        const uint64_t entriesEnd = 0x10ull + static_cast<uint64_t>(count) * 0x18ull;
+        if (count == 0 || count > 64 || entriesEnd > fileSize || strings > fileSize - entriesEnd) ok = false;
+        const uint64_t dataBase = entriesEnd + strings;
+        for (uint32_t i = 0; ok && i < count && i < 16; ++i) {
+            unsigned char e[0x18] = {};
+            if (std::fseek(f, static_cast<long>(0x10ull + static_cast<uint64_t>(i) * 0x18ull), SEEK_SET) != 0 ||
+                std::fread(e, 1, sizeof(e), f) != sizeof(e)) {
+                ok = false;
+                break;
+            }
+            uint64_t off = 0, size = 0;
+            for (int b = 0; b < 8; ++b) {
+                off |= static_cast<uint64_t>(e[b]) << (b * 8);
+                size |= static_cast<uint64_t>(e[8 + b]) << (b * 8);
+            }
+            if (off > fileSize - dataBase || size > fileSize - dataBase - off) ok = false;
+        }
+    }
+    std::fclose(f);
+    return ok;
+}
+
+bool findQlaunchSource(std::string &path) {
+    for (const char *cand : kQlaunchSourceCandidates) {
+        if (validateNspHeaderFile(cand)) {
+            path = cand;
+            return true;
+        }
+    }
+    path.clear();
+    return false;
+}
+
+void removeDirTree(const std::string &dir, int depth = 0) {
+    if (depth > 6) return;
+    DIR *d = opendir(dir.c_str());
+    if (!d) return;
+    while (struct dirent *ent = readdir(d)) {
+        const std::string name = ent->d_name;
+        if (name.empty() || name == "." || name == "..") continue;
+        const std::string full = dir + "/" + name;
+        struct stat st {};
+        if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) removeDirTree(full, depth + 1);
+        else remove(full.c_str());
+    }
+    closedir(d);
+    rmdir(dir.c_str());
+}
+
+// ---- DeskNX HOME-menu (qlaunch) package helpers ----
+
+[[maybe_unused]] bool loadRawFileBytes(const std::string &full, std::vector<uint8_t> &out) {
+    FILE *f = std::fopen(full.c_str(), "rb");
+    if (!f) return false;
+    if (std::fseek(f, 0, SEEK_END) != 0) {
+        std::fclose(f);
+        return false;
+    }
+    const long sz = std::ftell(f);
+    if (sz <= 0 || sz > 16 * 1024 * 1024) {
+        std::fclose(f);
+        return false;
+    }
+    std::fseek(f, 0, SEEK_SET);
+    out.assign(static_cast<size_t>(sz), 0);
+    const size_t got = std::fread(out.data(), 1, out.size(), f);
+    std::fclose(f);
+    if (got != out.size()) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+bool prepareQlFonts(bool ru, std::string &error) {
+    for (const char *rel : kFontFilesQl) {
+        const std::string dst = std::string(kQlRomfsDir) + "/" + rel;
+        if (pathIsFile(dst)) {
+            struct stat st {};
+            if (stat(dst.c_str(), &st) == 0 && st.st_size > 4096) continue;
+        }
+#ifdef DESKNX_QLAUNCH
+        error = pickMsg(ru, "Не найдены шрифты HOME-меню в sdmc:/switch/DeskNX/qlaunch/romfs.",
+                        "HOME menu fonts are missing in sdmc:/switch/DeskNX/qlaunch/romfs.");
+        return false;
+#else
+        std::vector<uint8_t> bytes;
+        if (!loadRawFileBytes(std::string("romfs:/") + rel, bytes)) {
+            error = pickMsg(ru, "Не удалось прочитать встроенные шрифты DeskNX.",
+                            "Could not read the bundled DeskNX fonts.");
+            return false;
+        }
+        const size_t slash = dst.find_last_of('/');
+        if (slash == std::string::npos || !ensureDirTree(dst.substr(0, slash))) {
+            error = pickMsg(ru, "Не удалось создать папку шрифтов HOME-меню на SD-карте.",
+                            "Could not create the HOME menu font folder on the SD card.");
+            return false;
+        }
+        if (!writeTextAtomic(dst, std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()))) {
+            error = pickMsg(ru, "Не удалось записать шрифты HOME-меню на SD-карту.",
+                            "Could not write the HOME menu fonts to the SD card.");
+            return false;
+        }
+#endif
+    }
+    return true;
+}
+
+bool prepareQlHblAssets(bool ru, std::string &error) {
+    const std::string mainPath = std::string(kQlHblDir) + "/main";
+    const std::string npdmPath = std::string(kQlHblDir) + "/main.npdm";
+    auto validPair = [&]() {
+        if (!pathIsFile(mainPath) || !pathIsFile(npdmPath)) return false;
+        std::string mainHead, npdmHead;
+        if (!readSmallText(mainPath, mainHead, 4) || mainHead.size() < 4) return false;
+        if (!readSmallText(npdmPath, npdmHead, 4) || npdmHead.size() < 4) return false;
+        return std::memcmp(mainHead.data(), "NSO0", 4) == 0 && std::memcmp(npdmHead.data(), "META", 4) == 0;
+    };
+    if (validPair()) return true;
+    std::string hbl;
+    if (!readWholeFile(kHblNspPath, hbl) || hbl.empty()) {
+        error = pickMsg(ru, "Не найден sdmc:/atmosphere/hbl.nsp (нужен hbloader Atmosphère для Homebrew).",
+                        "sdmc:/atmosphere/hbl.nsp was not found (Atmosphère hbloader is required for Homebrew).");
+        LOG_WARN("qlaunch: hbl.nsp missing");
+        return false;
+    }
+    std::string mainData, npdmData, parseErr;
+    if (!desknx::qlaunch::prepareHblApplet(hbl, mainData, npdmData, parseErr)) {
+        LOG_WARN("qlaunch: hbl.nsp unpack failed: %s", parseErr.c_str());
+        error = pickMsg(ru, "Не удалось подготовить hbloader из sdmc:/atmosphere/hbl.nsp.",
+                        "Could not prepare hbloader from sdmc:/atmosphere/hbl.nsp.");
+        return false;
+    }
+    if (!ensureDirTree(kQlHblDir)) {
+        error = pickMsg(ru, "Не удалось создать папку sdmc:/switch/DeskNX/qlaunch/hbl-applet.",
+                        "Could not create sdmc:/switch/DeskNX/qlaunch/hbl-applet.");
+        return false;
+    }
+    if (!writeTextAtomic(mainPath, mainData) || !writeTextAtomic(npdmPath, npdmData)) {
+        error = pickMsg(ru, "Не удалось записать hbloader в папку DeskNX.",
+                        "Could not write hbloader into the DeskNX folder.");
+        return false;
+    }
+    LOG_INFO("qlaunch: hbl-applet prepared main=%zu npdm=%zu", mainData.size(), npdmData.size());
+    return true;
+}
+
+bool prepareQlHbmenuLoader(bool ru, std::string &error) {
+    std::string src;
+    if (!findNroSource(src)) {
+        error = pickMsg(ru, "Не найден desknx.nro в sdmc:/switch/de/ (он нужен как hbmenu.nro для запуска Homebrew).",
+                        "desknx.nro was not found in sdmc:/switch/de/ (needed as hbmenu.nro to launch Homebrew).");
+        return false;
+    }
+    if (pathIsFile(kHbmenuPath)) {
+        if (fileContentEquals(kHbmenuPath, src)) return true;
+        const bool targetIsDeskNx = nroLooksLikeDeskNx(kHbmenuPath);
+        if (!targetIsDeskNx && !pathIsFile(kHbmenuBackup)) {
+            uint64_t bytes = 0;
+            if (!copyFileAtomic(kHbmenuPath, kHbmenuBackupTmp, kHbmenuBackup, &bytes)) {
+                error = pickMsg(ru, "Не удалось сохранить прежний hbmenu в hbmenu.nro.bak.",
+                                "Could not back up the previous hbmenu as hbmenu.nro.bak.");
+                return false;
+            }
+            LOG_INFO("qlaunch: hbmenu backup created bytes=%llu", static_cast<unsigned long long>(bytes));
+        }
+    }
+    uint64_t bytes = 0;
+    if (!copyFileAtomic(src, kHbmenuTmp, kHbmenuPath, &bytes) || !fileContentEquals(kHbmenuPath, src)) {
+        error = pickMsg(ru, "Не удалось записать DeskNX в sdmc:/hbmenu.nro.",
+                        "Could not write DeskNX to sdmc:/hbmenu.nro.");
+        return false;
+    }
+    LOG_INFO("qlaunch: hbmenu loader installed src=%s bytes=%llu", src.c_str(),
+             static_cast<unsigned long long>(bytes));
+    return true;
+}
+
+void removeQlPhotoViewerOverride();
+
+bool photoViewerOverrideOursOrAbsent() {
+    const std::string mainPath = std::string(kPhotoViewerExefs) + "/main";
+    const std::string npdmPath = std::string(kPhotoViewerExefs) + "/main.npdm";
+    if (!pathIsFile(mainPath) && !pathIsFile(npdmPath)) return true;
+    const std::string ourMain = std::string(kQlHblDir) + "/main";
+    const std::string ourNpdm = std::string(kQlHblDir) + "/main.npdm";
+    return pathIsFile(mainPath) && pathIsFile(npdmPath) && pathIsFile(ourMain) && pathIsFile(ourNpdm) &&
+           fileContentEquals(mainPath, ourMain) && fileContentEquals(npdmPath, ourNpdm);
+}
+
+[[maybe_unused]] bool installPhotoViewerOverride(bool ru, std::string &error) {
+    const std::string ourMain = std::string(kQlHblDir) + "/main";
+    const std::string ourNpdm = std::string(kQlHblDir) + "/main.npdm";
+    if (!pathIsFile(ourMain) || !pathIsFile(ourNpdm)) {
+        error = pickMsg(ru, "Не подготовлен hbloader (sdmc:/switch/DeskNX/qlaunch/hbl-applet).",
+                        "hbloader is not prepared (sdmc:/switch/DeskNX/qlaunch/hbl-applet).");
+        return false;
+    }
+    if (!photoViewerOverrideOursOrAbsent()) {
+        error = pickMsg(ru, "Папка PhotoViewer override уже занята другим файлом.",
+                        "The PhotoViewer override folder is already occupied by another file.");
+        return false;
+    }
+    if (!ensureDirTree(kPhotoViewerExefs)) {
+        error = pickMsg(ru, "Не удалось создать временную папку hbloader для запуска Homebrew.",
+                        "Could not create the temporary hbloader folder for launching Homebrew.");
+        return false;
+    }
+    uint64_t bytes = 0;
+    if (!copyFileAtomic(ourMain, std::string(kPhotoViewerExefs) + "/main.tmp", std::string(kPhotoViewerExefs) + "/main",
+                        &bytes) ||
+        !copyFileAtomic(ourNpdm, std::string(kPhotoViewerExefs) + "/main.npdm.tmp",
+                        std::string(kPhotoViewerExefs) + "/main.npdm", &bytes)) {
+        removeQlPhotoViewerOverride();
+        error = pickMsg(ru, "Не удалось установить hbloader поверх PhotoViewer.",
+                        "Could not install hbloader over PhotoViewer.");
+        return false;
+    }
+    return true;
+}
+
+void removeQlPhotoViewerOverride() {
+    if (!photoViewerOverrideOursOrAbsent()) return;
+    const std::string mainPath = std::string(kPhotoViewerExefs) + "/main";
+    const std::string npdmPath = std::string(kPhotoViewerExefs) + "/main.npdm";
+    if (pathIsFile(mainPath)) remove(mainPath.c_str());
+    if (pathIsFile(npdmPath)) remove(npdmPath.c_str());
+    rmdir(kPhotoViewerExefs);
+    rmdir(kPhotoViewerRoot);
+}
+
+[[maybe_unused]] void writeQlNextRequest(const std::string &path) {
+    remove(kQlChainPidPath);
+    writeTextAtomic(kQlNextPath, path + "\n");
+}
+
+void removeQlRequestFiles() {
+    remove(kQlNextPath);
+    remove(kQlChainPidPath);
+}
+
+#ifdef DESKNX_QLAUNCH
+uint64_t qlReadUnixTime() {
+    Service srv {}, clock {};
+    if (R_FAILED(smGetService(&srv, "time:u"))) return 0;
+    const Result openRc = serviceDispatch(&srv, 0, .out_num_objects = 1, .out_objects = &clock);
+    serviceClose(&srv);
+    if (R_FAILED(openRc)) {
+        if (serviceIsActive(&clock)) serviceClose(&clock);
+        return 0;
+    }
+    u64 ts = 0;
+    const Result rc = serviceDispatchOut(&clock, 0, ts);
+    serviceClose(&clock);
+    return R_SUCCEEDED(rc) ? ts : 0;
+}
+
+bool qlReadCalendar(u64 &tsOut, TimeCalendarTime *calOut, TimeCalendarAdditionalInfo *infoOut) {
+    tsOut = 0;
+    Service srv {}, clock {}, zone {};
+    if (R_FAILED(smGetService(&srv, "time:u"))) return false;
+    Result rc = serviceDispatch(&srv, 0, .out_num_objects = 1, .out_objects = &clock);
+    if (R_SUCCEEDED(rc)) rc = serviceDispatch(&srv, 3, .out_num_objects = 1, .out_objects = &zone);
+    serviceClose(&srv);
+    if (R_FAILED(rc)) {
+        if (serviceIsActive(&clock)) serviceClose(&clock);
+        if (serviceIsActive(&zone)) serviceClose(&zone);
+        return false;
+    }
+    u64 ts = 0;
+    rc = serviceDispatchOut(&clock, 0, ts); // ISystemClock::GetCurrentTime
+    if (R_FAILED(rc)) {
+        serviceClose(&clock);
+        serviceClose(&zone);
+        return false;
+    }
+    // ITimeZoneService::ToCalendarTimeWithMyRule (cmd 101) without touching
+    // libnx's global time sessions: those stay uninitialized in host mode.
+    struct CalendarOut {
+        TimeCalendarTime caltime;
+        TimeCalendarAdditionalInfo info;
+    } out {};
+    rc = serviceDispatchInOut(&zone, 101, ts, out);
+    serviceClose(&clock);
+    serviceClose(&zone);
+    if (R_SUCCEEDED(rc)) {
+        if (calOut) *calOut = out.caltime;
+        if (infoOut) *infoOut = out.info;
+        tsOut = ts;
+    }
+    return R_SUCCEEDED(rc);
+}
+
+// Bounded-wait PhotoViewer applet helpers: libnx's appletCreateLibraryApplet/
+// appletHolderStart wait on AM's launchable event with UINT64_MAX, which could
+// freeze the HOME menu if the event is missed while foreground changes. These
+// use the same IPC commands with a finite timeout (and fall back to an error
+// toast instead of hanging the whole system UI).
+Result qlWaitLibraryAppletLaunchable(u64 timeoutNs) {
+    Service *self = appletGetServiceSession_SelfController();
+    if (!self || !serviceIsActive(self)) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    Handle handle = INVALID_HANDLE;
+    serviceAssumeDomain(self);
+    Result rc = serviceDispatch(self, 9, .out_handle_attrs = { SfOutHandleAttr_HipcCopy },
+                                .out_handles = &handle);
+    if (R_FAILED(rc)) return rc;
+    Event event {};
+    eventLoadRemote(&event, handle, false);
+    rc = eventWait(&event, timeoutNs);
+    eventClose(&event);
+    return rc;
+}
+
+Result qlCreateForegroundApplet(AppletHolder &holder, AppletId id, u64 timeoutNs) {
+    holder = {};
+    Result rc = qlWaitLibraryAppletLaunchable(timeoutNs);
+    if (R_FAILED(rc)) return rc;
+    holder.mode = LibAppletMode_AllForeground;
+    const struct {
+        u32 id;
+        u32 mode;
+    } in {static_cast<u32>(id), static_cast<u32>(holder.mode)};
+    Service *creator = appletGetServiceSession_LibraryAppletCreator();
+    if (!creator || !serviceIsActive(creator)) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    serviceAssumeDomain(creator);
+    rc = serviceDispatchIn(creator, 0, in, .out_num_objects = 1, .out_objects = &holder.s);
+    if (R_FAILED(rc)) {
+        holder = {};
+        return rc;
+    }
+    Handle evHandle = INVALID_HANDLE;
+    serviceAssumeDomain(&holder.s);
+    rc = serviceDispatch(&holder.s, 0, .out_handle_attrs = { SfOutHandleAttr_HipcCopy },
+                         .out_handles = &evHandle);
+    if (R_FAILED(rc)) {
+        serviceClose(&holder.s);
+        holder = {};
+        return rc;
+    }
+    eventLoadRemote(&holder.StateChangedEvent, evHandle, false);
+    return 0;
+}
+
+Result qlStartForegroundApplet(AppletHolder &holder, u64 timeoutNs) {
+    Result rc = qlWaitLibraryAppletLaunchable(timeoutNs);
+    if (R_FAILED(rc)) return rc;
+    serviceAssumeDomain(&holder.s);
+    return serviceDispatch(&holder.s, 10); // ILibraryAppletAccessor::Start
+}
+#endif
+
 uint32_t fnv1a32(const std::string &s) {
     uint32_t h = 2166136261u;
     for (unsigned char c : s) {
@@ -764,10 +1221,16 @@ class SwitchPlatform final : public Platform {
 public:
     bool init() override {
         LOG_INFO("platform: init begin");
+        Result rc = 0;
+#ifdef DESKNX_QLAUNCH
+        resourceRoot_ = std::string(kQlRomfsDir) + "/";
+        LOG_INFO("platform: qlaunch host mode; resource root=%s", resourceRoot_.c_str());
+#else
         LOG_INFO("platform: romfsInit");
-        Result rc = romfsInit();
+        rc = romfsInit();
         romfsOk_ = R_SUCCEEDED(rc);
         logWriteResult(romfsOk_ ? LogLevel::Info : LogLevel::Warn, "platform: romfsInit", rc);
+#endif
         if (!ensureConfigDir()) LOG_WARN("platform: config dir unavailable");
         else {
             ensureCacheDirs();
@@ -835,13 +1298,25 @@ public:
         nifmOk_ = R_SUCCEEDED(rc);
         logWriteResult(nifmOk_ ? LogLevel::Info : LogLevel::Warn, "platform: nifmInitialize", rc);
 
+#ifdef DESKNX_QLAUNCH
+        // The HOME menu lives for the whole session; do not hold the time
+        // service's six sessions (other applets/Homebrew need them). Time is
+        // read through short-lived sessions on demand.
+        timeOk_ = false;
+        LOG_INFO("platform: time service on demand (qlaunch)");
+#else
         LOG_INFO("platform: timeInitialize");
         rc = timeInitialize();
         timeOk_ = R_SUCCEEDED(rc);
         logWriteResult(timeOk_ ? LogLevel::Info : LogLevel::Warn, "platform: timeInitialize", rc);
+#endif
 
         LOG_INFO("platform: accountInitialize");
+#ifdef DESKNX_QLAUNCH
+        rc = accountInitialize(AccountServiceType_System);
+#else
         rc = accountInitialize(AccountServiceType_Application);
+#endif
         accOk_ = R_SUCCEEDED(rc);
         logWriteResult(accOk_ ? LogLevel::Info : LogLevel::Warn, "platform: accountInitialize", rc);
 
@@ -884,12 +1359,18 @@ public:
         LOG_INFO("platform: services ns=%d psm=%d nifm=%d setsys=%d time=%d acc=%d appletMode=%d",
                  nsOk_ ? 1 : 0, psmOk_ ? 1 : 0, nifmOk_ ? 1 : 0, setsysOk_ ? 1 : 0, timeOk_ ? 1 : 0,
                  accOk_ ? 1 : 0, static_cast<int>(appletMode_));
+#ifdef DESKNX_QLAUNCH
+        qlInitHost();
+#endif
         LOG_INFO("platform: init done");
         return true;
     }
 
     void shutdown() override {
         LOG_INFO("platform: shutdown begin");
+#ifdef DESKNX_QLAUNCH
+        qlShutdownHost();
+#endif
         if (sixHandheldOk_) {
             hidStopSixAxisSensor(sixHandheld_);
             sixHandheldOk_ = false;
@@ -919,7 +1400,7 @@ public:
     }
 
     bool loadResource(const std::string &path, std::vector<uint8_t> &out) override {
-        std::string full = "romfs:/" + path;
+        std::string full = resourceRoot_ + path;
         FILE *f = std::fopen(full.c_str(), "rb");
         if (!f) {
             LOG_WARN("platform: loadResource missing %s", full.c_str());
@@ -952,12 +1433,19 @@ public:
 
     bool getDateTime(DateTime &out) override {
         out = DateTime{};
+#ifdef DESKNX_QLAUNCH
+        TimeCalendarTime cal {};
+        TimeCalendarAdditionalInfo info {};
+        u64 ts = 0;
+        if (!qlReadCalendar(ts, &cal, &info)) return false;
+#else
         // time is initialized by the libnx runtime already; calling it again is refcounted.
         u64 ts = 0;
         if (R_FAILED(timeGetCurrentTime(TimeType_UserSystemClock, &ts))) return false;
         TimeCalendarTime cal {};
         TimeCalendarAdditionalInfo info {};
         if (R_FAILED(timeToCalendarTimeWithMyRule(ts, &cal, &info))) return false;
+#endif
         out.year = static_cast<int>(cal.year);
         out.month = static_cast<int>(cal.month);
         out.day = static_cast<int>(cal.day);
@@ -970,9 +1458,13 @@ public:
     }
 
     uint64_t unixTime() override {
+#ifdef DESKNX_QLAUNCH
+        return qlReadUnixTime();
+#else
         u64 ts = 0;
         if (R_SUCCEEDED(timeGetCurrentTime(TimeType_UserSystemClock, &ts))) return ts;
         return 0;
+#endif
     }
 
     void setLanguage(const std::string &lang) override { language_ = (lang == "en") ? "en" : "ru"; }
@@ -980,9 +1472,17 @@ public:
     SystemInfo querySystemInfo(bool full) override {
         (void)full;
         SystemInfo si;
+#ifdef DESKNX_QLAUNCH
+        si.fullApplication = true; // system HOME-menu host has full system access
+#else
         const AppletType at = appletGetAppletType();
         si.fullApplication = (at == AppletType_Application || at == AppletType_SystemApplication);
+#endif
+#ifdef DESKNX_QLAUNCH
+        si.atmosphere = true; // the qlaunch override package only loads under Atmosphère
+#else
         si.atmosphere = hosversionIsAtmosphere();
+#endif
 
         // Battery.
         if (psmOk_) {
@@ -1246,6 +1746,10 @@ public:
     }
 
     uint32_t pollLifecycle() override {
+#ifdef DESKNX_QLAUNCH
+        uint32_t ev = qlLifecyclePending_;
+        qlLifecyclePending_ = 0;
+#else
         uint32_t ev = 0;
         const AppletFocusState fs = appletGetFocusState();
         if (fs != lastFocusState_) {
@@ -1255,6 +1759,7 @@ public:
                 ev |= LifecycleFocusGained;
             lastFocusState_ = fs;
         }
+#endif
         const AppletOperationMode om = appletGetOperationMode();
         if (om != lastOperationMode_) {
             ev |= (om == AppletOperationMode_Console) ? LifecycleDocked : LifecycleHandheld;
@@ -2056,6 +2561,22 @@ public:
             LOG_WARN("launchGame: invalid id %s", gameId.c_str());
             return o;
         }
+#ifdef DESKNX_QLAUNCH
+        AccountUid chosen {};
+        if (!profileUid.empty() && parseAccountUid(profileUid, chosen) && accountUidIsValid(&chosen)) {
+            // use selected console profile
+        } else {
+            chosen = AccountUid{};
+        }
+        std::string err;
+        if (!qlLaunchApplication(id, chosen, err)) {
+            o.error = err.empty() ? std::string(tr("Система отклонила запуск.", "The system rejected the launch.")) : err;
+            return o;
+        }
+        exitAfterLaunch_ = false;
+        o.ok = true;
+        return o;
+#else
         AccountUid chosen {};
         bool haveChosen = false;
         if (!profileUid.empty() && parseAccountUid(profileUid, chosen) && accountUidIsValid(&chosen)) {
@@ -2126,6 +2647,7 @@ public:
         exitAfterLaunch_ = true;
         o.ok = true;
         return o;
+#endif
     }
 
     std::vector<ConsoleProfile> listProfiles() override {
@@ -2180,12 +2702,18 @@ public:
     }
 
     bool profileSelectionApplies() const override {
+#ifdef DESKNX_QLAUNCH
+        // As the Home menu we push the PreselectedUser launch parameter into the
+        // application accessor; AM applies it on start.
+        return accOk_;
+#else
         // Library-applet mode asks qlaunch via SAMS 0x20 with an explicit account uid.
         // In Application (title override) mode launchGameAs uses the user-targeted
         // debug launch API, which was accepted (rc=0) on HOS 23.5, with a fallback.
         if (!hosversionAtLeast(11, 0, 0)) return false;
         const AppletType at = appletGetAppletType();
         return at == AppletType_LibraryApplet || at == AppletType_Application || at == AppletType_SystemApplication;
+#endif
     }
 
     bool openGallery() override {
@@ -2210,16 +2738,42 @@ public:
 
     bool requestReboot() override {
         LOG_INFO("platform: requestReboot begin");
+#ifdef DESKNX_QLAUNCH
+        Result rc = appletStartRebootSequence();
+        if (R_FAILED(rc)) {
+            logWriteResult(LogLevel::Warn, "qlaunch: appletStartRebootSequence failed; trying spsm", rc);
+            if (R_SUCCEEDED(spsmInitialize())) {
+                rc = spsmShutdown(true);
+                spsmExit();
+            }
+        }
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestReboot result", rc);
+        return R_SUCCEEDED(rc);
+#else
         const Result rc = appletRequestToReboot();
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestReboot result", rc);
         return R_SUCCEEDED(rc);
+#endif
     }
 
     bool requestShutdown() override {
         LOG_INFO("platform: requestShutdown begin");
+#ifdef DESKNX_QLAUNCH
+        Result rc = appletStartShutdownSequence();
+        if (R_FAILED(rc)) {
+            logWriteResult(LogLevel::Warn, "qlaunch: appletStartShutdownSequence failed; trying spsm", rc);
+            if (R_SUCCEEDED(spsmInitialize())) {
+                rc = spsmShutdown(false);
+                spsmExit();
+            }
+        }
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestShutdown result", rc);
+        return R_SUCCEEDED(rc);
+#else
         const Result rc = appletRequestToShutdown();
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestShutdown result", rc);
         return R_SUCCEEDED(rc);
+#endif
     }
 
     LaunchOutcome launchHomebrew(const std::string &path) override {
@@ -2236,6 +2790,47 @@ public:
             LOG_WARN("launchHomebrew: file missing %s", path.c_str());
             return o;
         }
+#ifdef DESKNX_QLAUNCH
+        const bool ru = language_ == "ru";
+        if (qlAppletActive_) {
+            o.error = tr("Homebrew уже запущен.", "Homebrew is already running.");
+            return o;
+        }
+        if (!pathIsFile(kHbmenuPath) || !nroLooksLikeDeskNx(kHbmenuPath)) {
+            o.error = tr("Файл sdmc:/hbmenu.nro не является DeskNX Loader. Переустановите DeskNX как HOME-меню.",
+                         "sdmc:/hbmenu.nro is not the DeskNX Loader. Reinstall DeskNX as the HOME menu.");
+            LOG_WARN("qlaunch: hbmenu.nro is not the DeskNX loader");
+            return o;
+        }
+        std::string err;
+        if (!prepareQlHblAssets(ru, err) || !installPhotoViewerOverride(ru, err)) {
+            o.error = err.empty() ? std::string(tr("Не удалось подготовить запуск Homebrew.", "Could not prepare the Homebrew launch.")) : err;
+            return o;
+        }
+        writeQlNextRequest(path);
+        qlApplet_ = {};
+        Result rc = qlCreateForegroundApplet(qlApplet_, AppletId_LibraryAppletPhotoViewer, 2'000'000'000ULL);
+        if (R_SUCCEEDED(rc)) rc = qlStartForegroundApplet(qlApplet_, 2'000'000'000ULL);
+        if (R_FAILED(rc)) {
+            char code[24];
+            std::snprintf(code, sizeof(code), "0x%X", rc);
+            if (appletHolderActive(&qlApplet_)) appletHolderClose(&qlApplet_);
+            qlApplet_ = {};
+            removeQlRequestFiles();
+            removeQlPhotoViewerOverride();
+            o.error = std::string(tr("Не удалось запустить hbloader для Homebrew (", "Could not start hbloader for Homebrew (")) +
+                      code + ").";
+            LOG_WARN("qlaunch: homebrew applet start failed rc=%s", code);
+            return o;
+        }
+        qlAppletActive_ = true;
+        qlAppletExitRequested_ = false;
+        qlAppletPath_ = path;
+        exitAfterLaunch_ = false;
+        LOG_INFO("qlaunch: homebrew applet started path=%s (applet mode via hbloader)", path.c_str());
+        o.ok = true;
+        return o;
+#else
         if (!envHasNextLoad()) {
             o.error = tr("Загрузчик не поддерживает запуск NRO. Откройте DeskNX из Homebrew Menu (hbmenu).",
                          "The loader does not support NRO chain-loading. Start DeskNX from Homebrew Menu (hbmenu).");
@@ -2254,6 +2849,7 @@ public:
         exitAfterLaunch_ = true;
         o.ok = true;
         return o;
+#endif
     }
 
     bool exitRequested() const override { return exitAfterLaunch_; }
@@ -2479,9 +3075,685 @@ public:
         if (!path.empty()) remove(path.c_str());
     }
 
+    // ----- DeskNX as the HOME menu (qlaunch replacement package) -----
+
+    HomeMenuState queryHomeMenuState() override {
+        HomeMenuState st;
+        st.supported = true;
+        std::string src;
+        if (findQlaunchSource(src)) {
+            st.sourceAvailable = true;
+            st.sourcePath = src;
+        }
+        st.targetPresent = pathIsFile(kQlaunchTargetNsp);
+        if (st.targetPresent) {
+            if (st.sourceAvailable && fileContentEquals(kQlaunchTargetNsp, src)) {
+                st.installed = true;
+                st.upToDate = true;
+            } else if (pathIsFile(kQlFlagPath)) {
+                st.installed = true;
+                st.upToDate = false;
+            }
+#ifdef DESKNX_QLAUNCH
+            else {
+                // This process was started from the override itself; even if the
+                // SD marker was lost, it is still our active HOME menu.
+                st.installed = true;
+                st.upToDate = false;
+            }
+#endif
+        }
+        st.hblReady = pathIsFile(std::string(kQlHblDir) + "/main") && pathIsFile(std::string(kQlHblDir) + "/main.npdm") &&
+                      pathIsFile(std::string(kQlFontsDir) + "/Inter-Regular.ttf") && pathIsFile(kHbmenuPath);
+        return st;
+    }
+
+    bool installHomeMenu(std::string &error) override {
+        const bool ru = language_ == "ru";
+        error.clear();
+        std::string src;
+        if (!findQlaunchSource(src)) {
+            error = pickMsg(ru, "Не найден desknx_qlaunch.nsp в sdmc:/switch/de/ (скопируйте его на SD-карту).",
+                            "desknx_qlaunch.nsp was not found in sdmc:/switch/de/ (copy it to the SD card).");
+            LOG_WARN("qlaunch: install failed source missing");
+            return false;
+        }
+        if (!validateNspHeaderFile(src)) {
+            error = pickMsg(ru, "Файл desknx_qlaunch.nsp повреждён или не является NSP.",
+                            "desknx_qlaunch.nsp is invalid or not an NSP.");
+            LOG_ERROR("qlaunch: install source invalid %s", src.c_str());
+            return false;
+        }
+        if (!ensureQlDataDirs()) {
+            error = pickMsg(ru, "Не удалось создать папку sdmc:/switch/DeskNX/qlaunch.",
+                            "Could not create sdmc:/switch/DeskNX/qlaunch.");
+            return false;
+        }
+        if (!prepareQlFonts(ru, error)) return false;
+        if (!prepareQlHblAssets(ru, error)) return false;
+        if (!prepareQlHbmenuLoader(ru, error)) return false;
+        removeQlPhotoViewerOverride();
+
+        const bool flagPresent = pathIsFile(kQlFlagPath);
+        const bool targetPresent = pathIsFile(kQlaunchTargetNsp);
+        if (targetPresent && !flagPresent && !fileContentEquals(kQlaunchTargetNsp, src)) {
+            if (pathIsDirectory(kQlaunchBackupDir) || pathIsFile(kQlaunchBackupDir)) {
+                error = pickMsg(ru, "Найдена другая замена HOME-меню; удалите папку atmosphere/contents/0100000000001000 или её .desknx-backup вручную.",
+                                "Another HOME menu override was found; remove atmosphere/contents/0100000000001000 or its .desknx-backup manually.");
+                LOG_WARN("qlaunch: foreign override and backup both present");
+                return false;
+            }
+            if (rename(kQlaunchTargetDir, kQlaunchBackupDir) != 0) {
+                error = pickMsg(ru, "Не удалось сохранить прежнюю замену HOME-меню в .desknx-backup.",
+                                "Could not move the previous HOME menu override to .desknx-backup.");
+                return false;
+            }
+            LOG_INFO("qlaunch: previous HOME override saved as %s", kQlaunchBackupDir);
+        }
+        if (!ensureDirTree(kQlaunchTargetDir)) {
+            error = pickMsg(ru, "Не удалось создать папку atmosphere/contents/0100000000001000.",
+                            "Could not create atmosphere/contents/0100000000001000.");
+            return false;
+        }
+        uint64_t copied = 0;
+        if (!copyFileAtomic(src, std::string(kQlaunchTargetNsp) + ".tmp", kQlaunchTargetNsp, &copied) ||
+            !fileContentEquals(kQlaunchTargetNsp, src)) {
+            error = pickMsg(ru, "Не удалось записать exefs.nsp HOME-меню на SD-карту.",
+                            "Could not write the HOME menu exefs.nsp to the SD card.");
+            LOG_ERROR("qlaunch: install copy failed or verification mismatch");
+            return false;
+        }
+        if (!writeTextAtomic(kQlFlagPath, "DeskNX qlaunch\n")) {
+            remove(kQlaunchTargetNsp);
+            error = pickMsg(ru, "Не удалось записать маркер установки HOME-меню.",
+                            "Could not write the HOME menu install marker.");
+            return false;
+        }
+        LOG_INFO("qlaunch: install ok src=%s bytes=%llu", src.c_str(), static_cast<unsigned long long>(copied));
+        return true;
+    }
+
+    bool restoreHomeMenu(std::string &error) override {
+        const bool ru = language_ == "ru";
+        error.clear();
+        const bool flagPresent = pathIsFile(kQlFlagPath);
+        std::string src;
+        const bool srcOk = findQlaunchSource(src);
+        const bool targetPresent = pathIsFile(kQlaunchTargetNsp);
+        const bool matchesSrc = srcOk && targetPresent && fileContentEquals(kQlaunchTargetNsp, src);
+        bool hostRunning = false;
+#ifdef DESKNX_QLAUNCH
+        hostRunning = true; // we are executing from the qlaunch override
+#endif
+        if (!flagPresent && !matchesSrc && !(hostRunning && targetPresent)) {
+            error = pickMsg(ru, "DeskNX не установлен как HOME-меню.",
+                            "DeskNX is not installed as the HOME menu.");
+            return false;
+        }
+        if (targetPresent) remove(kQlaunchTargetNsp);
+        if (pathIsDirectory(kQlaunchBackupDir)) {
+            removeDirTree(kQlaunchTargetDir);
+            if (rename(kQlaunchBackupDir, kQlaunchTargetDir) != 0) {
+                error = pickMsg(ru, "Не удалось вернуть прежнюю замену HOME-меню из .desknx-backup.",
+                                "Could not restore the previous HOME menu override from .desknx-backup.");
+                return false;
+            }
+            LOG_INFO("qlaunch: previous HOME override restored from backup");
+        } else {
+            remove((std::string(kQlaunchTargetNsp) + ".tmp").c_str());
+            rmdir(kQlaunchTargetDir);
+        }
+        remove(kQlFlagPath);
+        removeQlPhotoViewerOverride();
+        removeQlRequestFiles();
+        LOG_INFO("qlaunch: restore ok");
+        return true;
+    }
+
+    bool isHomeMenuHost() const override {
+#ifdef DESKNX_QLAUNCH
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    std::string suspendedHomeAppId() const override {
+#ifdef DESKNX_QLAUNCH
+        if (qlAppActive_ && qlAppTitleId_ != 0 && qlForeground_ && !qlAppletActive_) {
+            return "game:" + hexTitleId(qlAppTitleId_);
+        }
+#endif
+        return "";
+    }
+
+    bool requestSleep() override {
+#ifdef DESKNX_QLAUNCH
+        LOG_INFO("qlaunch: requestSleep begin");
+        const Result rc = appletStartSleepSequence(true);
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "qlaunch: requestSleep", rc);
+        if (R_SUCCEEDED(rc)) qlSleeping_ = true;
+        return R_SUCCEEDED(rc);
+#else
+        return false;
+#endif
+    }
+
+#ifdef DESKNX_QLAUNCH
+    void menuHostPoll() override {
+        for (int i = 0; i < 32; ++i) {
+            u32 msg = 0;
+            const Result rc = appletGetMessage(&msg);
+            if (R_FAILED(rc)) break;
+            qlHandleAppletMessage(msg);
+        }
+        for (int i = 0; i < 16; ++i) {
+            if (!qlHandleGeneralChannel()) break;
+        }
+        for (int i = 0; i < 8; ++i) {
+            AppletApplication req {};
+            if (R_FAILED(appletPopLaunchRequestedApplication(&req))) break;
+            u64 tid = 0;
+            appletApplicationGetApplicationId(&req, &tid);
+            appletApplicationClose(&req);
+            if (!tid) continue;
+            qlPendingLaunch_ = true;
+            qlPendingLaunchTitle_ = tid;
+            qlPendingLaunchUid_ = {};
+            if (accOk_) {
+                AccountUid cand {};
+                if (R_SUCCEEDED(accountGetPreselectedUser(&cand)) && accountUidIsValid(&cand))
+                    qlPendingLaunchUid_ = cand;
+                else if (R_SUCCEEDED(accountGetLastOpenedUser(&cand)) && accountUidIsValid(&cand))
+                    qlPendingLaunchUid_ = cand;
+            }
+            LOG_INFO("qlaunch: launch requested title=%s", hexTitleId(tid).c_str());
+            if (qlAppletActive_) qlRequestAppletExit("launch-request");
+        }
+        qlFinishAppletHolderIfDone();
+        if (qlPendingLaunch_ && !qlAppletActive_) {
+            const uint64_t tid = qlPendingLaunchTitle_;
+            const AccountUid uid = qlPendingLaunchUid_;
+            qlPendingLaunch_ = false;
+            qlPendingLaunchTitle_ = 0;
+            std::string err;
+            if (!qlLaunchApplication(tid, uid, err)) LOG_WARN("qlaunch: requested launch failed: %s", err.c_str());
+        }
+        qlCheckAppFinishedInPump();
+        // Safety net: if AM dropped a foreground request (e.g. right at boot or
+        // after a race with a closing applet), ask again once per second instead
+        // of staying on a black screen forever.
+        if (!qlForeground_ && !qlSleeping_ && !qlAppletActive_ && !qlAppActive_) {
+            const u64 now = armGetSystemTick();
+            const u64 freq = armGetSystemTickFreq();
+            const u64 interval = freq ? freq : 19200000ull;
+            if (qlFgRequestTick_ == 0 || now - qlFgRequestTick_ >= interval) {
+                qlFgRequestTick_ = now;
+                const Result frc = appletRequestToGetForeground();
+                if (R_FAILED(frc)) logWriteResult(LogLevel::Warn, "qlaunch: foreground retry", frc);
+            }
+        }
+    }
+
+    bool menuHostShouldRender() const override { return qlForeground_ && !qlAppletActive_ && !qlSleeping_; }
+
+    void menuHostWaitBackground() override {
+        Waiter waiters[5] {};
+        s32 n = 0;
+        if (Event *ev = appletGetMessageEvent()) {
+            if (eventActive(ev)) waiters[n++] = waiterForEvent(ev);
+        }
+        if (qlGeneralEventOk_ && eventActive(&qlGeneralEvent_)) waiters[n++] = waiterForEvent(&qlGeneralEvent_);
+        if (qlAppletActive_ && eventActive(&qlApplet_.StateChangedEvent))
+            waiters[n++] = waiterForEvent(&qlApplet_.StateChangedEvent);
+        if (qlAppActive_ && appletApplicationActive(&qlApp_) && eventActive(&qlApp_.StateChangedEvent))
+            waiters[n++] = waiterForEvent(&qlApp_.StateChangedEvent);
+        if (n <= 0) {
+            svcSleepThread(100'000'000ULL);
+            return;
+        }
+        s32 idx = -1;
+        const Result rc = waitObjects(&idx, waiters, n, 250'000'000ULL);
+        if (R_FAILED(rc) && R_VALUE(rc) != KERNELRESULT(TimedOut)) svcSleepThread(20'000'000ULL);
+    }
+#endif
+
 private:
     const char *tr(const char *ruText, const char *enText) const { return language_ == "ru" ? ruText : enText; }
 
+    bool ensureQlDataDirs() {
+        return ensureDirTree(kQlDataDir) && ensureDirTree(kQlRomfsDir) && ensureDirTree(kQlFontsDir) &&
+               ensureDirTree(kQlHblDir);
+    }
+
+#ifdef DESKNX_QLAUNCH
+    void qlInitHost() {
+        removeQlRequestFiles();
+        removeQlPhotoViewerOverride();
+        qlGeneralEvent_ = {};
+        const Result ge = appletGetPopFromGeneralChannelEvent(&qlGeneralEvent_);
+        qlGeneralEventOk_ = R_SUCCEEDED(ge);
+        if (!qlGeneralEventOk_)
+            logWriteResult(LogLevel::Warn, "qlaunch: general channel event unavailable", ge);
+        qlForeground_ = false;
+        qlFirstForeground_ = false;
+        qlSleeping_ = false;
+        qlAppActive_ = false;
+        qlAppTitleId_ = 0;
+        qlAppSuspended_ = false;
+        qlAppletActive_ = false;
+        qlAppletExitRequested_ = false;
+        qlPendingLaunch_ = false;
+        qlLifecyclePending_ = 0;
+        qlFgRequestTick_ = armGetSystemTick();
+        const Result frc = appletRequestToGetForeground();
+        logWriteResult(R_FAILED(frc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: initial foreground request", frc);
+        LOG_INFO("qlaunch: host ready (Home menu host)");
+    }
+
+    void qlShutdownHost() {
+        if (qlAppletActive_) {
+            if (appletHolderActive(&qlApplet_)) appletHolderClose(&qlApplet_);
+            qlApplet_ = {};
+            qlAppletActive_ = false;
+            qlAppletExitRequested_ = false;
+        }
+        removeQlRequestFiles();
+        removeQlPhotoViewerOverride();
+        if (qlAppActive_ && appletApplicationActive(&qlApp_)) {
+            appletApplicationTerminate(&qlApp_);
+            appletApplicationClose(&qlApp_);
+            qlApp_ = {};
+            qlAppActive_ = false;
+        }
+        if (qlGeneralEventOk_) {
+            eventClose(&qlGeneralEvent_);
+            qlGeneralEventOk_ = false;
+        }
+    }
+
+    void qlSetForeground(bool fg) {
+        if (qlForeground_ == fg) return;
+        qlForeground_ = fg;
+        if (fg) {
+            LOG_INFO("qlaunch: foreground");
+            if (qlFirstForeground_) qlLifecyclePending_ |= LifecycleFocusGained;
+            qlFirstForeground_ = true;
+            qlFgRequestTick_ = armGetSystemTick();
+            if (qlAppActive_ && !qlAppletActive_) qlAppSuspended_ = true;
+        } else {
+            LOG_INFO("qlaunch: background");
+            qlLifecyclePending_ |= LifecycleFocusLost;
+        }
+    }
+
+    void qlRequestForeground(const char *reason) {
+        if (qlForeground_) return;
+        qlFgRequestTick_ = armGetSystemTick();
+        const Result rc = appletRequestToGetForeground();
+        char code[24];
+        std::snprintf(code, sizeof(code), "0x%X", rc);
+        if (R_FAILED(rc)) LOG_WARN("qlaunch: request foreground source=%s rc=%s", reason, code);
+        else LOG_INFO("qlaunch: request foreground source=%s ok", reason);
+    }
+
+    void qlStopApplication() {
+        if (qlAppActive_ && appletApplicationActive(&qlApp_)) {
+            LOG_INFO("qlaunch: stopping app title=%s", hexTitleId(qlAppTitleId_).c_str());
+            const Result reqRc = appletApplicationRequestExit(&qlApp_);
+            logWriteResult(R_FAILED(reqRc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: app request exit", reqRc);
+            bool finished = R_SUCCEEDED(eventWait(&qlApp_.StateChangedEvent, 3'000'000'000ULL));
+            if (!finished) {
+                const Result termRc = appletApplicationTerminate(&qlApp_);
+                logWriteResult(R_FAILED(termRc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: app terminate", termRc);
+                finished = R_SUCCEEDED(eventWait(&qlApp_.StateChangedEvent, 2'000'000'000ULL));
+            }
+            if (finished && appletApplicationCheckFinished(&qlApp_)) appletApplicationJoin(&qlApp_);
+            else LOG_WARN("qlaunch: app did not confirm exit; closing accessor");
+            if (appletApplicationActive(&qlApp_)) appletApplicationClose(&qlApp_);
+        }
+        qlApp_ = {};
+        qlAppActive_ = false;
+        qlAppTitleId_ = 0;
+        qlAppSuspended_ = false;
+    }
+
+    bool qlEnsureSaveData(uint64_t titleId, const AccountUid &uid, bool &acceptsUser) {
+        acceptsUser = true;
+        if (!nsOk_) return true;
+        std::unique_ptr<NsApplicationControlData> ctl(new (std::nothrow) NsApplicationControlData());
+        if (!ctl) {
+            LOG_WARN("qlaunch: out of memory for control data during app launch");
+            return false;
+        }
+        std::memset(ctl.get(), 0, sizeof(NsApplicationControlData));
+        u64 actual = 0;
+        const Result rc = fetchControlData(titleId, ctl.get(), actual);
+        if (R_FAILED(rc) || actual < sizeof(NacpStruct)) {
+            LOG_WARN("qlaunch: control data unavailable for save precreation title=%s",
+                     hexTitleId(titleId).c_str());
+            return false;
+        }
+        const NacpStruct &nacp = ctl->nacp;
+        acceptsUser = nacp.startup_user_account != 0;
+        const uint64_t owner = nacp.save_data_owner_id ? nacp.save_data_owner_id : titleId;
+        auto ensureSave = [&](uint64_t appId, uint64_t ownerId, const AccountUid &userId, FsSaveDataType type,
+                              FsSaveDataSpaceId spaceId, uint64_t size, uint64_t journal) -> bool {
+            if (size == 0) return true;
+            FsSaveDataAttribute attr {};
+            attr.application_id = appId;
+            attr.uid = userId;
+            attr.system_save_data_id = 0;
+            attr.save_data_type = static_cast<u8>(type);
+            attr.save_data_rank = FsSaveDataRank_Primary;
+            attr.save_data_index = 0;
+            FsFileSystem fs {};
+            Result grc = fsOpenSaveDataFileSystem(&fs, spaceId, &attr);
+            if (R_SUCCEEDED(grc)) {
+                fsFsClose(&fs);
+                return true;
+            }
+            FsSaveDataCreationInfo cri {};
+            cri.save_data_size = static_cast<s64>(size);
+            cri.journal_size = static_cast<s64>(journal);
+            cri.available_size = 0x4000;
+            cri.owner_id = ownerId;
+            cri.flags = 0;
+            cri.save_data_space_id = static_cast<u8>(spaceId);
+            FsSaveDataMetaInfo meta {};
+            meta.size = (type == FsSaveDataType_Bcat) ? 0 : 0x40060;
+            meta.type = (type == FsSaveDataType_Bcat) ? FsSaveDataMetaType_None : FsSaveDataMetaType_Thumbnail;
+            grc = fsCreateSaveDataFileSystem(&attr, &cri, &meta);
+            if (R_FAILED(grc)) {
+                logWriteResult(LogLevel::Warn, "qlaunch: create save data", grc);
+                return false;
+            }
+            return true;
+        };
+        const AccountUid empty {};
+        bool ok = true;
+        ok &= ensureSave(titleId, owner, uid, FsSaveDataType_Account, FsSaveDataSpaceId_User,
+                         nacp.user_account_save_data_size, nacp.user_account_save_data_journal_size);
+        ok &= ensureSave(titleId, owner, empty, FsSaveDataType_Device, FsSaveDataSpaceId_User,
+                         nacp.device_save_data_size, nacp.device_save_data_journal_size);
+        ok &= ensureSave(titleId, owner, empty, FsSaveDataType_Temporary, FsSaveDataSpaceId_Temporary,
+                         nacp.temporary_storage_size, 0);
+        ok &= ensureSave(titleId, owner, empty, FsSaveDataType_Cache, FsSaveDataSpaceId_User, nacp.cache_storage_size,
+                         nacp.cache_storage_journal_size);
+        if (nacp.bcat_delivery_cache_storage_size) {
+            ok &= ensureSave(titleId, 0x010000000000000CULL, empty, FsSaveDataType_Bcat, FsSaveDataSpaceId_User,
+                             nacp.bcat_delivery_cache_storage_size, 0x200000);
+        }
+        return ok;
+    }
+
+    bool qlLaunchApplication(uint64_t titleId, const AccountUid &uidIn, std::string &error) {
+        error.clear();
+        AccountUid uid = uidIn;
+        if (!accountUidIsValid(&uid) && accOk_) {
+            AccountUid cand {};
+            if (R_SUCCEEDED(accountGetPreselectedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
+            else if (R_SUCCEEDED(accountGetLastOpenedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
+        }
+        if (qlAppActive_ && appletApplicationActive(&qlApp_) && qlAppTitleId_ == titleId) {
+            appletUnlockForeground();
+            const Result rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
+            if (R_FAILED(rc)) {
+                char code[24];
+                std::snprintf(code, sizeof(code), "0x%X", rc);
+                error = std::string(tr("Не удалось возобновить игру (", "Could not resume the game (")) + code + ").";
+                LOG_WARN("qlaunch: resume app failed rc=%s", code);
+                return false;
+            }
+            qlAppSuspended_ = false;
+            LOG_INFO("qlaunch: app resumed title=%s", hexTitleId(titleId).c_str());
+            qlSetForeground(false);
+            return true;
+        }
+        if (qlAppActive_) qlStopApplication();
+
+        LOG_INFO("qlaunch: launch app title=%s uid=%s", hexTitleId(titleId).c_str(),
+                 accountUidIsValid(&uid) ? hexAccountUid(uid).c_str() : "none");
+        bool acceptsUser = true;
+        const bool savesOk = qlEnsureSaveData(titleId, uid, acceptsUser);
+        if (!savesOk) LOG_WARN("qlaunch: save data precreation incomplete title=%s", hexTitleId(titleId).c_str());
+        if (nsOk_) {
+            const Result touchRc = nsTouchApplication(titleId);
+            if (R_FAILED(touchRc)) logWriteResult(LogLevel::Warn, "qlaunch: nsTouchApplication", touchRc);
+        }
+        qlApp_ = {};
+        qlAppTitleId_ = titleId;
+        qlAppSuspended_ = false;
+        Result rc = appletCreateApplication(&qlApp_, titleId);
+        if (R_FAILED(rc)) {
+            char code[24];
+            std::snprintf(code, sizeof(code), "0x%X", rc);
+            error = std::string(tr("Система не смогла создать процесс игры (", "The system could not create the game process (")) +
+                    code + ").";
+            qlApp_ = {};
+            qlAppTitleId_ = 0;
+            LOG_WARN("qlaunch: create app failed rc=%s", code);
+            return false;
+        }
+        if (acceptsUser && accountUidIsValid(&uid)) {
+            struct PreselectedUserArgument {
+                u32 magic;
+                u8 isSelected;
+                u8 padding[3];
+                AccountUid uid;
+                u8 unused[0x70];
+            } userArg {};
+            static_assert(sizeof(userArg) == 0x88);
+            userArg.magic = 0xC79497CA;
+            userArg.isSelected = 1;
+            userArg.uid = uid;
+            AppletStorage storage {};
+            Result prc = appletCreateStorage(&storage, sizeof(userArg));
+            if (R_SUCCEEDED(prc)) {
+                prc = appletStorageWrite(&storage, 0, &userArg, sizeof(userArg));
+                if (R_SUCCEEDED(prc)) {
+                    prc = appletApplicationPushLaunchParameter(&qlApp_,
+                                                               AppletLaunchParameterKind_PreselectedUser, &storage);
+                } else {
+                    appletStorageClose(&storage);
+                }
+            }
+            if (R_FAILED(prc))
+                logWriteResult(LogLevel::Warn, "qlaunch: preselected user parameter (non-fatal)", prc);
+        }
+        appletUnlockForeground();
+        rc = appletApplicationStart(&qlApp_);
+        if (R_FAILED(rc)) {
+            char code[24];
+            std::snprintf(code, sizeof(code), "0x%X", rc);
+            error = std::string(tr("Система не смогла запустить игру (", "The system could not start the game (")) + code + ").";
+            LOG_WARN("qlaunch: app start failed rc=%s", code);
+            if (appletApplicationActive(&qlApp_)) appletApplicationClose(&qlApp_);
+            qlApp_ = {};
+            qlAppTitleId_ = 0;
+            return false;
+        }
+        rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
+        if (R_FAILED(rc)) {
+            char code[24];
+            std::snprintf(code, sizeof(code), "0x%X", rc);
+            error = std::string(tr("Игра запущена, но система не передала ей экран (", "The game started but the system did not give it the screen (")) +
+                    code + ").";
+            LOG_WARN("qlaunch: request app foreground failed rc=%s", code);
+            appletApplicationTerminate(&qlApp_);
+            (void)eventWait(&qlApp_.StateChangedEvent, 1'500'000'000ULL);
+            if (appletApplicationActive(&qlApp_)) appletApplicationClose(&qlApp_);
+            qlApp_ = {};
+            qlAppTitleId_ = 0;
+            return false;
+        }
+        qlAppActive_ = true;
+        qlAppSuspended_ = false;
+        LOG_INFO("qlaunch: app started title=%s uid=%s", hexTitleId(titleId).c_str(),
+                 accountUidIsValid(&uid) ? hexAccountUid(uid).c_str() : "none");
+        qlSetForeground(false);
+        return true;
+    }
+
+    void qlRequestAppletExit(const char *reason) {
+        if (!qlAppletActive_ || qlAppletExitRequested_) return;
+        qlAppletExitRequested_ = true;
+        LOG_INFO("qlaunch: applet exit request reason=%s", reason);
+        const Result rc = appletHolderRequestExitOrTerminate(&qlApplet_, 500'000'000ULL);
+        logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: applet exit request", rc);
+    }
+
+    void qlStartSleep(const char *why) {
+        if (qlSleeping_) return;
+        qlSleeping_ = true;
+        LOG_INFO("qlaunch: sleep sequence source=%s", why);
+        const Result rc = appletStartSleepSequence(true);
+        logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: StartSleepSequence", rc);
+        if (R_FAILED(rc)) qlSleeping_ = false;
+    }
+
+    void qlHandleHomeRequest(const char *source) {
+        LOG_INFO("qlaunch: home request source=%s", source);
+        if (qlSleeping_) {
+            qlSleeping_ = false;
+            qlLifecyclePending_ |= LifecycleFocusGained;
+            if (!qlForeground_) qlRequestForeground(source);
+            return;
+        }
+        if (qlAppletActive_) {
+            qlRequestAppletExit(source);
+            return;
+        }
+        if (!qlForeground_) qlRequestForeground(source);
+    }
+
+    void qlHandleAppletMessage(uint32_t msg) {
+        appletProcessMessage(msg); // updates libnx focus/operation/performance caches; ExitRequest return ignored
+        switch (msg) {
+        case 1: // ChangeIntoForeground
+            qlSetForeground(true);
+            break;
+        case 2: // ChangeIntoBackground
+            qlSetForeground(false);
+            break;
+        case 20: // HOME / menu request
+            qlHandleHomeRequest("applet-message");
+            break;
+        case 22:
+        case 27:
+        case 28:
+        case 29:
+        case 32:
+            qlStartSleep("applet-message");
+            break;
+        case 26: // wake/resume after sleep
+            if (qlSleeping_) {
+                qlSleeping_ = false;
+                qlLifecyclePending_ |= LifecycleFocusGained;
+                LOG_INFO("qlaunch: wake");
+                if (!qlForeground_) qlRequestForeground("wake");
+            }
+            break;
+        case 4:
+            LOG_WARN("qlaunch: ignored applet ExitRequest");
+            break;
+        default:
+            break;
+        }
+    }
+
+    bool qlHandleGeneralChannel() {
+        AppletStorage st {};
+        if (R_FAILED(appletPopFromGeneralChannel(&st))) return false;
+        struct Header {
+            u32 magic;
+            u32 version;
+            u32 msg;
+            u32 reserved;
+        } hdr {};
+        s64 sz = 0;
+        appletStorageGetSize(&st, &sz);
+        if (sz >= static_cast<s64>(sizeof(hdr))) appletStorageRead(&st, 0, &hdr, sizeof(hdr));
+        appletStorageClose(&st);
+        if (hdr.magic != 0x534D4153u) return true;
+        LOG_INFO("qlaunch: general channel msg=%u", hdr.msg);
+        switch (hdr.msg) {
+        case 2: // RequestToHome
+            qlHandleHomeRequest("general-home");
+            break;
+        case 3: // RequestToSleep
+            qlStartSleep("general-channel");
+            break;
+        case 5: { // RequestToShutdown
+            LOG_INFO("qlaunch: shutdown requested via general channel");
+            const Result rc = appletStartShutdownSequence();
+            logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: StartShutdownSequence", rc);
+            break;
+        }
+        case 6: { // RequestToReboot
+            LOG_INFO("qlaunch: reboot requested via general channel");
+            const Result rc = appletStartRebootSequence();
+            logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: StartRebootSequence", rc);
+            break;
+        }
+        default:
+            break;
+        }
+        return true;
+    }
+
+    void qlFinishAppletHolderIfDone() {
+        if (!qlAppletActive_) return;
+        if (!appletHolderCheckFinished(&qlApplet_)) return;
+        appletHolderJoin(&qlApplet_);
+        appletHolderClose(&qlApplet_);
+        qlApplet_ = {};
+        qlAppletActive_ = false;
+        const bool exitReq = qlAppletExitRequested_;
+        qlAppletExitRequested_ = false;
+        removeQlRequestFiles();
+        removeQlPhotoViewerOverride();
+        LOG_INFO("qlaunch: applet finished path=%s exitRequested=%d", qlAppletPath_.c_str(), exitReq ? 1 : 0);
+        qlAppletPath_.clear();
+        if (!qlForeground_ && !qlPendingLaunch_) qlRequestForeground("applet-finished");
+    }
+
+    void qlCheckAppFinishedInPump() {
+        if (!qlAppActive_ || !appletApplicationActive(&qlApp_)) return;
+        if (!appletApplicationCheckFinished(&qlApp_)) return;
+        appletApplicationJoin(&qlApp_);
+        appletApplicationClose(&qlApp_);
+        qlApp_ = {};
+        qlAppActive_ = false;
+        const uint64_t finishedId = qlAppTitleId_;
+        qlAppTitleId_ = 0;
+        qlAppSuspended_ = false;
+        LOG_INFO("qlaunch: app finished title=%s", hexTitleId(finishedId).c_str());
+        if (!qlAppletActive_) qlRequestForeground("app-finished");
+    }
+#endif
+
+    std::string resourceRoot_ = "romfs:/";
+#ifdef DESKNX_QLAUNCH
+    AppletApplication qlApp_ {};
+    bool qlAppActive_ = false;
+    uint64_t qlAppTitleId_ = 0;
+    bool qlAppSuspended_ = false;
+    AppletHolder qlApplet_ {};
+    bool qlAppletActive_ = false;
+    bool qlAppletExitRequested_ = false;
+    std::string qlAppletPath_;
+    Event qlGeneralEvent_ {};
+    bool qlGeneralEventOk_ = false;
+    bool qlForeground_ = false;
+    bool qlFirstForeground_ = false;
+    u64 qlFgRequestTick_ = 0;
+    bool qlSleeping_ = false;
+    uint32_t qlLifecyclePending_ = 0;
+    bool qlPendingLaunch_ = false;
+    uint64_t qlPendingLaunchTitle_ = 0;
+    AccountUid qlPendingLaunchUid_ {};
+#endif
     bool romfsOk_ = false;
     bool setsysOk_ = false;
     bool setOk_ = false;
@@ -2900,5 +4172,50 @@ private:
 };
 
 } // namespace
+
+bool desknxQlaunchLoaderHandoff() {
+#ifndef DESKNX_QLAUNCH
+    u64 myPid = 0;
+    svcGetProcessId(&myPid, CUR_PROCESS_HANDLE);
+    std::string pidText;
+    if (readSmallText(kQlChainPidPath, pidText) && !pidText.empty()) {
+        char *end = nullptr;
+        const unsigned long long recorded = std::strtoull(pidText.c_str(), &end, 10);
+        if (end && *end == '\0' && recorded == static_cast<unsigned long long>(myPid)) {
+            remove(kQlChainPidPath);
+            remove(kQlNextPath);
+            LOG_INFO("qlaunch: homebrew finished; loader returns to HOME menu");
+            svcExitProcess();
+            return true;
+        }
+    }
+    std::string next;
+    if (readSmallText(kQlNextPath, next)) {
+        struct stat st {};
+        const bool validPath = isValidHomebrewPath(next) && next != kHbmenuPath && next.find("..") == std::string::npos;
+        if (validPath && stat(next.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+            if (writeTextAtomic(kQlChainPidPath, std::to_string(myPid) + "\n")) {
+                const std::string args = "\"" + next + "\"";
+                const Result rc = envSetNextLoad(next.c_str(), args.c_str());
+                if (R_SUCCEEDED(rc)) {
+                    remove(kQlNextPath);
+                    LOG_INFO("qlaunch: loader chain-loading %s", next.c_str());
+                    return true;
+                }
+                logWriteResult(LogLevel::Warn, "qlaunch: loader envSetNextLoad failed", rc);
+                remove(kQlChainPidPath);
+            }
+        } else {
+            LOG_WARN("qlaunch: loader request invalid (%s)", next.c_str());
+        }
+        remove(kQlNextPath);
+        remove(kQlChainPidPath);
+        LOG_WARN("qlaunch: loader exits after failed request");
+        svcExitProcess();
+        return true;
+    }
+#endif
+    return false;
+}
 
 std::unique_ptr<Platform> createPlatform() { return std::unique_ptr<Platform>(new SwitchPlatform()); }

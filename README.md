@@ -200,6 +200,44 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.1** adds the optional **HOME-menu (qlaunch) replacement package**:
+  - **DeskNX as the HOME menu:** Tools → **Меню и лаунчер / Menus & launcher**
+    now also installs, updates and removes the Atmosphère ExeFS override
+    `atmosphere/contents/0100000000001000/exefs.nsp` from
+    `sdmc:/switch/de/desknx_qlaunch.nsp` (built by `make -f Makefile.qlaunch`).
+    Installation also copies the bundled fonts and a patched hbloader helper to
+    `sdmc:/switch/DeskNX/qlaunch/` and makes DeskNX `sdmc:/hbmenu.nro` (previous
+    file kept once as `hbmenu.nro.bak`). A foreign HOME-menu override is moved to
+    `0100000000001000.desknx-backup` and restored when DeskNX is removed. Changes
+    apply after a reboot.
+  - **Return to the system launcher:** while DeskNX runs as the HOME menu, the
+    Power menu, the menu setup screen and Settings → About offer **«Вернуться в
+    системный лаунчер» / “Return to system launcher”**. It disables DeskNX from
+    HOME-menu autostart (removes our override / restores the backup) and reboots
+    into the system launcher; settings, files and `hbmenu.nro` stay on the SD
+    card. The NRO-mode Power menu keeps Reboot / Shutdown / Exit and no fake
+    sleep row.
+  - **Games and Homebrew in the HOME menu:** games are started, resumed and
+    terminated via `IApplicationCreator` with save-data precreation and a
+    preselected console profile; HOME, sleep/wake, shutdown and reboot requests
+    are handled through applet/SAMS messages (sleep appears only in host mode).
+    Homebrew launches through Atmosphère's hbloader served temporarily as the
+    PhotoViewer applet (a loose-file override written only for the launch and
+    removed afterwards); DeskNX itself acts as the `hbmenu.nro` chain-loader via
+    `qlaunch_next.txt` + `qlaunch_chain.pid`, so the real Album is preserved.
+    Homebrew runs in **applet mode** (no full-RAM application mode yet) — stated
+    honestly in the UI.
+  - **Risks and recovery:** the confirmation warns about CFW/ban risk and says
+    how to recover: with the console off, delete
+    `atmosphere/contents/0100000000001000` (and
+    `atmosphere/contents/010000000000100D/exefs` if a Homebrew launch was
+    interrupted), or use the return button inside DeskNX.
+  - **Tests/build:** host `homespec` covers install/update/remove, default
+    Cancel protection, platform errors, host-mode Sleep/no-Exit and the
+    return-to-system-launcher flow (autostart disabled + reboot requested);
+    `selftest` covers PFS0 parsing and the NPDM applet patch
+    (`source/qlaunch_assets.h`, also checked against the console `hbl.nsp`);
+    CI builds and uploads `desknx_qlaunch.nsp` alongside `desknx.nro`.
 - **1.8.0** is the first platform-quality step of Stage 2 and adds the
   "DeskNX as the menu" integration:
   - **Homebrew Menu (hbmenu) integration:** Tools now has a sixth card
@@ -380,13 +418,14 @@ controls, atomic config persistence, and honest error/unavailable states.
   is refused in the current mode, a toast explains it.
 - **Dock and Tools menu (L3 or dock “Tools”).** The bottom dock has four tabs:
   Desktop, Library, Desktops and Tools (Settings lives only in the top bar).
-  Tools contains six cards: Power (reboot, shutdown, exit; sleep is
-  intentionally omitted because an NRO cannot hold it — use the Power button),
-  Arrange / Edit, Add Widgets, Quick Settings (theme, wallpaper, animations,
-  Reduced Motion, desktop manager, full Settings), Runtime Diagnostics and
-  **Меню Homebrew / Homebrew Menu** (install/update DeskNX as
-  `sdmc:/hbmenu.nro` or restore `hbmenu.nro.bak`; see “Replacing the Homebrew
-  Menu” below).
+  Tools contains six cards: Power (Reboot, Shutdown, Exit; as the HOME-menu host
+  it instead offers Sleep, Reboot, Shutdown and «Вернуться в системный
+  лаунчер» — sleep is omitted in NRO mode because an NRO cannot hold it, use
+  the Power button), Arrange / Edit, Add Widgets, Quick Settings (theme,
+  wallpaper, animations, Reduced Motion, desktop manager, full Settings),
+  Runtime Diagnostics and **Меню и лаунчер / Menus & launcher** (install/update
+  DeskNX as `sdmc:/hbmenu.nro` or as the HOME-menu `qlaunch` override, and
+  restore the previous ones; see below).
 - **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
   Motion, Desktop manager entry and a shortcut to full Settings; every change
   applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
@@ -492,12 +531,14 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 
 ### GitHub Actions (recommended)
 
-Every push to `main` builds `desknx.nro` in the `devkitpro/devkita64:latest`
-container and uploads `desknx.nro` + `desknx.nacp` as the `desknx-nro`
-artifact (`Build NRO` workflow). Download it with:
+Every push to `main` builds `desknx.nro` and `desknx_qlaunch.nsp` in the
+`devkitpro/devkita64:latest` container and uploads `desknx.nro` + `desknx.nacp`
+as the `desknx-nro` artifact and `desknx_qlaunch.nsp` as the
+`desknx-qlaunch-nsp` artifact (`Build NRO` workflow). Download them with:
 
 ```sh
 gh run download -n desknx-nro
+gh run download -n desknx-qlaunch-nsp
 ```
 
 The workflow installs `switch-curl` from devkitPro pacman for SteamGridDB
@@ -510,13 +551,20 @@ Requirements: [devkitPro](https://devkitpro.org/wiki/Getting_Started) with
 and `DEVKITPRO` pointing to the installation.
 
 ```sh
-make -j"$(nproc)"
+make -j"$(nproc)"              # desknx.nro (Homebrew launcher / hbmenu)
+make -f Makefile.qlaunch -j"$(nproc)"  # desknx_qlaunch.nsp (HOME-menu package)
 ```
 
-The build produces `desknx.nro` in the project root. `NROFLAGS` in the
+The first build produces `desknx.nro` in the project root. `NROFLAGS` in the
 Makefile embeds `desknx.nacp`, the RomFS fonts (`romfs/`) and the application
 icon (`assets/icon.jpg`); without these flags `elf2nro` would emit a bare
 executable without fonts or metadata.
+
+The second build compiles the same UI as a libnx `SystemApplet` (`-DDESKNX_QLAUNCH`,
+`source/qlaunch/qlaunch_main.cpp`) with `source/qlaunch/desknx_qlaunch.json` as
+NPDM and packs NSO + NPDM into `desknx_qlaunch.nsp` via the devkitPro
+`elf2nso` / `npdmtool` / `build_pfs0` rules. The NSP has no embedded RomFS: the
+installer copies the fonts to `sdmc:/switch/DeskNX/qlaunch/romfs/fonts/`.
 
 > On Windows + MSYS2, GNU make dislikes spaces in the project path. If the
 > checkout path contains spaces, map a drive letter first
@@ -554,24 +602,73 @@ place of hbmenu:
 
 1. Copy `desknx.nro` to `sdmc:/switch/de/desknx.nro` and start DeskNX from
    hbmenu as usual.
-2. Open **Tools → Меню Homebrew / Homebrew Menu**, choose **Install DeskNX as
-   hbmenu** and confirm. The current `sdmc:/hbmenu.nro` is copied once to
+2. Open **Tools → Меню и лаунчер / Menus & launcher**, choose **Install DeskNX
+   as hbmenu** and confirm. The current `sdmc:/hbmenu.nro` is copied once to
    `sdmc:/hbmenu.nro.bak` (never overwritten by later updates); DeskNX then
    writes itself atomically to `sdmc:/hbmenu.nro`.
 3. From now on, hold **R** while starting any installed game (title override)
    to open DeskNX as the Homebrew Menu with full access.
 4. To update, copy the new NRO to `sdmc:/switch/de/desknx.nro` and open Tools →
-   Homebrew Menu — the screen offers **Update the hbmenu copy**. **Restore
+   Меню и лаунчер — the screen offers **Update the hbmenu copy**. **Restore
    previous hbmenu** copies `hbmenu.nro.bak` back to `hbmenu.nro`; DeskNX
    itself stays in `switch/de/`.
 
-**Honest platform limit:** this replaces the *Homebrew Menu* (`hbmenu`), not
-Nintendo's system HOME menu (`qlaunch`). Replacing the HOME menu requires a
-custom system application installed under `atmosphere/contents/0100000000001000`
-with its own launch/suspend daemon, which is outside what a libnx `.nro` can
-do; DeskNX does not pretend otherwise. Sleep, screenshots, the system HOME
-overlay and system applets stay in HOS, and after launching a game DeskNX exits
-exactly like hbmenu.
+The plain NRO can only replace the *Homebrew Menu*: it runs as a regular
+homebrew/app process and cannot hold the system HOME-menu (qlaunch) session by
+itself. Replacing qlaunch is done by the separate optional package below.
+
+### Replacing the system HOME menu (qlaunch)
+
+DeskNX can also run as the system HOME menu through Atmosphère's ExeFS override
+for `0100000000001000` (`qlaunch`). This is a separate package; the NRO plays the
+role of the Homebrew launcher (`hbmenu.nro`) while the NSP is the HOME menu.
+
+1. Copy both `desknx.nro` and `desknx_qlaunch.nsp` to `sdmc:/switch/de/`.
+2. Open DeskNX (from hbmenu or as hbmenu), go to **Tools → Меню и лаунчер** and
+   choose **Install DeskNX as the HOME menu**. Read the warning and confirm
+   (Cancel is focused by default).
+   - `desknx_qlaunch.nsp` is copied to
+     `sdmc:/atmosphere/contents/0100000000001000/exefs.nsp`; an existing foreign
+     override folder is moved to `0100000000001000.desknx-backup` first.
+   - `sdmc:/switch/DeskNX/qlaunch/romfs/fonts/` receives the bundled fonts;
+     `sdmc:/switch/DeskNX/qlaunch/hbl-applet/` receives Atmosphère's hbloader
+     extracted from `sdmc:/atmosphere/hbl.nsp` and patched for the applet pool.
+   - `sdmc:/hbmenu.nro` becomes a copy of DeskNX (previous file kept once as
+     `hbmenu.nro.bak`), used as the chain-loader for Homebrew.
+3. Reboot the console. DeskNX now starts as the HOME menu: the desktop and
+   library work as usual, games launch and resume in the background, HOME
+   returns to DeskNX, and Sleep / Reboot / Shutdown are available in Power.
+4. Homebrew NROs selected in the library launch through Atmosphère hbloader,
+   which is served temporarily as the PhotoViewer applet while Homebrew runs;
+   the override files under `atmosphere/contents/010000000000100D/exefs/` are
+   removed when the applet exits, so the system Album is not replaced. Homebrew
+   runs in **applet mode** (no full-RAM application mode yet).
+5. To update, copy the new `desknx.nro` and `desknx_qlaunch.nsp` to
+   `sdmc:/switch/de/`, open **Tools → Меню и лаунчер**, choose **Update the
+   DeskNX HOME menu** and reboot.
+6. **Return to the system launcher:** while running as the HOME menu, Power →
+   **«Вернуться в системный лаунчер» / “Return to system launcher”** (also on
+   the menu setup screen and Settings → About) disables DeskNX from qlaunch
+   autostart — it removes our `exefs.nsp` and restores the previous HOME-menu
+   override from `.desknx-backup` if present — and reboots into the system
+   launcher. Settings, files and `hbmenu.nro` stay on the SD card, so DeskNX
+   remains reachable as hbmenu.
+
+**Recovery with the console off:** remove or rename
+`sdmc:/atmosphere/contents/0100000000001000` (the `.desknx-backup` folder, if
+any, can be renamed back to `0100000000001000`). If a Homebrew launch was
+interrupted and the Album opens hbloader, delete
+`sdmc:/atmosphere/contents/010000000000100D/exefs` (and the now-empty
+`010000000000100D` folder). Nothing else on the SD card is required for the
+system launcher to boot.
+
+**Honest limits and risks:** this is an Atmosphère override, not a Nintendo
+signed HOME menu. Playing online with a modified HOME menu carries CFW/ban
+risk. Homebrew runs in applet mode; system applets such as Album, controllers
+and keyboard remain Nintendo's own applets. The HOME-menu host was verified by
+host tests and the Switch build; real-console smoke testing (game
+launch/resume, Homebrew chain-load, sleep/wake, return to system launcher) is
+still required on the user's console.
 
 Runtime paths and notes:
 
@@ -616,14 +713,17 @@ rejection/sanitisation, WCAG contrast for every theme/accent, image dimension
 limits, SteamGridDB JSON fixtures (Unicode escapes, malformed, oversized,
 caps), layout invariants, host config atomic backup, cache categories/clear,
 library/config caps, Switch cache codec round-trips and malformed/unsafe
-lines, NRO scanner fixtures/depth limit, diagnostics report and boot-guard
+lines, NRO scanner fixtures/depth limit, qlaunch PFS0/NPDM patch contracts,
+diagnostics report and boot-guard
 safe mode. Scenarios cover onboarding + game-first first run, rich desktop,
 edit/move, launch states, library filters/search/drawer/actions,
 settings/language/theme/UI-scale, confirmation dialogs, desktop manager,
 theme review (Win98, SOCOMA, macOS, PSP, Switch, Vita), top-bar shortcuts,
 profile picker/launch UID propagation, title-override notice,
-Tools/Quick Settings/Add Widgets/Power/Diagnostics/Homebrew Menu,
-hbmenu install/restore/cancel/error (`menuspec`), resume/dock input safety
+Tools/Quick Settings/Add Widgets/Power/Diagnostics/Menus & launcher,
+hbmenu install/restore/cancel/error (`menuspec`), HOME-menu
+install/update/remove/error, host-mode Sleep/return-to-system-launcher
+(`homespec`), resume/dock input safety
 (`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
 focus, touch drag/swipe, cross-desktop drag (touch + controller), wallpapers
 (album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
@@ -636,8 +736,11 @@ the device smoke-test checklist.
   (`main.cpp`, `platform_switch.cpp`, `app*.cpp`, `render_*.cpp`,
   `profiles_ui.cpp`, `sgdb_ui.cpp`, `steamgriddb_client.cpp`, etc.)
 - `source/theme.*` — themes, wallpapers, palettes and chrome style flags
-- `source/resource_limits.h` — bounded library/config budgets shared by app, sanitizer and tests
-- `source/switch_cache_codec.h` — pure Switch cache TSV codecs (contract-tested on host)
+- `source/resource_limits.h` - bounded library/config budgets shared by app, sanitizer and tests
+- `source/switch_cache_codec.h` - pure Switch cache TSV codecs (contract-tested on host)
+- `source/qlaunch_assets.h` - pure PFS0/NSP parser and hbloader NPDM applet patch (contract-tested on host)
+- `source/qlaunch/qlaunch_main.cpp`, `source/qlaunch/desknx_qlaunch.json` - libnx SystemApplet entry point and NPDM for the optional HOME-menu package
+- `Makefile.qlaunch` - builds `desknx_qlaunch.nsp` (NSO + NPDM packed with `build_pfs0`)
 - `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
   (4 columns), details drawer, settings panels; draw and hit-test code read the
   same values instead of duplicating coordinates
@@ -679,18 +782,23 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.0) are exercised by the host harness/CI and
+  newer releases (up to 1.8.1) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
-  shutdown during a request, cache clear, safe mode and onboarding).
+  shutdown during a request, cache clear, safe mode, onboarding, and the new
+  HOME-menu host: game launch/resume, Homebrew chain-load, sleep/wake and
+  return to system launcher).
 - Themes are honest adaptations, not 1:1 UI clones: Win98 is an intentional
   98/XP-style hybrid with requested rounded title plates, SOCOMA is an
   Apple-dark styling, macOS/PSP Wave/Switch/Vita use DeskNX's own 6×3 grid
   rather than the original OS/console layouts (see `docs/THEMES.md`).
-- DeskNX can replace the Homebrew Menu (`hbmenu.nro`) via title override, not
-  the system HOME menu (`qlaunch`): true qlaunch replacement needs a separate
-  custom system application/daemon and is not attempted by this NRO. After a
-  game is launched, DeskNX exits to HOS exactly like hbmenu.
+- The `.nro` build can replace only the Homebrew Menu (`hbmenu.nro`) via title
+  override; after launching a game it exits to HOS like hbmenu. Replacing the
+  system HOME menu (`qlaunch`) is done by the optional `desknx_qlaunch.nsp`
+  package installed as an Atmosphère ExeFS override (with explicit recovery
+  and CFW/ban-risk warnings). Inside that host mode Homebrew still runs in
+  applet mode (hbloader served as the PhotoViewer applet), and the host is
+  pending real-console smoke testing.
 - In title-override (Application) mode retail HOS does not let a launcher
   choose the account; profile selection only takes effect in Album applet mode
   (HOS 11.0+, SAMS `0x20`) or on environments that accept the debug

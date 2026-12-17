@@ -1,7 +1,11 @@
 build/
+build_qlaunch/
 hostbuild/
 *.nro
 *.nacp
+*.nsp
+*.nso
+*.npdm
 *.elf
 *.map
 *.log

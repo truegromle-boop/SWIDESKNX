@@ -459,5 +459,12 @@ void drawIcon(Canvas &c, Icon icon, float cx, float cy, float size, RGBA color) 
             return d;
         });
         break;
+    case Icon::Moon:
+        emit([](P p) {
+            float d = sdCircle(p, -0.08f, 0.04f, 0.72f);
+            float cut = sdCircle(p, 0.36f, -0.30f, 0.62f);
+            return opSub(d, cut);
+        });
+        break;
     }
 }

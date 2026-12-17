@@ -1284,9 +1284,18 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         tr("Сбросить", "Reset"), true,
                         tr("Сбросить тему, акцент, обои и анимации. Раскладка, избранное и файлы не затрагиваются.",
                            "Reset theme, accent, wallpapers and animations. Layout, favourites and files are kept.")});
-        rows.push_back({SettingRow::Action, tr("Выход из DeskNX", "Exit DeskNX"), tr("Выйти", "Exit"), true,
-                        tr("Сохранить настройки и закрыть DeskNX, вернувшись в hbmenu или систему.",
-                           "Save settings and close DeskNX, returning to hbmenu or the system.")});
+        if (platform_.isHomeMenuHost()) {
+            rows.push_back({SettingRow::Danger, tr("Вернуться в системный лаунчер", "Return to system launcher"),
+                            tr("Перезагрузить", "Reboot"), true,
+                            tr("Отключить DeskNX из автозапуска HOME-меню и перезагрузиться в системный лаунчер. "
+                               "Настройки и файлы DeskNX останутся на SD-карте.",
+                               "Disable DeskNX from HOME-menu autostart and reboot into the system launcher. DeskNX "
+                               "settings and files stay on the SD card.")});
+        } else {
+            rows.push_back({SettingRow::Action, tr("Выход из DeskNX", "Exit DeskNX"), tr("Выйти", "Exit"), true,
+                            tr("Сохранить настройки и закрыть DeskNX, вернувшись в hbmenu или систему.",
+                               "Save settings and close DeskNX, returning to hbmenu or the system.")});
+        }
     }
     return rows;
 }
@@ -1615,6 +1624,10 @@ void App::activateSetting() {
         if (row == 3) {
             requestResetAppearance();
         } else if (row == 4) {
+            if (platform_.isHomeMenuHost()) {
+                requestReturnToSystemLauncher(Overlay::None);
+                return;
+            }
             saveConfig();
             flushConfigSave();
             quitRequested_ = true;
@@ -2382,6 +2395,72 @@ void App::performConfirm() {
                                   : sanitizeUtf8(err, 140, true),
                       2);
         }
+        return;
+    }
+    if (act == ConfirmAction::InstallHomeMenu) {
+        const Overlay ret = confirm_.returnTo;
+        std::string err;
+        const bool ok = platform_.installHomeMenu(err);
+        refreshMenuState();
+        overlay_ = ret;
+        dirty_ = true;
+        if (ok) {
+            LOG_INFO("app: HOME menu installed; reboot required");
+            showToast(tr("DeskNX установлен как HOME-меню — перезагрузите консоль",
+                         "DeskNX installed as the HOME menu — reboot the console"),
+                      1);
+        } else {
+            LOG_WARN("app: HOME menu install failed: %s", err.c_str());
+            showToast(err.empty() ? std::string(tr("Не удалось установить HOME-меню", "Could not install the HOME menu"))
+                                  : sanitizeUtf8(err, 140, true),
+                      2);
+        }
+        return;
+    }
+    if (act == ConfirmAction::RestoreHomeMenu) {
+        const Overlay ret = confirm_.returnTo;
+        std::string err;
+        const bool ok = platform_.restoreHomeMenu(err);
+        refreshMenuState();
+        overlay_ = ret;
+        dirty_ = true;
+        if (ok) {
+            LOG_INFO("app: HOME menu removed; reboot required");
+            showToast(tr("DeskNX удалён из HOME-меню — после перезагрузки будет системный лаунчер",
+                         "DeskNX removed from the HOME menu — reboot to get the system launcher"),
+                      1);
+        } else {
+            LOG_WARN("app: HOME menu remove failed: %s", err.c_str());
+            showToast(err.empty() ? std::string(tr("Не удалось удалить HOME-меню", "Could not remove the HOME menu"))
+                                  : sanitizeUtf8(err, 140, true),
+                      2);
+        }
+        return;
+    }
+    if (act == ConfirmAction::ReturnToSystemLauncher) {
+        const Overlay ret = confirm_.returnTo;
+        std::string err;
+        const bool ok = platform_.restoreHomeMenu(err);
+        refreshMenuState();
+        overlay_ = ret;
+        dirty_ = true;
+        if (!ok) {
+            LOG_WARN("app: return to system launcher failed: %s", err.c_str());
+            showToast(err.empty() ? std::string(tr("Не удалось отключить автозапуск HOME-меню",
+                                                   "Could not disable HOME-menu autostart"))
+                                  : sanitizeUtf8(err, 140, true),
+                      2);
+            return;
+        }
+        saveConfig();
+        flushConfigSave();
+        LOG_INFO("app: HOME-menu autostart disabled; returning to system launcher");
+        const bool rebooting = platform_.requestReboot();
+        showToast(rebooting ? tr("Автозапуск DeskNX отключён — перезагрузка в системный лаунчер",
+                                 "DeskNX autostart disabled — rebooting to the system launcher")
+                            : tr("Автозапуск DeskNX отключён — перезагрузите консоль вручную",
+                                 "DeskNX autostart disabled — reboot the console manually"),
+                  1);
         return;
     }
     if (act == ConfirmAction::DeleteDesktop) {

@@ -73,6 +73,12 @@ public:
     HomebrewMenuState queryHomebrewMenuState() override;
     bool installHomebrewMenu(std::string &error) override;
     bool restoreHomebrewMenu(std::string &error) override;
+    HomeMenuState queryHomeMenuState() override;
+    bool installHomeMenu(std::string &error) override;
+    bool restoreHomeMenu(std::string &error) override;
+    bool isHomeMenuHost() const override { return homeMenuHostMode; }
+    bool exitRequested() const override { return homebrewExitArmed; }
+    std::string suspendedHomeAppId() const override { return suspendedHomeApp; }
     std::vector<ConsoleProfile> listProfiles() override;
     std::string defaultProfileUid() override;
     bool profileSelectionApplies() const override { return profileApplies_; }
@@ -80,6 +86,7 @@ public:
     bool openControllersMenu() override;
     bool requestReboot() override;
     bool requestShutdown() override;
+    bool requestSleep() override;
 
     bool isSimulated() const override { return true; }
     void logLine(const std::string &line) override;
@@ -109,6 +116,22 @@ public:
     bool hbmenuInstallFails = false;
     int hbmenuInstallCalls = 0;
     int hbmenuRestoreCalls = 0;
+    // Simulated HOME-menu (qlaunch) state and host mode.
+    bool homeMenuSupported = true;
+    bool homeMenuTargetPresent = false;
+    bool homeMenuSourceAvailable = true;
+    bool homeMenuInstalled = false;
+    bool homeMenuUpToDate = false;
+    bool homeMenuHblReady = true;
+    bool homeMenuInstallFails = false;
+    bool homeMenuRestoreFails = false;
+    int homeMenuInstallCalls = 0;
+    int homeMenuRestoreCalls = 0;
+    bool homeMenuHostMode = false;
+    bool homebrewExitArmed = false; // NRO loader chain-load armed after Homebrew launch
+    std::string suspendedHomeApp;
+    int sleepCalls = 0;
+    bool sleepSucceeds = true;
 
 private:
     std::string cfgPath(const char *file) const;

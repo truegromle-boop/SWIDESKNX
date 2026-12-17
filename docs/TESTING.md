@@ -79,6 +79,10 @@ controller carry, mid-slide, short swipe ignored), `deletespec` (game uninstall
 and homebrew file deletion via library context menu/confirm), `menuspec` (шестая
 карточка Tools → экран «DeskNX как меню»: отмена по умолчанию в диалоге,
 установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы),
+`homespec` (установка/обновление/удаление HOME-меню `desknx_qlaunch.nsp` через
+строки 2–3, отмена по умолчанию, ошибка обновления, а в host-режиме — кнопка
+«Вернуться в системный лаунчер» в экране меню и Power-меню: отключение
+автозапуска, запрос перезагрузки, сон и отсутствие строки Exit),
 `lifecycle` (события focus/dock/perf: удержанная A не запускает игру после
 возврата, системная информация обновляется, ввод снова работает), `stress`
 (600 игр + 300 Homebrew: лимиты 512/256 и итог 774 элемента в отчёте),
@@ -92,7 +96,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.0)
+## 2. Чек-лист проверки на консоли (1.8.1)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -154,16 +158,48 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     консоли (`nsDeleteApplicationCompletely`, проверить исчезновение из HOME),
     Homebrew-файл исчезает с SD-карты; карточки на столах и запись библиотеки
     удаляются; ошибки показывают код консоли.
-13. **DeskNX как меню (hbmenu):** Tools → «Меню Homebrew»: экран показывает
-    состояние `hbmenu.nro`, источник и резервную копию; «Установить DeskNX как
-    hbmenu» → диалог с «Отменой» по умолчанию (A на «Отмене» ничего не меняет,
-    Right + A — устанавливает). В логе `menu: backup created` (если прежний
-    hbmenu отличался от DeskNX), `menu: install ok`; удержание R при запуске
-    игры открывает DeskNX (title override). «Восстановить прежний hbmenu»
-    возвращает `hbmenu.nro` из `hbmenu.nro.bak` (`menu: restore ok`), сам
-    DeskNX остаётся в `switch/de/desknx.nro`. На экране явно указано, что
-    системное HOME-меню (qlaunch) не заменяется.
-14. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+13. **DeskNX как меню (hbmenu):** Tools → «Меню и лаунчер»: экран показывает
+    состояние `hbmenu.nro`, HOME-меню, оба источника и резервные копии;
+    «Установить DeskNX как hbmenu» → диалог с «Отменой» по умолчанию (A на
+    «Отмене» ничего не меняет, Right + A — устанавливает). В логе
+    `menu: backup created` (если прежний hbmenu отличался от DeskNX),
+    `menu: install ok`; удержание R при запуске игры открывает DeskNX (title
+    override). «Восстановить прежний hbmenu» возвращает `hbmenu.nro` из
+    `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
+    `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
+    системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1):** скопировать `desknx.nro` и
+    `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Tools → «Меню и лаунчер» →
+    «Установить DeskNX как HOME-меню» → проверка предупреждения (риск CFW/бан,
+    восстановление) → Right + A. В логе `qlaunch: hbl-applet prepared`,
+    `qlaunch: hbmenu backup created` (при необходимости), `qlaunch: install ok`.
+    Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
+    в логе `qlaunch: start version=1.8.1 ... (HOME menu host)`,
+    `qlaunch: host ready (Home menu host)`, `qlaunch: foreground`.
+    Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`),
+    возврат по HOME (`qlaunch: request foreground`, `qlaunch: foreground`,
+    `app: lifecycle resumed`, удержанная A не запускает плитку), повторный
+    запуск той же игры (resume, `qlaunch: app resumed`), запуск другой игры
+    (остановка прежней), выход игры в HOME, запуск Homebrew (в логе
+    `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
+    `qlaunch: homebrew finished; loader returns to HOME menu`,
+    `qlaunch: applet finished`; файлы
+    `atmosphere/contents/010000000000100D/exefs/` должны исчезнуть после
+    выхода, системный Album должен открываться как обычно), Home по время
+    Homebrew, сон/пробуждение (Power → «Сон консоли», лог
+    `qlaunch: sleep sequence`), Power → «Перезагрузка/Выключение».
+    **Возврат в системный лаунчер:** Power → «Вернуться в системный лаунчер»
+    (или та же строка в «Меню и лаунчер» / Settings → About) → диалог с
+    «Отменой» по умолчанию → Right + A: в логе `qlaunch: restore ok`,
+    `app: HOME-menu autostart disabled; returning to system launcher`,
+    консоль перезагружается в системный лаунчер; папка
+    `atmosphere/contents/0100000000001000` удалена (или восстановлена из
+    `.desknx-backup`), `hbmenu.nro` и настройки DeskNX на месте.
+    **Аварийное восстановление:** при выключенной консоли удалить
+    `sdmc:/atmosphere/contents/0100000000001000` (при необходимости вернуть
+    `.desknx-backup` → `0100000000001000`) и, если Album открывает hbloader,
+    удалить `sdmc:/atmosphere/contents/010000000000100D/exefs`.
+15. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
@@ -176,10 +212,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.0 log start`, `main: start version=1.8.0
-  build=...`, `platform: firmware=`, `platform: sixaxis`,
-  `platform: lifecycle baseline`, `app: lifecycle resumed`,
-  `app: lifecycle mode=`, `menu: state`, `menu: install ok`, `menu: restore ok`,
+- Полезные маркеры: `=== DeskNX 1.8.1 log start`, `main: start version=1.8.1
+  build=...`, `qlaunch: start version=1.8.1`, `qlaunch: host ready`,
+  `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,
+  `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
+  `qlaunch: applet finished`, `qlaunch: install ok`, `qlaunch: restore ok`,
+  `platform: firmware=`, `platform: sixaxis`, `platform: lifecycle baseline`,
+  `app: lifecycle resumed`, `app: lifecycle mode=`, `menu: state`,
+  `menu: install ok`, `menu: restore ok`,
   `scan: library cap reached`, `sgdb: http`, `platform: cache trimmed`,
   `deleteApplication:`, `deleteHomebrew:`,
   `app: boot healthy marker written`,

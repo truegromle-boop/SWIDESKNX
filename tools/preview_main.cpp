@@ -9,6 +9,7 @@
 #include "../source/cache_policy.h"
 #include "../source/resource_limits.h"
 #include "../source/switch_cache_codec.h"
+#include "../source/qlaunch_assets.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
@@ -517,6 +518,103 @@ static void scnSelfTest() {
         std::vector<desknx::nro_scan::File> deepFiles;
         const auto deepReport = desknx::nro_scan::Collect(deepRoot, deepFiles);
         check(!deepReport.complete && deepFiles.empty(), "scanner.depth_limit_truncates");
+    }
+
+    // --- qlaunch package assets: PFS0 parsing + hbloader NPDM patch -----------------------------
+    {
+        using namespace desknx::qlaunch;
+        auto put32 = [](std::vector<uint8_t> &b, size_t off, uint32_t v) { std::memcpy(b.data() + off, &v, 4); };
+        auto get32 = [](const std::vector<uint8_t> &b, size_t off) {
+            uint32_t v = 0;
+            std::memcpy(&v, b.data() + off, 4);
+            return v;
+        };
+        auto mkNpdm = [&](bool applet) {
+            std::vector<uint8_t> b(0x400, 0);
+            put32(b, 0, 0x4154454Du); // META
+            put32(b, 0x70, 0x80);     // ACI0 offset
+            put32(b, 0x74, 0x80);     // ACI0 size
+            put32(b, 0x78, 0x140);    // ACID offset
+            put32(b, 0x7C, 0x260);    // ACID size
+            put32(b, 0x80, 0x30494341u);       // "ACI0"
+            put32(b, 0x140 + 0x200, 0x44494341u); // "ACID"
+            const uint32_t cap = ((applet ? 2u : 1u) << 14) | 0x1FFFu;
+            put32(b, 0x80 + 0x30, 0x40);
+            put32(b, 0x80 + 0x34, 8);
+            put32(b, 0x80 + 0x40, cap);
+            put32(b, 0x80 + 0x44, 0x1234u);
+            put32(b, 0x140 + 0x230, 0x40);
+            put32(b, 0x140 + 0x234, 8);
+            put32(b, 0x140 + 0x40, cap);
+            put32(b, 0x140 + 0x44, 0x1234u);
+            put32(b, 0x140 + 0x20C, 0x01u); // Production flag, pool partition 0
+            return b;
+        };
+        auto mkPfs = [](const std::vector<std::pair<std::string, std::string>> &files) {
+            const uint32_t count = static_cast<uint32_t>(files.size());
+            std::string strTab;
+            std::vector<uint32_t> nameOff;
+            for (const auto &f : files) {
+                nameOff.push_back(static_cast<uint32_t>(strTab.size()));
+                strTab += f.first;
+                strTab.push_back('\0');
+            }
+            std::string buf(0x10, '\0');
+            std::memcpy(&buf[0], "PFS0", 4);
+            auto w32 = [&](size_t off, uint32_t v) { std::memcpy(&buf[off], &v, 4); };
+            auto w64 = [&](size_t off, uint64_t v) { std::memcpy(&buf[off], &v, 8); };
+            w32(4, count);
+            w32(8, static_cast<uint32_t>(strTab.size()));
+            uint64_t dataOff = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                const size_t e = 0x10 + static_cast<size_t>(i) * 0x18;
+                buf.append(0x18, '\0');
+                w64(e, dataOff);
+                w64(e + 8, files[i].second.size());
+                w32(e + 16, nameOff[i]);
+                dataOff += files[i].second.size();
+            }
+            buf += strTab;
+            for (const auto &f : files) buf += f.second;
+            return buf;
+        };
+
+        std::vector<uint8_t> npdm = mkNpdm(false);
+        check(patchNpdmApplicationType(npdm, true) && get32(npdm, 0x80 + 0x40) == 0x9FFFu &&
+                  get32(npdm, 0x140 + 0x40) == 0x9FFFu && get32(npdm, 0x140 + 0x20C) == 0x05u,
+              "qlaunch.npdm_patch_applet");
+        check(patchNpdmApplicationType(npdm, false) && get32(npdm, 0x80 + 0x40) == 0x5FFFu &&
+                  get32(npdm, 0x140 + 0x20C) == 0x01u,
+              "qlaunch.npdm_patch_application_restores_pool");
+        std::vector<uint8_t> badNpdm = npdm;
+        badNpdm[0] = 0;
+        check(!patchNpdmApplicationType(badNpdm, true) && !patchNpdmApplicationType(badNpdm, false),
+              "qlaunch.npdm_rejects_bad_magic");
+
+        const std::string mainData = std::string("NSO0") + std::string(60, 'A');
+        std::vector<uint8_t> hblNpdm = mkNpdm(true);
+        const std::string npdmData(reinterpret_cast<const char *>(hblNpdm.data()), hblNpdm.size());
+        const std::string nsp = mkPfs({{"main", mainData}, {"main.npdm", npdmData}});
+        std::vector<PfsFile> parsed;
+        check(parsePfs0(nsp, parsed) && parsed.size() == 2 && parsed[0].name == "main" &&
+                  parsed[0].size == mainData.size() && parsed[1].name == "main.npdm" &&
+                  nsp.compare(parsed[1].offset, parsed[1].size, npdmData) == 0,
+              "qlaunch.pfs0_parses_files");
+        check(!parsePfs0(nsp.substr(0, nsp.size() - 7), parsed) && !parsePfs0("PFS0broken", parsed) &&
+                  !parsePfs0("NOPE" + nsp.substr(4), parsed),
+              "qlaunch.pfs0_rejects_truncated_and_bad_magic");
+        std::vector<uint8_t> appNpdm = mkNpdm(false);
+        const std::string appNpdmData(reinterpret_cast<const char *>(appNpdm.data()), appNpdm.size());
+        const std::string hblNsp = mkPfs({{"main", mainData}, {"main.npdm", appNpdmData}});
+        std::string outMain, outNpdm, err;
+        const bool prepOk = prepareHblApplet(hblNsp, outMain, outNpdm, err);
+        std::vector<uint8_t> outNpdmBytes(outNpdm.begin(), outNpdm.end());
+        check(prepOk && outMain == mainData && outNpdmBytes.size() == appNpdm.size() &&
+                  get32(outNpdmBytes, 0x80 + 0x40) == 0x9FFFu && get32(outNpdmBytes, 0x140 + 0x20C) == 0x05u &&
+                  err.empty(),
+              "qlaunch.prepare_hbl_applet_patches_npdm");
+        check(!prepareHblApplet(mkPfs({{"main", mainData}}), outMain, outNpdm, err) && !err.empty(),
+              "qlaunch.prepare_hbl_requires_npdm");
     }
 
     // --- Boot guard / safe mode -----------------------------------------------------------------
@@ -1882,6 +1980,180 @@ static void scnMenuSpec() {
     check(cancelProtected && installed && restored && errorKeptState, "menuspec.hbmenu_install_restore_and_cancel");
 }
 
+static void scnHomeSpec() {
+    // --- Non-host: install / update / remove the HOME-menu package ----------------
+    {
+        Session s("homespec", kRichRu);
+        s.boot();
+        s.press(Btn::Tools);
+        s.settle(10, 0.02f);
+        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        s.shot("home_00_setup_initial");
+
+        // Row 2 (HOME install): default confirm focus is Cancel, so A must not install.
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("home_01_confirm_install");
+        s.press(Btn::Confirm); // Cancel
+        s.settle(8, 0.02f);
+        const bool cancelProtected = !s.plat.homeMenuInstalled && s.plat.homeMenuInstallCalls == 0;
+
+        // Accept install: A, Right (to confirm), A.
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        s.shot("home_02_installed");
+        const bool installed = s.plat.homeMenuInstalled && s.plat.homeMenuUpToDate &&
+                               s.plat.homeMenuInstallCalls == 1 && s.plat.homeMenuTargetPresent;
+
+        // Reopen the screen after a newer source appears: row 2 becomes Update.
+        // The error path keeps the installed state and shows an error toast.
+        s.press(Btn::Back);
+        s.settle(6, 0.02f);
+        s.plat.homeMenuUpToDate = false;
+        s.plat.homeMenuInstallFails = true;
+        s.press(Btn::Tools);
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.shot("home_03_update_error");
+        const bool errorKeptState =
+            s.plat.homeMenuInstalled && !s.plat.homeMenuUpToDate && s.plat.homeMenuInstallCalls == 2;
+        s.plat.homeMenuInstallFails = false;
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        const bool updated = s.plat.homeMenuInstalled && s.plat.homeMenuUpToDate && s.plat.homeMenuInstallCalls == 3;
+
+        // Row 3 (remove): Cancel protects, confirm removes.
+        s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("home_04_remove_focus");
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Confirm); // Cancel
+        s.settle(6, 0.02f);
+        const bool removeProtected = s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0;
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.shot("home_05_removed");
+        const bool removed = !s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 1;
+        s.press(Btn::Back);
+        s.settle(6, 0.02f);
+        std::printf("[homespec] cancel=%d installed=%d err_kept=%d updated=%d remove_cancel=%d removed=%d\n",
+                    cancelProtected ? 1 : 0, installed ? 1 : 0, errorKeptState ? 1 : 0, updated ? 1 : 0,
+                    removeProtected ? 1 : 0, removed ? 1 : 0);
+        check(cancelProtected && installed && errorKeptState && updated && removeProtected && removed,
+              "homespec.install_update_remove_and_cancel");
+    }
+
+    // --- Host mode: return button disables autostart; sleep + no Exit row ---------
+    {
+        Session s("homespec_host", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.homeMenuInstalled = true;
+        s.plat.homeMenuUpToDate = true;
+        s.plat.homeMenuTargetPresent = true;
+        s.boot();
+
+        // Tools -> card 5: host menu setup shows "Return to system launcher" row 3.
+        s.press(Btn::Tools);
+        s.settle(10, 0.02f);
+        for (int i = 0; i < 5; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("home_06_setup_host_return_focus");
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("home_07_confirm_return");
+        s.press(Btn::Confirm); // Cancel is default: nothing changes, no reboot
+        s.settle(8, 0.02f);
+        const bool returnProtected =
+            s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0 && s.plat.launchLog.empty();
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        s.shot("home_08_returned_to_system");
+        bool rebootAfterReturn = false;
+        for (const auto &l : s.plat.launchLog) rebootAfterReturn = rebootAfterReturn || (l == "requestReboot");
+        const bool returned = !s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 1 &&
+                              rebootAfterReturn && !s.app.quitRequested();
+        s.press(Btn::Back); // close overlay if still open
+        s.settle(6, 0.02f);
+
+        // Reset simulated install state and test the host Power menu.
+        s.plat.homeMenuInstalled = true;
+        s.plat.homeMenuUpToDate = true;
+        s.plat.homeMenuTargetPresent = true;
+        s.plat.homeMenuRestoreCalls = 0;
+        s.plat.launchLog.clear();
+        s.press(Btn::Tools);
+        s.settle(10, 0.02f);
+        s.press(Btn::Confirm); // card 0: Power
+        s.settle(12, 0.02f);
+        s.shot("home_09_power_host");
+        s.press(Btn::Confirm); // row 0: Sleep
+        s.settle(10, 0.02f);
+        const bool slept = s.plat.sleepCalls == 1 && !s.app.quitRequested();
+
+        s.press(Btn::Tools);
+        s.settle(8, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        for (int i = 0; i < 3; ++i) {
+            s.press(Btn::Down);
+            s.settle(2, 0.02f);
+        }
+        s.shot("home_10_power_return_focus");
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.press(Btn::Confirm); // Cancel
+        s.settle(8, 0.02f);
+        const bool powerReturnProtected =
+            s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0 && !s.app.quitRequested();
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        s.shot("home_11_power_returned");
+        bool rebootAfterPower = false;
+        for (const auto &l : s.plat.launchLog) rebootAfterPower = rebootAfterPower || (l == "requestReboot");
+        const bool powerReturned = !s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 1 &&
+                                   rebootAfterPower && !s.app.quitRequested();
+        std::printf("[homespec] host_ret_protected=%d returned=%d slept=%d power_protected=%d power_returned=%d\n",
+                    returnProtected ? 1 : 0, returned ? 1 : 0, slept ? 1 : 0, powerReturnProtected ? 1 : 0,
+                    powerReturned ? 1 : 0);
+        check(returnProtected && returned && slept && powerReturnProtected && powerReturned,
+              "homespec.host_return_disables_autostart_and_power_rows");
+    }
+}
+
 static void scnLifecycle() {
     Session s("lifecycle", kRichRu);
     s.boot();
@@ -2056,6 +2328,7 @@ int main(int argc, char **argv) {
     if (want("dndspec")) scnDndSpec();
     if (want("deletespec")) scnDeleteSpec();
     if (want("menuspec")) scnMenuSpec();
+if (want("homespec")) scnHomeSpec();
     if (want("lifecycle")) scnLifecycle();
     if (want("stress")) scnStress();
     if (want("parallax")) scnParallax();

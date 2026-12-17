@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.0)
+# DeskNX — архитектура (v1.8.1)
 
-Документ описывает фактическое устройство проекта после релиза 1.8.0 и честно
+Документ описывает фактическое устройство проекта после релиза 1.8.1 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -208,22 +208,57 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   через `nsDeleteApplicationCompletely`, homebrew — `remove()` по валидному
   пути `sdmc:/switch/*.nro`; конфиг/карточки очищаются, кэши обложки/иконки и
   запись game-cache удаляются best-effort. Ошибки показываются тостом с кодом.
-- **DeskNX как меню (1.8.0):** шестая карточка Tools открывает
-  `Overlay::MenuSetup` (`drawMenuSetupOverlay`): экран показывает состояние
-  `sdmc:/hbmenu.nro` (DeskNX актуален / есть обновление / другой файл / нет
-  файла), источник (`sdmc:/switch/de/desknx.nro`, запасной
-  `sdmc:/switch/desknx.nro`), наличие `hbmenu.nro.bak` и две строки действий —
-  установить/обновить DeskNX в `hbmenu.nro` или восстановить `hbmenu.nro.bak`
-  (обе через подтверждение с «Отменой» по умолчанию). `SwitchPlatform`
-  реализует `queryHomebrewMenuState` (FNV-1a 64-бит по файлам + определение
-  DeskNX по NACP-заголовку `DeskNX`), `installHomebrewMenu` (однократная
-  резервная копия прежнего не-DeskNX `hbmenu.nro` в `hbmenu.nro.bak.tmp` →
-  `hbmenu.nro.bak`, затем потоковая копия 64 КиБ в `hbmenu.nro.tmp` + fsync +
-  rename) и `restoreHomebrewMenu` (копия `.bak` → `hbmenu.nro`). Логи:
-  `menu: state ...`, `menu: backup created`, `menu: install ok`, `menu: restore ok`,
-  `menu: install failed`/`restore failed`. Честное ограничение: заменяется меню
-  Homebrew (title override по удержанию R), а не системное HOME-меню (`qlaunch`),
-  которое требует отдельного системного приложения/демона и NRO недоступно.
+- **DeskNX как меню (1.8.0–1.8.1):** шестая карточка Tools («Меню и лаунчер»)
+  открывает `Overlay::MenuSetup` (`drawMenuSetupOverlay`): экран показывает
+  состояние `sdmc:/hbmenu.nro` и
+  `atmosphere/contents/0100000000001000/exefs.nsp` (DeskNX актуален / есть
+  обновление / другой файл / файла нет), источники
+  `sdmc:/switch/de/desknx.nro` и `sdmc:/switch/de/desknx_qlaunch.nsp`, наличие
+  `hbmenu.nro.bak`/`.desknx-backup` и пять строк действий:
+  установить/обновить hbmenu, восстановить hbmenu, установить/обновить
+  HOME-меню, удалить HOME-меню (в host-режиме — «Вернуться в системный
+  лаунчер»), закрыть; все через подтверждение с «Отменой» по умолчанию.
+  `SwitchPlatform` реализует `queryHomebrewMenuState`/`installHomebrewMenu`/
+  `restoreHomebrewMenu` (FNV-1a по файлам + NACP-заголовок `DeskNX`, потоковая
+  копия 64 КиБ `tmp` + fsync + rename) и `queryHomeMenuState`/`installHomeMenu`/
+  `restoreHomeMenu` (потоковая проверка PFS0-заголовка, проверка копии по
+  хешу, резервная копия чужой папки `0100000000001000` → `.desknx-backup`,
+  восстановление при удалении, подготовка шрифтов и hbloader в
+  `sdmc:/switch/DeskNX/qlaunch/`, копия NRO в `hbmenu.nro`). Логи:
+  `menu: hbmenu ...`, `menu: home ...`, `menu: install ok`, `qlaunch: install ok`,
+  `qlaunch: restore ok`, `qlaunch: hbl-applet prepared`.
+- **HOME-меню (qlaunch) host (1.8.1):** отдельная сборка `Makefile.qlaunch`
+  компилирует тот же UI с `-DDESKNX_QLAUNCH` и `source/qlaunch/qlaunch_main.cpp`:
+  libnx-only SystemApplet (`__nx_applet_type = AppletType_SystemApplet`) со своим
+  `__appInit` (sm, hosversion через setsys, appletAE, hid, fs/SD, `__nx_win_init`;
+  без `timeInitialize()` — время читается короткими сессиями `time:u` в
+  `qlReadUnixTime`/`qlReadCalendar`) и NPDM `source/qlaunch/desknx_qlaunch.json`
+  (Applet, applet pool, filesystem `*`, service `*`), упакованный в
+  `desknx_qlaunch.nsp`. `desknxRunUi()` в host-режиме вместо `appletMainLoop()`
+  вызывает `platform_->menuHostPoll()`/`menuHostWaitBackground()` и рисует кадры
+  только при `menuHostShouldRender()`. `SwitchPlatform` в host-режиме:
+  обрабатывает applet-сообщения (1/2 foreground, 20 HOME, 22/27/28/29/32 сон,
+  26 пробуждение, 4 игнор выхода), SAMS general channel (2 Home, 3 Sleep,
+  5 Shutdown, 6 Reboot), `appletPopLaunchRequestedApplication`;
+  запускает/возобновляет/останавливает игры через `IApplicationCreator`
+  (`appletCreateApplication`, `PreselectedUser` launch parameter `0xC79497CA`
+  размером 0x88, предсоздание save data по NACP, `appletApplicationStart`,
+  `appletApplicationRequestForApplicationToGetForeground`), следит за выходом
+  игры/апплета и возвращает foreground; Homebrew запускает как
+  `AppletId_LibraryAppletPhotoViewer` после временной записи патченного
+  hbloader в `atmosphere/contents/010000000000100D/exefs/{main,main.npdm}`
+  (удаляется после завершения/при старте), а NRO-загрузчик DeskNX по
+  `qlaunch_next.txt`/`qlaunch_chain.pid` делает `envSetNextLoad` и завершает
+  процесс по возврату из Homebrew. `requestSleep/Reboot/Shutdown` идут через
+  `appletStart*Sequence` (с fallback на spsm для питания). `source/qlaunch_assets.h`
+  (PFS0-парсер и патч NPDM hbloader: capability `0x9FFF`, Acid flags pool
+  `Applet=4` + Production) покрыт `selftest`.
+- **Возврат в системный лаунчер (1.8.1):** в host-режиме Power-меню содержит
+  Sleep/Reboot/Shutdown/«Вернуться в системный лаунчер» (без Exit), та же
+  строка есть в `MenuSetup` и Settings → About. Подтверждение (Отмена по
+  умолчанию) вызывает `restoreHomeMenu` (удаляет наш `exefs.nsp`, возвращает
+  `.desknx-backup` при наличии), сохраняет конфиг и запрашивает перезагрузку
+  (`ConfirmAction::ReturnToSystemLauncher`).
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -241,17 +276,21 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.0`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.1`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
+  `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
+  с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
+  `build_pfs0`).
 - CI (`.github/workflows/build.yml`): `host-tests` (Ubuntu, `bash
   tools/run_host_tests.sh` + артефакт review-скриншотов), `host-sanitizers`
-  (ASan+UBSan, `SANITIZE=1`), `build` (devkitPro-контейнер, NRO).
+  (ASan+UBSan, `SANITIZE=1`), `build` (devkitPro-контейнер: NRO + qlaunch NSP,
+  артефакты `desknx-nro` и `desknx-qlaunch-nsp`).
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
-  `cache_codec.*` и `scanner.*`); сценарии `menuspec`, `lifecycle`, `stress`
-  покрывают hbmenu-интеграцию, события возврата/дока и лимиты библиотеки;
-  код возврата ненулевой при любом провале.
+  `cache_codec.*`, `scanner.*`, `qlaunch.*`); сценарии `menuspec`, `homespec`,
+  `lifecycle`, `stress` покрывают hbmenu/HOME-меню интеграцию, события
+  возврата/дока и лимиты библиотеки; код возврата ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/
   new_handler/assert; диагностический отчёт `diagnostics.txt` пишется атомарно.

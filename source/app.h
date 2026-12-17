@@ -21,7 +21,8 @@ enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
-                           InstallHomebrewMenu, RestoreHomebrewMenu };
+                           InstallHomebrewMenu, RestoreHomebrewMenu, InstallHomeMenu, RestoreHomeMenu,
+                           ReturnToSystemLauncher };
 
 struct LibraryItem {
     std::string id;
@@ -323,9 +324,10 @@ private:
     int diagFocus_ = 2; // 0 clear cache, 1 save report, 2 close
     std::vector<CacheCategory> cacheStats_;
     int onboardingFocus_ = 0; // 0 language, 1 theme, 2 UI scale, 3 start
-    // Homebrew Menu (hbmenu.nro) integration overlay state.
-    int menuSetupFocus_ = 0; // 0 install/update, 1 restore, 2 close
+    // Homebrew Menu (hbmenu.nro) + HOME-menu (qlaunch) integration overlay state.
+    int menuSetupFocus_ = 0; // 0 hbmenu install, 1 hbmenu restore, 2 HOME install, 3 HOME restore/return, 4 close
     HomebrewMenuState menuState_;
+    HomeMenuState homeMenuState_;
 
     // settings
     int settingsSection_ = 0;
@@ -493,8 +495,10 @@ private:
     void activateAddWidget(int index);
     void drawAddWidgetsOverlay(Canvas &c);
     void openPowerMenu();
+    int powerRowCount() const;
     void navigatePowerMenu(uint32_t p);
     void activatePowerItem(int index);
+    void requestReturnToSystemLauncher(Overlay returnTo);
     void drawPowerOverlay(Canvas &c);
     void openDiagnostics();
     void navigateDiagnostics(uint32_t p);

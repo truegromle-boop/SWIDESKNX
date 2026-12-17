@@ -36,6 +36,7 @@ enum class Icon {
     Keyboard,
     Folder,
     More,
+    Moon,
 };
 
 // Draws a vector icon at (cx, cy), fitting into a size x size box. Coordinates are anti-aliased.

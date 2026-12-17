@@ -99,7 +99,7 @@ struct ScanState {
     int total = 0;
     int done = 0;
     int gamesFound = 0, hbFound = 0;
-    int skipped = 0; // items beyond the per-type library cap (limits.h)
+    int skipped = 0; // items beyond the per-type library cap (resource_limits.h)
     bool gamesOk = false, hbOk = false;
     bool gamesBegun = false, hbBegun = false;
     bool gamesDone = false, hbDone = false;

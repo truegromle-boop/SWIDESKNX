@@ -7,7 +7,7 @@
 #include "album_fixtures.h"
 #include "../source/album_util.h"
 #include "../source/cache_policy.h"
-#include "../source/limits.h"
+#include "../source/resource_limits.h"
 #include "../source/switch_cache_codec.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"

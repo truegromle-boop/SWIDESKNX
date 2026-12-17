@@ -13,7 +13,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    │      └── HostPlatform (tools/host_platform.{h,cpp}) — симуляция для host-тестов
    │
    └── App (source/app.h, app.cpp, app_nav.cpp, tools_ui.cpp, sgdb_ui.cpp, profiles_ui.cpp)
-          ├── модель/конфиг: model.h, config.cpp (nlohmann::json, схема v2), limits.h (бюджеты)
+          ├── модель/конфиг: model.h, config.cpp (nlohmann::json, схема v2), resource_limits.h (бюджеты)
           ├── состояние UI, навигация контроллером/тачем, переходы (motion.cpp)
           ├── рендер: render_common/desktop/library/settings/overlays.cpp, tools_render.cpp
           │      ├── Canvas (gfx.cpp/h) — программный RGBA-рендерер 1280×720
@@ -121,7 +121,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   затем дефолты; `sanitizeConfig` чинит значения, режет слишком длинные строки,
   удаляет неверные/пересекающиеся карточки, проверяет пути Homebrew (`..`,
   только `sdmc:/switch/*.nro`).
-- **Бюджеты ресурсов (1.8.0):** `source/limits.h` задаёт `MaxGames=512`,
+- **Бюджеты ресурсов (1.8.0):** `source/resource_limits.h` задаёт `MaxGames=512`,
   `MaxHomebrew=256`, `MaxWidgets=6` (`MaxLibraryItems=774`), `MaxItemStates=1024`
   и `MaxConfigBytes=4 МиБ`. `App::updateScan` не добавляет новые игры/Homebrew
   сверх лимита, считает `scan_.skipped`, пишет `scan: library cap reached` и

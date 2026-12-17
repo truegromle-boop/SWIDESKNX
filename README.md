@@ -225,7 +225,7 @@ controls, atomic config persistence, and honest error/unavailable states.
     input cannot launch a tile on the first visible frame. The Switch backend
     polls `appletGetFocusState`, `appletGetOperationMode` and
     `appletGetPerformanceMode`.
-  - **Bounded resources / OOM degradation:** new `source/limits.h` caps
+  - **Bounded resources / OOM degradation:** new `source/resource_limits.h` caps
     discovered games at 512 and Homebrew at 256 (plus the six fixed widgets),
     caps config item-state entries at 1024 and shares the 4 MiB config guard.
     Extra items are skipped with a toast and `scan: library cap reached` log
@@ -636,7 +636,7 @@ the device smoke-test checklist.
   (`main.cpp`, `platform_switch.cpp`, `app*.cpp`, `render_*.cpp`,
   `profiles_ui.cpp`, `sgdb_ui.cpp`, `steamgriddb_client.cpp`, etc.)
 - `source/theme.*` — themes, wallpapers, palettes and chrome style flags
-- `source/limits.h` — bounded library/config budgets shared by app, sanitizer and tests
+- `source/resource_limits.h` — bounded library/config budgets shared by app, sanitizer and tests
 - `source/switch_cache_codec.h` — pure Switch cache TSV codecs (contract-tested on host)
 - `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
   (4 columns), details drawer, settings panels; draw and hit-test code read the

@@ -324,34 +324,15 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, std::max(0.0f, radius - 0.5f), 1.3f,
                           accent ? rgba255(255, 255, 255, 96) : (light ? rgba255(0, 0, 0, 40) : rgba255(255, 255, 255, 56)));
     } else if (pal_.chrome == ThemeChrome::PSP) {
-        // PSP XMB widget: glossy glass card (light, dark or accent face).
-        RGBA wt, wb;
-        if (accent) {
-            wt = pal_.accent;
-            wb = pal_.accent2;
-        } else if (light) {
-            wt = rgb(244, 249, 255);
-            wb = rgb(190, 212, 244);
-        } else if (dark) {
-            wt = rgb(4, 8, 20);
-            wb = rgb(1, 3, 10);
-        } else {
-            wt = pal_.widgetTop;
-            wb = pal_.widgetBot;
-        }
-        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(wb.r, wb.g, wb.b, 255));
-        ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, wt, wb);
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.20f, r.y + r.h * 0.96f,
-                      std::max(r.w, r.h) * 0.55f, alphaOf(pal_.accent, light ? 38 : 86));
-        ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.82f, r.y + r.h * 0.12f,
-                      std::max(r.w, r.h) * 0.48f, rgba255(160, 220, 255, light ? 24 : 42));
-        const float hlH = std::min(r.h * 0.46f, 56.0f);
-        if (hlH > 6.0f) {
-            ui::roundVGrad(c, r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, hlH, std::max(0.0f, radius - 2.0f),
-                           rgba255(180, 225, 255, light ? 84 : 58), rgba255(180, 225, 255, 0), 0.0f, 1.0f);
-        }
-        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.4f,
-                          light ? rgba255(255, 255, 255, 150) : rgba255(140, 205, 255, 130));
+        // PSP XMB widget: flat dark translucent panel with a thin blue frame, no gloss/reflections.
+        RGBA face;
+        if (accent) face = pal_.accent;
+        else if (light) face = rgb(232, 240, 252);
+        else if (dark) face = rgb(4, 10, 24);
+        else face = pal_.widgetTop;
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, face);
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, std::max(0.0f, radius - 0.5f), 1.2f,
+                          light ? rgba255(0, 0, 0, 46) : rgba255(120, 195, 255, 110));
     } else {
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(top.r, top.g, top.b, 255));
         ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);

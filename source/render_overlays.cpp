@@ -33,19 +33,12 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
         return;
     }
     if (chrome == ThemeChrome::PSP && gActivePalette) {
-        // PSP XMB dialog: glossy deep-blue glass with a bright specular band.
+        // PSP XMB dialog: flat dark translucent panel with a thin blue rule (no gloss).
         const Palette &p = *gActivePalette;
         c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
-        RGBA ptop = mixc(p.glassStrong, rgb(110, 190, 255), 0.22f);
-        ptop.a = p.glassStrong.a;
-        RGBA pbot = mixc(p.glassStrong, rgb(0, 4, 20), 0.42f);
-        pbot.a = p.glassStrong.a;
-        c.fillRoundRect(x, y, w, h, r, pbot);
-        ui::roundVGrad(c, x, y, w, h, r, ptop, pbot);
-        ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, std::min(54.0f, h * 0.32f), std::max(0.0f, r - 1.5f),
-                       rgba255(170, 220, 255, 66), rgba255(170, 220, 255, 0), 0.0f, 1.0f);
-        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.5f,
-                          rgba255(140, 205, 255, 140));
+        c.fillRoundRect(x, y, w, h, r, p.glassStrong);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.2f,
+                          rgba255(120, 195, 255, 120));
         return;
     }
     if (gActivePalette && !gActivePalette->dark) {

@@ -52,6 +52,12 @@ controls, atomic config persistence, and honest error/unavailable states.
   stack with failure logging, and host scenarios covering all eight themes.
   Switch build and CI are green; on-device verification on HOS 23.5 is still
   recommended.
+- **1.5.1** audits every theme against real interface screenshots and fixes the
+  PSP XMB theme: removed the invented glossy glass gradients/specular
+  reflections from chrome (top bar, dock, widgets, overlays, settings/library
+  panels now use flat dark translucent navy with thin blue rules), solid
+  selection palette (no gradient accents) and a classic blue/cyan flowing XMB
+  wave wallpaper. Other themes keep their documented adaptations.
 
 ## Features
 

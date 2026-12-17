@@ -71,24 +71,12 @@ void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool
         return;
     }
     if (pal_.chrome == ThemeChrome::PSP) {
-        // PSP XMB: glossy dark-blue glass with a bright specular top band and blue rim.
+        // PSP XMB chrome is minimal: flat dark translucent surface and a thin blue line.
+        // The wave/gradient lives only in the wallpaper, not on UI panels.
         if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
-        RGBA top = mixc(base, rgb(110, 190, 255), 0.22f);
-        top.a = base.a;
-        RGBA bot = mixc(base, rgb(0, 4, 20), 0.40f);
-        bot.a = base.a;
-        ui::roundVGrad(c, x, y, w, h, r, top, bot);
-        const float hlH = std::min(h * 0.46f, 30.0f);
-        if (hlH > 3.0f) {
-            ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, hlH, std::max(0.0f, r - 1.5f),
-                           rgba255(170, 220, 255, 72), rgba255(170, 220, 255, 0), 0.0f, 1.0f);
-        }
-        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.3f,
-                          rgba255(130, 200, 255, 125));
-        if (w > 120.0f && h > 24.0f) {
-            const float inset = std::min(r, 18.0f) + 3.0f;
-            c.fillRect(x + inset, y + 2.5f, w - 2.0f * inset, 1.0f, rgba255(210, 240, 255, 82));
-        }
+        c.fillRoundRect(x, y, w, h, r, base);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.0f,
+                          rgba255(110, 190, 255, 95));
         return;
     }
     if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
@@ -353,7 +341,8 @@ void App::drawTopBar(Canvas &c) {
             if (!gUiStyle.noShadows)
                 c.softShadow(bx, 17.0f, 44.0f, 44.0f, 22.0f, 14.0f, 2.0f, alphaOf(pal_.accent, 92));
             ui::roundVGrad(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, pal_.accent, pal_.accent2);
-            if (pal_.chrome != ThemeChrome::SwitchHome && pal_.chrome != ThemeChrome::Win98) {
+            if (pal_.chrome != ThemeChrome::SwitchHome && pal_.chrome != ThemeChrome::Win98 &&
+                pal_.chrome != ThemeChrome::PSP) {
                 c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 92));
                 ui::roundVGrad(c, bx + 2.0f, 18.0f, 40.0f, 19.0f, 19.0f, alphaOf(rgb(255, 255, 255), 48),
                                alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
@@ -592,7 +581,8 @@ void App::drawDock(Canvas &c) {
             if (!gUiStyle.noShadows)
                 c.softShadow(tx, ty + 2.0f, tabW, th, th * 0.5f, 14.0f, 2.0f, alphaOf(pal_.accent, 82));
             ui::roundVGrad(c, tx, ty, tabW, th, th * 0.5f, pal_.accent, pal_.accent2);
-            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::SwitchHome) {
+            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::SwitchHome &&
+                pal_.chrome != ThemeChrome::PSP) {
                 c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
                                   alphaOf(rgb(255, 255, 255), 86));
                 ui::roundVGrad(c, tx + 2.0f, ty + 1.5f, tabW - 4.0f, th * 0.46f, th * 0.5f - 1.5f,

@@ -389,26 +389,24 @@ Image renderWallpaper(const std::string &id) {
         s.ribbons = {};
         s.vignette = 0.16f;
     } else if (id == "psp") {
-        // PSP XMB: deep black-blue field with the iconic flowing multi-colour wave.
-        s.top = rgb(1, 3, 10);
-        s.bottom = rgb(4, 10, 30);
-        s.sweepCol = rgb(100, 170, 255);
+        // PSP XMB: deep blue field with the classic bright blue/cyan flowing wave.
+        s.top = rgb(4, 10, 28);
+        s.bottom = rgb(8, 24, 64);
+        s.sweepCol = rgb(90, 170, 255);
         s.sweepA = 0.05f;
-        s.sweepPos = 0.50f;
-        s.sweepWidth = 0.34f;
+        s.sweepPos = 0.52f;
+        s.sweepWidth = 0.36f;
         s.sweepSlope = 0.55f;
         s.glows = {
-            {0.30f, 0.58f, 0.58f, 0.52f, rgb(24, 92, 220)},
-            {0.72f, 0.46f, 0.54f, 0.42f, rgb(92, 72, 214)},
-            {0.52f, 0.80f, 0.62f, 0.30f, rgb(70, 180, 255)},
+            {0.32f, 0.66f, 0.62f, 0.58f, rgb(0, 120, 255)},
+            {0.68f, 0.50f, 0.50f, 0.36f, rgb(60, 160, 255)},
+            {0.52f, 0.86f, 0.55f, 0.28f, rgb(150, 220, 255)},
         };
         s.ribbons = {
-            {0.48f, 0.075f, 2.8f, 0.2f, 0.036f, 5.6f, 1.5f, 0.070f, 0.58f, rgb(64, 155, 255)},
-            {0.57f, 0.050f, 4.0f, 1.4f, 0.026f, 7.2f, 0.7f, 0.045f, 0.36f, rgb(150, 110, 255)},
-            {0.42f, 0.040f, 2.4f, 2.8f, 0.020f, 8.5f, 1.0f, 0.036f, 0.30f, rgb(150, 235, 255)},
-            {0.68f, 0.030f, 4.8f, 0.5f, 0.018f, 9.4f, 2.1f, 0.028f, 0.26f, rgb(255, 120, 205)},
-            {0.78f, 0.026f, 5.6f, 1.8f, 0.014f, 10.6f, 0.2f, 0.026f, 0.24f, rgb(80, 170, 255)},
-            {0.16f, 0.022f, 3.4f, 0.8f, 0.012f, 9.8f, 1.2f, 0.022f, 0.20f, rgb(255, 230, 170)},
+            {0.52f, 0.085f, 2.6f, 0.4f, 0.040f, 5.2f, 1.4f, 0.085f, 0.55f, rgb(30, 130, 255)},
+            {0.62f, 0.060f, 3.4f, 1.8f, 0.030f, 6.4f, 0.6f, 0.060f, 0.40f, rgb(90, 190, 255)},
+            {0.42f, 0.045f, 2.2f, 2.6f, 0.022f, 7.4f, 1.0f, 0.040f, 0.32f, rgb(170, 230, 255)},
+            {0.74f, 0.030f, 4.2f, 0.7f, 0.018f, 8.4f, 1.8f, 0.045f, 0.24f, rgb(20, 80, 220)},
         };
         s.vignette = 0.56f;
     } else { // aurora
@@ -516,7 +514,7 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"socoma", "SOCOMA", "SOCOMA", rgb(64, 140, 255), rgb(255, 100, 160)},
         {"win98", "Поля", "Fields", rgb(80, 170, 230), rgb(86, 170, 60)},
         {"macos", "macOS", "macOS", rgb(96, 150, 255), rgb(244, 170, 200)},
-        {"psp", "PSP XMB", "PSP XMB", rgb(56, 156, 255), rgb(70, 60, 190)},
+        {"psp", "PSP XMB", "PSP XMB", rgb(20, 70, 190), rgb(90, 180, 255)},
         {"winclouds", "Облака", "Clouds", rgb(60, 140, 230), rgb(220, 236, 250)},
         {"winteal", "Классика", "Classic", rgb(0, 128, 128), rgb(0, 96, 108)},
         {"switch", "Switch", "Switch", rgb(44, 44, 46), rgb(28, 28, 30)},
@@ -560,6 +558,17 @@ const std::vector<AccentDef> &accentDefsForTheme(const std::string &themeId) {
             {"green", "Зелёный", "Green", rgb(48, 209, 88), rgb(48, 209, 88)},
             {"yellow", "Жёлтый", "Yellow", rgb(255, 214, 10), rgb(255, 214, 10)},
             {"purple", "Фиолетовый", "Purple", rgb(175, 82, 222), rgb(175, 82, 222)},
+        };
+        return defs;
+    }
+    if (themeId == "psp") {
+        // Classic XMB solid palette (no gradients on selection chrome).
+        static const std::vector<AccentDef> defs = {
+            {"auto", "Синий", "Blue", rgb(64, 152, 255), rgb(64, 152, 255)},
+            {"green", "Зелёный", "Green", rgb(64, 200, 120), rgb(64, 200, 120)},
+            {"red", "Красный", "Red", rgb(255, 92, 92), rgb(255, 92, 92)},
+            {"yellow", "Жёлтый", "Yellow", rgb(255, 206, 84), rgb(255, 206, 84)},
+            {"purple", "Фиолетовый", "Purple", rgb(160, 120, 255), rgb(160, 120, 255)},
         };
         return defs;
     }
@@ -709,22 +718,23 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.dark = false;
         customWidget = true;
     } else if (themeId == "psp") {
-        // PSP XMB: glossy translucent blue glass, bright cyan-blue glow and pill shapes.
+        // PSP XMB: flat dark translucent navy panels, thin blue rules, solid selection.
+        // The glowing wave and gradients live only in the XMB wallpaper, not in UI chrome.
         p.chrome = ThemeChrome::PSP;
         p.accent = rgb(64, 152, 255);
-        p.accent2 = rgb(120, 214, 255);
-        p.glass = rgba255(8, 22, 52, 208);
-        p.glassStrong = rgba255(12, 32, 72, 240);
+        p.accent2 = rgb(64, 152, 255);
+        p.glass = rgba255(10, 24, 56, 222);
+        p.glassStrong = rgba255(12, 28, 64, 244);
         p.text = rgb(242, 247, 255);
         p.textDim = rgba255(206, 226, 255, 190);
         p.textFaint = rgba255(170, 195, 230, 120);
-        p.stroke = rgba255(120, 190, 255, 95);
-        p.strokeStrong = rgba255(160, 220, 255, 180);
-        p.chip = rgba255(70, 140, 230, 44);
-        p.shadow = rgba255(0, 0, 20, 185);
+        p.stroke = rgba255(110, 180, 255, 90);
+        p.strokeStrong = rgba255(140, 200, 255, 150);
+        p.chip = rgba255(32, 64, 128, 180);
+        p.shadow = rgba255(0, 0, 20, 170);
         p.onAccent = rgb(4, 10, 22);
         p.widgetTop = rgb(12, 28, 64);
-        p.widgetBot = rgb(4, 10, 28);
+        p.widgetBot = rgb(12, 28, 64);
         p.cornerScale = 0.60f;
         customWidget = true;
     } else if (themeId == "switch") {
@@ -792,6 +802,7 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
     }
     const bool flat = p.chrome == ThemeChrome::Win98;
     if (flat) p.accent2 = p.accent;
+    if (p.chrome == ThemeChrome::PSP) p.accent2 = p.accent; // solid XMB selection, no gradients
     if (!customWidget) {
         p.widgetTop = mixc(rgb(20, 27, 56), p.accent, 0.16f);
         p.widgetBot = mixc(rgb(8, 11, 24), p.accent2, 0.13f);

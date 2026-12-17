@@ -46,6 +46,8 @@ public:
     bool profileSelectionApplies() const override { return profileApplies_; }
     bool openGallery() override;
     bool openControllersMenu() override;
+    bool requestReboot() override;
+    bool requestShutdown() override;
 
     bool isSimulated() const override { return true; }
     void logLine(const std::string &line) override;

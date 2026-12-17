@@ -76,10 +76,16 @@ struct Config {
     std::string accent = "auto";
     std::string language = "ru";
     bool animations = true;
+    bool reduceMotion = false;
+    bool wallpaperEffects = true; // decorative wallpaper glows/ribbons
     bool clock24 = true;
     int activeDesktop = 0;
     std::string sort = "name";   // name | recent | size
-    std::string filter = "all";  // all | game | homebrew | widget
+    std::string filter = "all";  // all | game | homebrew | widget | favorites | recent
+    // Workspace behaviour preferences.
+    bool desktopWrap = true;
+    bool contextAnchored = true;
+    bool showKeyHints = true;
     std::string steamGridDbKey;  // SteamGridDB API key for cover artwork
     std::string selectedProfileUid; // chosen console profile (32 hex chars) for game launches
     bool firstRun = true;

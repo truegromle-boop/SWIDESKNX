@@ -15,7 +15,7 @@ constexpr int kSectionCount = 5;
 const char *sectionRu(int s) {
     switch (s) {
     case 0: return "Оформление";
-    case 1: return "Рабочие столы";
+    case 1: return "Рабочее пространство";
     case 2: return "Система";
     case 3: return "Управление";
     case 4: return "О программе";
@@ -26,7 +26,7 @@ const char *sectionRu(int s) {
 const char *sectionEn(int s) {
     switch (s) {
     case 0: return "Appearance";
-    case 1: return "Desktops";
+    case 1: return "Workspace";
     case 2: return "System";
     case 3: return "Controls";
     case 4: return "About";
@@ -46,9 +46,9 @@ Icon sectionIcon(int s) {
 
 const char *sectionSubRu(int s) {
     switch (s) {
-    case 0: return "Тема, акцент, обои, язык и анимации";
-    case 1: return "Раскладка, имена и обои рабочих столов";
-    case 2: return "Сведения о консоли, прошивке и памяти";
+    case 0: return "Тема, акцент, обои, язык, анимации и Reduced Motion";
+    case 1: return "Столы, сетка, поведение элементов и подсказки";
+    case 2: return "Сведения о консоли, диагностика и восстановление настроек";
     case 3: return "Кнопки и жесты DeskNX";
     default: return "Версия, репозиторий и сброс оформления";
     }
@@ -56,9 +56,9 @@ const char *sectionSubRu(int s) {
 
 const char *sectionSubEn(int s) {
     switch (s) {
-    case 0: return "Theme, accent, wallpaper, language and animations";
-    case 1: return "Layout, names and wallpapers of desktops";
-    case 2: return "Console, firmware and memory information";
+    case 0: return "Theme, accent, wallpaper, language, animations and Reduced Motion";
+    case 1: return "Desktops, grid, element behaviour and hints";
+    case 2: return "Console information, diagnostics and settings recovery";
     case 3: return "DeskNX buttons and gestures";
     default: return "Version, repository and appearance reset";
     }
@@ -86,7 +86,8 @@ std::vector<GuideCard> guideCards() {
                       {"ZL", "Режим редактирования", "Edit mode"},
                       {"L/R", "Переключить стол", "Switch desktop"},
                       {"+", "Сведения о плитке", "Tile details"},
-                      {"−", "Настройки", "Settings"}}});
+                      {"−", "Настройки", "Settings"},
+                      {"L3", "Инструменты и быстрые настройки", "Tools and quick settings"}}});
     cards.push_back({Icon::Move, "Режим редактирования", "Edit mode",
                      {{"A", "Взять или положить плитку", "Pick up or drop a tile"},
                       {"X", "Размер плитки (для курсора)", "Tile size (on cursor)"},
@@ -106,7 +107,8 @@ std::vector<GuideCard> guideCards() {
                      {{"D-Pad", "Выбор пункта", "Select entry"},
                       {"A", "Подтвердить", "Confirm"},
                       {"B", "Закрыть или отмена", "Close or cancel"},
-                      {"Touch", "Касание работает везде", "Touch works everywhere"}}});
+                      {"L3", "Инструменты: быстрые настройки, диагностика", "Tools: quick settings, diagnostics"},
+                      {"Touch", "Касание и свайпы работают везде", "Touch and swipes work everywhere"}}});
     return cards;
 }
 
@@ -187,8 +189,10 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
     const int n = static_cast<int>(rows.size());
     if (n <= 0) return;
 
-    const float rx = x, rw = w, rowH = 46.0f, gap = 6.0f;
+    const float rx = x, rw = w, rowH = 46.0f, gap = 6.0f, step = rowH + gap;
     const float rr = rx + rw - 16.0f;
+    const int visibleRows = 7;
+    const float listBottom = y + visibleRows * step - gap + 2.0f;
 
     std::string deskWp = "aurora";
     if (!config_.desktops.empty()) {
@@ -198,20 +202,22 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
 
     for (int i = 0; i < n; ++i) {
         const SettingRow &row = rows[static_cast<size_t>(i)];
-        const float ry = y + static_cast<float>(i) * (rowH + gap);
+        const float ry = y + static_cast<float>(i) * step - settingsScroll_;
+        if (ry < y - 1.0f || ry + rowH > listBottom + 1.0f) continue;
         const float cy = ry + rowH * 0.5f;
         const bool focused = (i == settingsRow_);
         const bool en = row.enabled;
 
         // Row background.
         if (focused) {
-            c.fillRoundRect(rx, ry, rw, rowH, 14.0f, alphaOf(pal_.accent, 30));
-            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 13.5f, 1.8f, alphaOf(pal_.accent, 200));
-            c.fillRoundRect(rx + 8.0f, ry + (rowH - 22.0f) * 0.5f, 3.0f, 22.0f, 1.5f, pal_.accent);
+            const float fp = focusPhase();
+            c.fillRoundRect(rx, ry, rw, rowH, 13.0f, alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(30.0f * fp, 0.0f, 255.0f))));
+            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 12.5f, 1.8f, alphaOf(pal_.accent, 200));
+            c.fillRoundRect(rx + 8.0f, ry + (rowH - 20.0f) * 0.5f, 3.0f, 20.0f, 1.5f, pal_.accent);
         } else {
-            c.fillRoundRect(rx, ry, rw, rowH, 14.0f, rgba255(255, 255, 255, en ? 14 : 8));
-            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 13.5f, 1.0f,
-                              rgba255(255, 255, 255, en ? 28 : 16));
+            c.fillRoundRect(rx, ry, rw, rowH, 13.0f, alphaOf(pal_.text, en ? (pal_.dark ? 14 : 20) : 8));
+            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 12.5f, 1.0f,
+                              en ? pal_.stroke : alphaOf(pal_.text, 20));
         }
         addHit("set:row:" + std::to_string(i), rx, ry, rw, rowH);
 
@@ -231,7 +237,7 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         TextStyle ls;
         ls.weight = focused ? FontWeight::SemiBold : FontWeight::Medium;
-        ls.size = 15.0f;
+        ls.size = 14.5f;
         ls.color = en ? pal_.text : pal_.textFaint;
         float labelMaxW = rw - 40.0f - rightReserve - swatchW;
         labelMaxW = std::max(80.0f, labelMaxW);
@@ -260,15 +266,15 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             RGBA chev = en ? (focused ? pal_.text : pal_.textDim) : pal_.textFaint;
             for (int side = 0; side < 2; ++side) {
                 float bx = side == 0 ? decCx : incCx;
-                c.fillCircle(bx, cy, 15.0f, btnFill);
-                c.strokeCircle(bx, cy, 15.0f, 1.0f, btnStroke);
+                c.fillCircle(bx, cy, 14.0f, btnFill);
+                c.strokeCircle(bx, cy, 14.0f, 1.0f, btnStroke);
                 drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, cy, 12.0f, chev);
-                addHit(std::string(side == 0 ? "set:dec:" : "set:inc:") + std::to_string(i), bx - 17.0f, cy - 17.0f,
-                       34.0f, 34.0f);
+                addHit(std::string(side == 0 ? "set:dec:" : "set:inc:") + std::to_string(i), bx - 16.0f, cy - 16.0f,
+                       32.0f, 32.0f);
             }
             TextStyle vs;
             vs.weight = FontWeight::Medium;
-            vs.size = 15.0f;
+            vs.size = 14.5f;
             vs.color = en ? pal_.text : pal_.textFaint;
             std::string val = text_.ellipsize(110.0f, vs, row.value);
             textVC(c, (decCx + incCx) * 0.5f, ry, rowH, vs, val);
@@ -276,18 +282,18 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         case SettingRow::Toggle: {
             const bool on = (row.value == "Вкл" || row.value == "On" || row.value == "Да" || row.value == "Enabled");
-            const float tw = 52.0f, th = 28.0f, tx = rr - tw, ty = cy - th * 0.5f;
+            const float tw = 50.0f, th = 26.0f, tx = rr - tw, ty = cy - th * 0.5f;
             if (on) {
-                c.softShadow(tx, ty + 2.0f, tw, th, 14.0f, 8.0f, 1.0f, alphaOf(pal_.accent, 80));
-                ui::roundVGrad(c, tx, ty, tw, th, 14.0f, pal_.accent, pal_.accent2);
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 13.5f, 1.0f, rgba255(255, 255, 255, 84));
-                c.fillCircle(tx + tw - 14.0f, cy, 10.0f, rgb(248, 250, 255));
+                c.softShadow(tx, ty + 2.0f, tw, th, 13.0f, 8.0f, 1.0f, alphaOf(pal_.accent, 80));
+                ui::roundVGrad(c, tx, ty, tw, th, 13.0f, pal_.accent, pal_.accent2);
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, 84));
+                c.fillCircle(tx + tw - 13.0f, cy, 9.0f, rgb(248, 250, 255));
             } else {
-                c.fillRoundRect(tx, ty, tw, th, 14.0f, rgba255(255, 255, 255, 26));
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 13.5f, 1.0f, rgba255(255, 255, 255, 60));
-                c.fillCircle(tx + 14.0f, cy, 10.0f, rgb(232, 236, 246));
+                c.fillRoundRect(tx, ty, tw, th, 13.0f, alphaOf(pal_.text, en ? 26 : 14));
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 12.5f, 1.0f, alphaOf(pal_.text, en ? 60 : 30));
+                c.fillCircle(tx + 13.0f, cy, 9.0f, en ? rgb(232, 236, 246) : pal_.textFaint);
             }
-            if (focused) c.strokeRoundRect(tx - 4.0f, ty - 4.0f, tw + 8.0f, th + 8.0f, 18.0f, 1.6f, alphaOf(pal_.accent, 190));
+            if (focused && en) c.strokeRoundRect(tx - 4.0f, ty - 4.0f, tw + 8.0f, th + 8.0f, 17.0f, 1.6f, alphaOf(pal_.accent, 190));
             addHit("set:toggle:" + std::to_string(i), tx - 6.0f, ty - 8.0f, tw + 12.0f, th + 16.0f);
             break;
         }
@@ -296,27 +302,27 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             const bool danger = row.kind == SettingRow::Danger;
             TextStyle m;
             m.weight = FontWeight::SemiBold;
-            m.size = 13.5f;
+            m.size = 13.0f;
             float tw = text_.width(m, row.value);
-            float pw = std::clamp(tw + 36.0f, 96.0f, 240.0f);
-            float ph = 32.0f, px = rr - pw, py = cy - ph * 0.5f;
+            float pw = std::clamp(tw + 32.0f, 92.0f, 240.0f);
+            float ph = 30.0f, px = rr - pw, py = cy - ph * 0.5f;
             RGBA fill, stroke, ink;
             if (danger) {
                 RGBA red = pal_.danger;
                 fill = RGBA{red.r, red.g, red.b, static_cast<uint8_t>(en ? 40 : 14)};
                 stroke = RGBA{red.r, red.g, red.b, static_cast<uint8_t>(en ? (focused ? 220 : 120) : 36)};
                 ink = en ? mixc(red, rgb(255, 255, 255), 0.32f) : pal_.textFaint;
-                if (focused && en) c.softShadow(px, py, pw, ph, 16.0f, 10.0f, 1.0f, alphaMul(red, 0.42f));
+                if (focused && en) c.softShadow(px, py, pw, ph, 15.0f, 10.0f, 1.0f, alphaMul(red, 0.42f));
             } else {
                 fill = rgba255(255, 255, 255, en ? (focused ? 38 : 22) : 10);
                 stroke = en ? (focused ? alphaOf(pal_.accent, 220) : rgba255(255, 255, 255, 56)) : rgba255(255, 255, 255, 20);
                 ink = en ? pal_.text : pal_.textFaint;
-                if (focused && en) c.softShadow(px, py, pw, ph, 16.0f, 10.0f, 1.0f, alphaOf(pal_.accent, 72));
+                if (focused && en) c.softShadow(px, py, pw, ph, 15.0f, 10.0f, 1.0f, alphaOf(pal_.accent, 72));
             }
-            c.fillRoundRect(px, py, pw, ph, 16.0f, fill);
-            c.strokeRoundRect(px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, 15.5f, focused && en ? 1.8f : 1.0f, stroke);
+            c.fillRoundRect(px, py, pw, ph, 15.0f, fill);
+            c.strokeRoundRect(px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, 14.5f, focused && en ? 1.8f : 1.0f, stroke);
             m.color = ink;
-            textVC(c, px + pw * 0.5f, py, ph, m, text_.ellipsize(pw - 20.0f, m, row.value));
+            textVC(c, px + pw * 0.5f, py, ph, m, text_.ellipsize(pw - 18.0f, m, row.value));
             addHit("set:activate:" + std::to_string(i), px, py, pw, ph);
             break;
         }
@@ -325,7 +331,7 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             float valMaxW = std::min(430.0f, rw * 0.50f);
             TextStyle vs;
             vs.weight = FontWeight::Medium;
-            vs.size = 14.0f;
+            vs.size = 13.5f;
             vs.color = en ? pal_.textDim : pal_.textFaint;
             std::string val = text_.ellipsize(valMaxW, vs, row.value);
             float lh = text_.lineHeight(vs.weight, vs.size);
@@ -333,6 +339,40 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             break;
         }
         }
+    }
+
+    // Focused row description with a small preview for Appearance rows.
+    const int fi = std::clamp(settingsRow_, 0, n - 1);
+    const SettingRow &fr = rows[static_cast<size_t>(fi)];
+    const float descY = y + 362.0f;
+    const float descH = 42.0f;
+    c.fillRoundRect(rx, descY, rw, descH, 13.0f, alphaOf(pal_.text, pal_.dark ? 12 : 18));
+    c.strokeRoundRect(rx + 0.5f, descY + 0.5f, rw - 1.0f, descH - 1.0f, 12.5f, 1.0f, pal_.stroke);
+    float tx = rx + 14.0f;
+    float tw = rw - 28.0f;
+    if (section == 0 && fi <= 2) {
+        const float mx = rx + 10.0f, my = descY + 5.0f, mw = 52.0f, mh = 32.0f;
+        if (fi == 0) {
+            ui::roundVGrad(c, mx, my, mw, mh, 9.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(mx + 0.5f, my + 0.5f, mw - 1.0f, mh - 1.0f, 8.5f, 1.0f, alphaOf(rgb(255, 255, 255), 80));
+            c.fillCircle(mx + mw * 0.5f, my + mh * 0.5f, 5.0f, alphaOf(pal_.onAccent, 150));
+        } else if (fi == 1) {
+            c.fillRoundRect(mx, my, mw, mh, 9.0f, alphaOf(pal_.text, 16));
+            c.fillCircle(mx + mw * 0.5f, my + mh * 0.5f, 9.0f, pal_.accent);
+            c.strokeCircle(mx + mw * 0.5f, my + mh * 0.5f, 9.0f, 1.0f, rgba255(255, 255, 255, 100));
+        } else {
+            drawWallpaperPreview(c, deskWp, mx, my, mw, mh, 9.0f, 1.0f);
+            c.strokeRoundRect(mx + 0.5f, my + 0.5f, mw - 1.0f, mh - 1.0f, 8.5f, 1.0f, rgba255(255, 255, 255, 90));
+        }
+        tx = rx + 74.0f;
+        tw = rw - 90.0f;
+    }
+    TextStyle dts{FontWeight::Regular, 12.2f, pal_.textDim};
+    const auto lines = text_.wrap(tw, dts, fr.description.empty() ? std::string(tr("Описание недоступно.", "No description.")) : fr.description, 2);
+    float ly = descY + (lines.size() == 1 ? 12.0f : 4.0f);
+    for (const std::string &line : lines) {
+        textVL(c, tx, ly, 16.0f, dts, line);
+        ly += 16.0f;
     }
 }
 
@@ -387,7 +427,7 @@ void App::drawControlsSection(Canvas &c, float x, float y, float w, float h) {
 
         // Entries.
         const float keyCol = 48.0f;
-        const float rowH = 18.6f;
+        const float rowH = 16.6f;
         float ey = cy + 58.0f;
         TextStyle ks;
         ks.weight = FontWeight::Bold;

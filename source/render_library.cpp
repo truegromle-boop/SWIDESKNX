@@ -525,34 +525,41 @@ void App::renderLibrary(Canvas &c) {
         addHit("lib:search:clear", sx + sw - 42.0f, tbY + 4.0f, 36.0f, tbH - 8.0f);
     }
 
-    // Filter chips with counts.
-    const char *fkeys[4] = {"all", "game", "homebrew", "widget"};
-    float fx = sx + sw + 14.0f;
-    const float chipH = 40.0f, chipY = tbMid - chipH * 0.5f;
-    for (int i = 0; i < 4; ++i) {
+    // Filter chips with counts (compact so all six filters fit beside the toolbar).
+    const char *fkeys[6] = {"all", "game", "homebrew", "widget", "favorites", "recent"};
+    float fx = sx + sw + 10.0f;
+    const float chipH = 38.0f, chipY = tbMid - chipH * 0.5f;
+    int favCount = 0, recentCount = 0;
+    for (const auto &kv : config_.items) {
+        if (kv.second.favorite) ++favCount;
+        if (kv.second.lastPlayed > 0) ++recentCount;
+    }
+    for (int i = 0; i < 6; ++i) {
         bool active = config_.filter == fkeys[i];
         std::string lbl = filterName(fkeys[i]);
         int cnt = 0;
         if (i == 0) cnt = static_cast<int>(items_.size());
         else if (i == 1) cnt = libraryCount(ObjType::Game);
         else if (i == 2) cnt = libraryCount(ObjType::Homebrew);
-        else cnt = libraryCount(ObjType::Widget);
+        else if (i == 3) cnt = libraryCount(ObjType::Widget);
+        else if (i == 4) cnt = favCount;
+        else cnt = recentCount;
         std::string cs = std::to_string(cnt);
-        TextStyle ls{active ? FontWeight::SemiBold : FontWeight::Medium, 14.0f, active ? pal_.onAccent : pal_.textDim};
-        TextStyle cst{FontWeight::Medium, 12.0f, active ? alphaOf(pal_.onAccent, 180) : pal_.textFaint};
+        TextStyle ls{active ? FontWeight::SemiBold : FontWeight::Medium, 13.0f, active ? pal_.onAccent : pal_.textDim};
+        TextStyle cst{FontWeight::Medium, 11.2f, active ? alphaOf(pal_.onAccent, 180) : pal_.textFaint};
         float tw = text_.width(ls, lbl), cw = text_.width(cst, cs);
-        float w = 16.0f + tw + 7.0f + cw + 16.0f;
+        float w = 9.0f + tw + 5.0f + cw + 9.0f;
         if (active) {
-            ui::roundVGrad(c, fx, chipY, w, chipH, 20.0f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 19.5f, 1.0f, rgba255(255, 255, 255, 80));
+            ui::roundVGrad(c, fx, chipY, w, chipH, 19.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, rgba255(255, 255, 255, 80));
         } else {
-            c.fillRoundRect(fx, chipY, w, chipH, 20.0f, rgba255(255, 255, 255, 20));
-            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 19.5f, 1.0f, pal_.stroke);
+            c.fillRoundRect(fx, chipY, w, chipH, 19.0f, alphaOf(pal_.text, pal_.dark ? 20 : 24));
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, pal_.stroke);
         }
-        textVL(c, fx + 16.0f, chipY, chipH, ls, lbl);
-        textVR(c, fx + w - 16.0f, chipY, chipH, cst, cs);
+        textVL(c, fx + 9.0f, chipY, chipH, ls, lbl);
+        textVR(c, fx + w - 9.0f, chipY, chipH, cst, cs);
         addHit(std::string("lib:filter:") + fkeys[i], fx, chipY, w, chipH);
-        fx += w + 8.0f;
+        fx += w + 5.0f;
     }
 
     // Sort pill.
@@ -566,7 +573,7 @@ void App::renderLibrary(Canvas &c) {
         if (sortFocused) c.strokeRoundRect(sortX + 0.5f, ctrlY + 0.5f, sortW - 1.0f, ctrlH - 1.0f, 19.5f, 2.0f, pal_.accent);
         drawIcon(c, Icon::ChevronDown, sortX + 22.0f, tbMid, 13.0f, sortFocused ? pal_.accent : pal_.textDim);
         TextStyle sts{FontWeight::Medium, 14.0f, pal_.text};
-        std::string sl = sortName(config_.sort);
+        std::string sl = sortName(config_.filter == "recent" ? "recent" : config_.sort);
         text_.drawEllipsized(c, sortX + 38.0f, ctrlY + (ctrlH - text_.lineHeight(sts.weight, sts.size)) * 0.5f, sortW - 54.0f, sts,
                              sl);
         addHit("lib:sort", sortX, ctrlY, sortW, ctrlH);

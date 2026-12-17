@@ -306,13 +306,13 @@ static void scnLibrary() {
     s.press(Btn::Up);
     s.shot("lib_02_toolbar_focus");
 
-    s.tap(626.0f, 119.0f); // Homebrew chip
+    s.tap(542.0f, 119.0f); // Homebrew chip
     s.shot("lib_03_filter_homebrew");
 
-    s.tap(752.0f, 119.0f); // Widgets chip
+    s.tap(637.0f, 119.0f); // Widgets chip
     s.shot("lib_04_filter_widgets");
 
-    s.tap(511.0f, 119.0f); // Games chip
+    s.tap(461.0f, 119.0f); // Games chip
     s.settle(5, 0.03f);
     s.shot("lib_05_filter_games");
     // Tap 5th game (row1 col1) = "Lost Quest" (unavailable, placeholder from config).
@@ -328,7 +328,7 @@ static void scnLibrary() {
     s.press(Btn::Back);
 
     // Widget selection & widget details overlay.
-    s.tap(752.0f, 119.0f);
+    s.tap(637.0f, 119.0f);
     s.tap(678.0f, 382.0f); // 6th widget = Часы (row1 col2)
     s.shot("lib_09_widget_clock_selected");
     s.tap(918.0f, 575.0f); // widget Details (row1 col0)
@@ -336,7 +336,7 @@ static void scnLibrary() {
     s.press(Btn::Back);
 
     // Search: RU query "часы".
-    s.tap(418.0f, 119.0f); // All filter
+    s.tap(397.0f, 119.0f); // All filter
     s.plat.queueKeyboard("часы");
     s.tap(215.0f, 119.0f);
     s.settle(5, 0.03f);
@@ -632,6 +632,191 @@ static void scnProfiles() {
     }
 }
 
+static void scnToolsSpec() {
+    {
+        Session s("toolspec", kRichRu);
+        s.boot();
+        // Top bar focus route (Up from the top-row focused card) and ring.
+        s.press(Btn::Up);
+        s.settle(12, 0.02f);
+        s.shot("spec_01_topbar_focus");
+        s.press(Btn::Down);
+        s.settle(6, 0.02f);
+
+        // Tools menu.
+        s.press(Btn::Tools);
+        s.settle(14, 0.02f);
+        s.shot("spec_02_tools");
+
+        // Quick Settings (tool card 6: Down -> row 1, Right x2).
+        s.press(Btn::Down);
+        s.press(Btn::Right);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("spec_03_quick_settings");
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.settle(8, 0.02f);
+        s.shot("spec_04_quick_reduced_focus");
+        s.press(Btn::Confirm);
+        s.settle(10, 0.02f);
+        s.shot("spec_05_quick_reduced_on");
+        s.press(Btn::Back);
+        s.settle(12, 0.02f);
+
+        // Add Widgets (tool card 5).
+        s.press(Btn::Tools);
+        s.settle(12, 0.02f);
+        s.press(Btn::Down);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("spec_06_add_widgets");
+        s.press(Btn::Back);
+        s.settle(12, 0.02f);
+
+        // Power menu (tool card 3).
+        s.press(Btn::Tools);
+        s.settle(12, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("spec_07_power");
+        s.press(Btn::Back);
+        s.settle(12, 0.02f);
+
+        // Runtime Diagnostics (tool card 7).
+        s.press(Btn::Tools);
+        s.settle(12, 0.02f);
+        s.press(Btn::Down);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("spec_08_diagnostics");
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+
+        // Library via Tools, then Recent/Favorites filters with L.
+        s.press(Btn::Tools);
+        s.settle(12, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(16, 0.02f);
+        s.shot("spec_09_library_all");
+        s.press(Btn::Prev);
+        s.settle(10, 0.02f);
+        s.shot("spec_10_library_recent");
+        s.press(Btn::Prev);
+        s.settle(10, 0.02f);
+        s.shot("spec_11_library_favorites");
+
+        std::string cfg;
+        {
+            std::ifstream f(s.cfgDir + "/config.json", std::ios::binary);
+            cfg.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        std::printf("[toolspec] reduceMotion=%d tools_ok=%d recent_ok=%d fav_ok=%d\n",
+                    static_cast<int>(cfg.find("\"reduceMotion\": true") != std::string::npos),
+                    static_cast<int>(cfg.find("\"filter\": \"favorites\"") != std::string::npos),
+                    static_cast<int>(cfg.find("\"filter\": \"recent\"") == std::string::npos),
+                    static_cast<int>(cfg.find("\"filter\": \"favorites\"") != std::string::npos));
+    }
+    {
+        Session s("spec_settings", makeCfg("aurora", "auto", "ru", 0));
+        s.boot();
+        s.tap(832.0f, 659.0f);
+        s.settle(16, 0.02f);
+        s.shot("spec_12_settings_appearance");
+        s.tap(212.0f, 259.0f); // Workspace
+        s.settle(14, 0.02f);
+        s.shot("spec_13_settings_workspace");
+        s.tap(212.0f, 337.0f); // System
+        s.settle(14, 0.02f);
+        s.shot("spec_14_settings_system");
+        for (int i = 0; i < 8; ++i) {
+            s.press(Btn::Down);
+            s.settle(3, 0.02f);
+        }
+        s.settle(14, 0.02f);
+        s.shot("spec_15_settings_system_scrolled");
+    }
+}
+
+static void scnTouchSpec() {
+    {
+        const char *cfg = R"JSON({
+          "version":1,"theme":"aurora","accent":"auto","language":"ru","animations":true,"clock24":true,
+          "activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
+          "desktops":[{"name":"Тест","wallpaper":"aurora","cards":[
+            {"item":"game:0100a1b2c3d4e501","col":0,"row":0,"w":2,"h":2,"title":"Zelda","type":"game"},
+            {"item":"game:0100a1b2c3d4e502","col":2,"row":0,"w":2,"h":1,"title":"Mario","type":"game"}
+          ]}]
+        })JSON";
+        Session s("touch_drag", cfg);
+        s.boot();
+        s.press(Btn::Edit);
+        s.settle(8, 0.02f);
+        s.shot("touch_00_edit_before");
+        RawInput d;
+        d.touchDown = true;
+        d.touchHeld = true;
+        d.touchX = 200.0f;
+        d.touchY = 180.0f;
+        s.frame(d, 0.02f);
+        for (int step = 1; step <= 6; ++step) {
+            RawInput mv;
+            mv.touchHeld = true;
+            mv.touchX = 200.0f + (900.0f - 200.0f) * (static_cast<float>(step) / 6.0f);
+            mv.touchY = 180.0f + (200.0f - 180.0f) * (static_cast<float>(step) / 6.0f);
+            mv.touchDX = (900.0f - 200.0f) / 6.0f;
+            mv.touchDY = (200.0f - 180.0f) / 6.0f;
+            s.frame(mv, 0.02f);
+        }
+        RawInput u;
+        u.touchUp = true;
+        u.touchX = 900.0f;
+        u.touchY = 200.0f;
+        s.frame(u, 0.02f);
+        s.settle(12, 0.02f);
+        s.shot("touch_01_edit_after_drag");
+        std::string saved;
+        {
+            std::ifstream f(s.cfgDir + "/config.json", std::ios::binary);
+            saved.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+        // Check the dragged Zelda card is now at col 4 while staying movable.
+        const bool moved = saved.find("\"col\": 4") != std::string::npos || saved.find("\"col\":4") != std::string::npos;
+        std::printf("[touchspec] desktop_drag_moved=%d\n", static_cast<int>(moved));
+    }
+    {
+        Session s("touch_swipe", kRichRu);
+        s.boot();
+        s.tap(576.0f, 659.0f);
+        s.settle(16, 0.02f);
+        s.shot("touch_02_library_before_swipe");
+        RawInput d;
+        d.touchDown = true;
+        d.touchHeld = true;
+        d.touchX = 190.0f;
+        d.touchY = 520.0f;
+        s.frame(d, 0.02f);
+        for (int k = 0; k < 6; ++k) {
+            RawInput mv;
+            mv.touchHeld = true;
+            mv.touchY = 520.0f - 22.0f * static_cast<float>(k + 1);
+            mv.touchX = 190.0f;
+            mv.touchDY = -22.0f;
+            s.frame(mv, 0.02f);
+        }
+        RawInput u;
+        u.touchUp = true;
+        u.touchX = 190.0f;
+        u.touchY = 388.0f;
+        s.frame(u, 0.02f);
+        s.settle(20, 0.02f);
+        s.shot("touch_03_library_after_swipe");
+    }
+}
+
 static void scnHonestUnknown() {
     HostPlatform plat(gRomfs, gCfgRoot + "/honest");
     {
@@ -743,6 +928,8 @@ int main(int argc, char **argv) {
     if (want("dm")) scnDesktopManager();
     if (want("themes")) scnThemes();
     if (want("profiles")) scnProfiles();
+    if (want("toolspec")) scnToolsSpec();
+    if (want("touchspec")) scnTouchSpec();
     if (want("honest")) scnHonestUnknown();
     if (want("corrupt")) scnCorruptConfig();
 

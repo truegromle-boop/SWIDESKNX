@@ -91,6 +91,11 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::Error: drawErrorOverlay(c); break;
     case Overlay::SteamGrid: drawSteamGridOverlay(c); break;
     case Overlay::Profiles: drawProfilesOverlay(c); break;
+    case Overlay::Tools: drawToolsOverlay(c); break;
+    case Overlay::QuickSettings: drawQuickSettingsOverlay(c); break;
+    case Overlay::AddWidgets: drawAddWidgetsOverlay(c); break;
+    case Overlay::Power: drawPowerOverlay(c); break;
+    case Overlay::Diagnostics: drawDiagnosticsOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }

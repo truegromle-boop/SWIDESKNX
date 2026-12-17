@@ -118,7 +118,7 @@ void App::switchDesktop(int delta, bool wrap) {
     int n = static_cast<int>(config_.desktops.size());
     if (n <= 1) return;
     int idx = config_.activeDesktop + delta;
-    if (wrap) {
+    if (wrap && config_.desktopWrap) {
         idx = ((idx % n) + n) % n;
     } else {
         idx = std::clamp(idx, 0, n - 1);
@@ -139,19 +139,18 @@ int App::cardAtCell(int col, int row) const {
     return -1;
 }
 
-void App::moveDesktopFocus(int dx, int dy) {
-    if (config_.desktops.empty()) return;
+bool App::moveDesktopFocus(int dx, int dy) {
+    if (config_.desktops.empty()) return false;
     const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
     if (d.cards.empty()) {
         deskFocusIndex_ = -1;
-        return;
+        return false;
     }
     if (deskFocusIndex_ < 0 || deskFocusIndex_ >= static_cast<int>(d.cards.size())) {
         deskFocusIndex_ = 0;
-        focusAnim_ = 0.0f;
-        focusAnimActive_ = config_.animations;
+        bumpFocus();
         dirty_ = true;
-        return;
+        return true;
     }
     const int cur = deskFocusIndex_;
     const int ccx = 2 * d.cards[static_cast<size_t>(cur)].col + d.cards[static_cast<size_t>(cur)].w;
@@ -185,10 +184,11 @@ void App::moveDesktopFocus(int dx, int dy) {
     }
     if (best >= 0 && best != cur) {
         deskFocusIndex_ = best;
-        focusAnim_ = 0.0f;
-        focusAnimActive_ = config_.animations;
+        bumpFocus();
         dirty_ = true;
+        return true;
     }
+    return false;
 }
 
 void App::enterEditMode() {
@@ -352,7 +352,11 @@ void App::navigateDesktop(uint32_t p) {
         settingsReturn_ = Screen::Desktop;
         settingsSection_ = 0;
         settingsRow_ = 0;
+        settingsTopRow_ = 0;
+        settingsScroll_ = 0.0f;
+        focusArea_ = FocusArea::Content;
         screen_ = Screen::Settings;
+        bumpFocus();
         dirty_ = true;
         return;
     }
@@ -397,7 +401,35 @@ void App::navigateDesktop(uint32_t p) {
     }
     int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
     int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
-    if (dx || dy) moveDesktopFocus(dx, dy);
+    if (dy != 0 && dx == 0) {
+        const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+        const bool hasFocus = deskFocusIndex_ >= 0 && deskFocusIndex_ < static_cast<int>(d.cards.size());
+        if (dy < 0) {
+            if (!hasFocus) {
+                enterTopBar();
+                return;
+            }
+            const Card &c = d.cards[static_cast<size_t>(deskFocusIndex_)];
+            if (c.row == 0) {
+                enterTopBar();
+                return;
+            }
+            if (!moveDesktopFocus(0, -1)) enterTopBar();
+        } else {
+            if (!hasFocus) {
+                enterDock();
+                return;
+            }
+            const Card &c = d.cards[static_cast<size_t>(deskFocusIndex_)];
+            if (c.row + c.h >= kGridRows) {
+                enterDock();
+                return;
+            }
+            if (!moveDesktopFocus(0, 1)) enterDock();
+        }
+    } else if (dx || dy) {
+        moveDesktopFocus(dx, dy);
+    }
 }
 
 void App::removeFocusedCard() {
@@ -521,11 +553,11 @@ void App::setFilterDirect(const std::string &filter) {
 }
 
 void App::switchFilter(int delta) {
-    static const char *keys[4] = {"all", "game", "homebrew", "widget"};
+    static const char *keys[6] = {"all", "game", "homebrew", "widget", "favorites", "recent"};
     int idx = 0;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
         if (config_.filter == keys[i]) idx = i;
-    idx = ((idx + delta) % 4 + 4) % 4;
+    idx = ((idx + delta) % 6 + 6) % 6;
     setFilterDirect(keys[idx]);
 }
 
@@ -623,11 +655,13 @@ void App::navigateLibrary(uint32_t p) {
             else startScan(true);
             return;
         }
-        if (p & (Btn::Up | Btn::Down)) {
-            if (p & Btn::Down) {
-                libFocus_ = LibFocus::Grid;
-                dirty_ = true;
-            }
+        if (p & Btn::Up) {
+            enterTopBar();
+            return;
+        }
+        if (p & Btn::Down) {
+            libFocus_ = LibFocus::Grid;
+            dirty_ = true;
             return;
         }
         int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
@@ -713,7 +747,11 @@ void App::navigateLibrary(uint32_t p) {
         settingsReturn_ = Screen::Library;
         settingsSection_ = 0;
         settingsRow_ = 0;
+        settingsTopRow_ = 0;
+        settingsScroll_ = 0.0f;
+        focusArea_ = FocusArea::Content;
         screen_ = Screen::Settings;
+        bumpFocus();
         dirty_ = true;
         return;
     }
@@ -733,8 +771,17 @@ void App::navigateLibrary(uint32_t p) {
         activateLibrary();
         return;
     }
-    if (p & (Btn::Up | Btn::Down)) {
-        moveGridVertical((p & Btn::Down) ? 1 : -1);
+    if (p & Btn::Up) {
+        moveGridVertical(-1);
+        return;
+    }
+    if (p & Btn::Down) {
+        const int idx = selectedLibraryIndex();
+        if (idx < 0 || idx + 3 >= static_cast<int>(visible_.size())) {
+            enterDock();
+            return;
+        }
+        moveGridVertical(1);
         return;
     }
     int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
@@ -747,9 +794,9 @@ void App::navigateLibrary(uint32_t p) {
 
 int App::settingsRowCount() const {
     switch (settingsSection_) {
-    case 0: return 6;
-    case 1: return 6;
-    case 2: return 8;
+    case 0: return 8;
+    case 1: return 10;
+    case 2: return 11;
     case 3: return 0;
     case 4: return 5;
     default: return 0;
@@ -761,66 +808,150 @@ std::vector<SettingRow> App::settingRows(int section) const {
     const int di = config_.desktops.empty() ? 0
                                             : std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
     const Desktop &desk = config_.desktops.empty() ? Desktop{} : config_.desktops[static_cast<size_t>(di)];
+    const char *yes = tr("Вкл", "On");
+    const char *no = tr("Выкл", "Off");
 
     if (section == 0) {
-        rows.push_back({SettingRow::Choice, tr("Тема", "Theme"), themeName(config_.theme), true});
+        rows.push_back({SettingRow::Choice, tr("Тема", "Theme"), themeName(config_.theme), true,
+                        tr("Тема оформления: палитра, стиль окон и фон активного рабочего стола.",
+                           "Appearance theme: palette, window chrome and the active desktop wallpaper.")});
         rows.push_back({SettingRow::Choice, tr("Акцент", "Accent"),
-                        config_.accent == "auto" ? tr("Авто", "Auto") : accentName(config_.accent), true});
-        rows.push_back({SettingRow::Choice, tr("Обои стола", "Desktop wallpaper"), wallpaperName(desk.wallpaper), true});
+                        config_.accent == "auto" ? tr("Авто", "Auto") : accentName(config_.accent), true,
+                        tr("Акцентный цвет кнопок, фокуса и индикаторов. «Авто» берёт цвет из темы.",
+                           "Accent colour for buttons, focus and indicators. Auto follows the theme.")});
+        rows.push_back({SettingRow::Choice, tr("Обои стола", "Desktop wallpaper"), wallpaperName(desk.wallpaper), true,
+                        tr("Фон активного рабочего стола. У каждого рабочего стола могут быть свои обои.",
+                           "Background of the active desktop. Each desktop can keep its own wallpaper.")});
         rows.push_back({SettingRow::Choice, tr("Язык интерфейса", "Interface language"),
-                        config_.language == "ru" ? "Русский" : "English", true});
-        rows.push_back({SettingRow::Toggle, tr("Анимации", "Animations"), config_.animations ? tr("Вкл", "On") : tr("Выкл", "Off"),
-                        true});
-        rows.push_back({SettingRow::Toggle, tr("24-часовой формат", "24-hour clock"),
-                        config_.clock24 ? tr("Вкл", "On") : tr("Выкл", "Off"), true});
+                        config_.language == "ru" ? "Русский" : "English", true,
+                        tr("Язык всех экранов, сообщений и подсказок. Русский и английский тексты адаптированы по ширине.",
+                           "Language of all screens, messages and hints. Russian and English layouts are width-adapted.")});
+        rows.push_back({SettingRow::Toggle, tr("Анимации", "Animations"), config_.animations ? yes : no, true,
+                        tr("Плавные переходы между экранами, появление окон, фокус и анимации карточек. При выключении всё меняется мгновенно.",
+                           "Smooth screen transitions, window appearance, focus and card motion. When off, changes apply instantly.")});
+        rows.push_back({SettingRow::Toggle, tr("Reduced Motion", "Reduced Motion"),
+                        !config_.animations ? tr("—", "—") : (config_.reduceMotion ? yes : no), config_.animations,
+                        config_.animations
+                            ? tr("Уменьшает интенсивность движения: переходы короче, без крупных смещений; состояния и фокус остаются понятными.",
+                                 "Reduces motion intensity: shorter transitions without large movement; state and focus stay clear.")
+                            : tr("Недоступно, пока анимации выключены. Включите анимации, чтобы пользоваться Reduced Motion.",
+                                 "Unavailable while animations are off. Turn animations on to use Reduced Motion.")});
+        rows.push_back({SettingRow::Toggle, tr("Эффекты обоев", "Wallpaper effects"), config_.wallpaperEffects ? yes : no, true,
+                        tr("Декоративные свечения и ленты на фоне. Градиент и цветовая композиция темы сохраняются.",
+                           "Decorative wallpaper glows and ribbons. The theme gradient and colour composition stay intact.")});
+        rows.push_back({SettingRow::Toggle, tr("24-часовой формат", "24-hour clock"), config_.clock24 ? yes : no, true,
+                        tr("Формат времени в часах, верхней панели и виджетах: 24 часа или 12 часов с AM/PM.",
+                           "Time format in clocks, the top bar and widgets: 24-hour or 12-hour with AM/PM.")});
     } else if (section == 1) {
         const int n = static_cast<int>(config_.desktops.size());
         rows.push_back({SettingRow::Action, tr("Менеджер рабочих столов", "Desktop manager"),
-                        tr("Открыть", "Open"), true});
+                        tr("Открыть", "Open"), true,
+                        tr("Открыть обзор всех рабочих столов: переименование, удаление, порядок и переход.",
+                           "Open the overview of all desktops: rename, delete, reorder and switch.")});
         rows.push_back({SettingRow::Choice, tr("Активный стол", "Active desktop"),
-                        std::to_string(di + 1) + " / " + std::to_string(n) + " · " + desk.name, true});
+                        std::to_string(di + 1) + " / " + std::to_string(n) + " · " + desk.name, true,
+                        tr("Текущий рабочий стол. Переключайте его здесь или кнопками L/R на рабочем столе.",
+                           "Current desktop. Switch it here or with L/R on the desktop.")});
         rows.push_back({SettingRow::Action, tr("Переименовать стол", "Rename desktop"),
-                        tr("Изменить…", "Change…"), true});
+                        tr("Изменить…", "Change…"), true,
+                        tr("Задать активному рабочему столу понятное имя (до 28 символов).",
+                           "Give the active desktop a clear name (up to 28 characters).")});
         rows.push_back({SettingRow::Choice, tr("Обои этого стола", "Wallpaper of this desktop"),
-                        wallpaperName(desk.wallpaper), true});
+                        wallpaperName(desk.wallpaper), true,
+                        tr("Фон активного рабочего стола. Обои хранятся отдельно для каждого стола.",
+                           "Background of the active desktop. Wallpapers are stored per desktop.")});
         rows.push_back({SettingRow::Action, tr("Добавить рабочий стол", "Add desktop"),
-                        n < kMaxDesktops ? tr("+ Новый стол", "+ New desktop") : tr("Лимит 12", "Limit 12"), n < kMaxDesktops});
+                        n < kMaxDesktops ? tr("+ Новый стол", "+ New desktop") : tr("Лимит 12", "Limit 12"), n < kMaxDesktops,
+                        tr("Создать новый пустой рабочий стол. Всего поддерживается до 12 столов.",
+                           "Create a new empty desktop. Up to 12 desktops are supported.")});
         rows.push_back({SettingRow::Danger, tr("Удалить этот стол", "Delete this desktop"),
-                        tr("Удалить", "Delete"), n > 1});
+                        tr("Удалить", "Delete"), n > 1,
+                        tr("Удалить активный рабочий стол и его карточки (файлы и игры не удаляются). Последний стол удалить нельзя.",
+                           "Remove the active desktop and its cards (files and games are not deleted). The last desktop cannot be removed.")});
+        rows.push_back({SettingRow::Toggle, tr("Зацикливать столы", "Wrap desktops"), config_.desktopWrap ? yes : no, true,
+                        tr("При переключении L/R с последнего стола переходить на первый и наоборот. Если выключено, переход останавливается на краю.",
+                           "L/R wraps from the last desktop to the first and back. When off, switching stops at the edge.")});
+        rows.push_back({SettingRow::Toggle, tr("Контекстные панели у карточки", "Anchor context panels"), config_.contextAnchored ? yes : no, true,
+                        tr("Меню карточки открывается рядом с ней; при выключении — по центру экрана.",
+                           "Card menus open next to the tile; when off they open centred on screen.")});
+        rows.push_back({SettingRow::Toggle, tr("Подсказки кнопок внизу", "Show bottom key hints"), config_.showKeyHints ? yes : no, true,
+                        tr("Показывать нижние подсказки управления. Сами действия и экран «Управление» продолжают работать.",
+                           "Show the bottom control hints. Actions and the Controls guide keep working either way.")});
+        rows.push_back({SettingRow::Info, tr("Сетка рабочего стола", "Desktop grid"), "6×3", true,
+                        tr("Сетка фиксирована: 6 столбцов × 3 строки, 6 допустимых размеров плиток. Свободные ячейки показываются в режиме правки.",
+                           "The grid is fixed: 6 columns × 3 rows with 6 tile sizes. Free cells are shown in edit mode.")});
     } else if (section == 2) {
         rows.push_back({SettingRow::Action, tr("Обновить сведения", "Refresh information"),
-                        tr("Обновить", "Refresh"), true});
-        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true});
+                        tr("Обновить", "Refresh"), true,
+                        tr("Заново запросить у консоли батарею, память, SD-карту, сеть, контроллеры и прошивку.",
+                           "Re-query battery, memory, SD card, network, controllers and firmware from the console.")});
+        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true,
+                        tr("Версия установленного homebrew-приложения DeskNX.", "Installed DeskNX homebrew version.")});
         std::string fw = tr("Недоступно", "Unavailable");
-        if (sysInfo_.firmwareKnown) {
-            fw = "Atmosphère " + sysInfo_.firmware;
-        }
-        rows.push_back({SettingRow::Info, tr("Прошивка", "Firmware"), fw, true});
+        if (sysInfo_.firmwareKnown) fw = "Atmosphère " + sysInfo_.firmware;
+        rows.push_back({SettingRow::Info, tr("Прошивка", "Firmware"), fw, true,
+                        tr("Версия Atmosphere/прошивки, определённая системой. «Недоступно» означает, что сервис не ответил.",
+                           "Atmosphere/firmware version reported by the system. Unavailable means the service did not answer.")});
         rows.push_back({SettingRow::Info, tr("Режим запуска", "Launch mode"),
                         sysInfo_.fullApplication ? tr("Полный доступ (приложение)", "Full access (application)")
                                                  : tr("Режим апплета (ограничен)", "Applet mode (limited)"),
-                        true});
+                        true,
+                        tr("Полный доступ (title override) даёт максимум возможностей; режим апплета ограничен системой (включая выбор профиля).",
+                           "Title override gives full access; applet mode is limited by the system (profile selection in particular).")});
         rows.push_back({SettingRow::Info, tr("Никнейм консоли", "Console nickname"),
-                        statusText(sysInfo_.nicknameKnown, sysInfo_.nickname), true});
+                        statusText(sysInfo_.nicknameKnown, sysInfo_.nickname), true,
+                        tr("Имя консоли из системных настроек. Недоступно, если сервис не вернул значение.",
+                           "Console name from system settings. Unavailable when the service has no value.")});
         rows.push_back({SettingRow::Info, tr("Память процесса", "Process memory"),
                         sysInfo_.memoryKnown ? formatSize(sysInfo_.memUsed) + " / " + formatSize(sysInfo_.memTotal)
                                              : tr("Недоступно", "Unavailable"),
-                        true});
+                        true,
+                        tr("Использование памяти текущим процессом DeskNX и доступный лимит.",
+                           "Memory used by the current DeskNX process and the available limit.")});
         rows.push_back({SettingRow::Info, tr("Свободное место SD", "SD free space"),
                         sysInfo_.storageKnown ? formatSize(sysInfo_.sdFree) + " " + tr("из", "of") + " " +
                                                     formatSize(sysInfo_.sdTotal)
                                               : tr("Недоступно", "Unavailable"),
-                        true});
+                        true,
+                        tr("Свободное и общее место на SD-карте по данным файловой системы.",
+                           "Free and total SD card space reported by the filesystem.")});
         rows.push_back({SettingRow::Action, tr("SteamGridDB API key", "SteamGridDB API key"),
-                        config_.steamGridDbKey.empty() ? tr("Не задан", "Not set") : tr("Задан", "Set"), true});
+                        config_.steamGridDbKey.empty() ? tr("Не задан", "Not set") : tr("Задан", "Set"), true,
+                        tr("Личный ключ SteamGridDB для загрузки обложек Grid/Hero. Хранится локально в конфиге.",
+                           "Your personal SteamGridDB key for Grid/Hero covers. Stored locally in the config.")});
+        rows.push_back({SettingRow::Action, tr("Диагностика", "Runtime diagnostics"),
+                        tr("Открыть", "Open"), true,
+                        tr("Экран с живыми показателями: FPS, память, сеть, контроллеры, сканирование и профиль.",
+                           "Live readings screen: FPS, memory, network, controllers, scan and profile.")});
+        std::string comps = tr("Сеть: ", "Network: ");
+        if (!sysInfo_.netKnown) comps += tr("нет данных", "unknown");
+        else comps += sysInfo_.netConnected ? tr("подключена", "connected") : tr("отключена", "offline");
+        comps += tr(" · Контроллеры: ", " · Controllers: ");
+        if (!sysInfo_.controllersKnown) comps += tr("нет данных", "unknown");
+        else comps += std::to_string(sysInfo_.controllerCount);
+        rows.push_back({SettingRow::Info, tr("Состояние компонентов", "Component status"), comps, true,
+                        tr("Краткая сводка сетевого сервиса и контроллеров. Полные значения — на экране «Диагностика».",
+                           "Short summary of the network service and controllers. Full values are on the Diagnostics screen.")});
+        rows.push_back({SettingRow::Danger, tr("Сбросить настройки", "Reset settings"),
+                        tr("Сбросить", "Reset"), true,
+                        tr("Вернуть оформление, анимации и поведение рабочего пространства к значениям по умолчанию. Столы, избранное и файлы сохраняются.",
+                           "Restore appearance, motion and workspace behaviour to defaults. Desktops, favourites and files are kept.")});
     } else if (section == 4) {
-        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true});
-        rows.push_back({SettingRow::Info, tr("Репозиторий", "Repository"), "truegromle-boop/SWIDESKNX", true});
+        rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true,
+                        tr("Версия DeskNX и дата сборки приложения.", "DeskNX version and app build.")});
+        rows.push_back({SettingRow::Info, tr("Репозиторий", "Repository"), "truegromle-boop/SWIDESKNX", true,
+                        tr("Исходный код и релизы проекта на GitHub.", "Project source code and releases on GitHub.")});
         rows.push_back({SettingRow::Info, tr("Сторонние компоненты", "Third-party components"),
-                        "Inter · stb · nlohmann/json", true});
+                        "Inter · stb · nlohmann/json", true,
+                        tr("Шрифт Inter, stb_image/stb_truetype и nlohmann/json; сведения об авторах — в README.",
+                           "Inter font, stb_image/stb_truetype and nlohmann/json; credits are in the README.")});
         rows.push_back({SettingRow::Danger, tr("Сбросить оформление", "Reset appearance"),
-                        tr("Сбросить", "Reset"), true});
-        rows.push_back({SettingRow::Action, tr("Выход из DeskNX", "Exit DeskNX"), tr("Выйти", "Exit"), true});
+                        tr("Сбросить", "Reset"), true,
+                        tr("Сбросить тему, акцент, обои и анимации. Раскладка, избранное и файлы не затрагиваются.",
+                           "Reset theme, accent, wallpapers and animations. Layout, favourites and files are kept.")});
+        rows.push_back({SettingRow::Action, tr("Выход из DeskNX", "Exit DeskNX"), tr("Выйти", "Exit"), true,
+                        tr("Сохранить настройки и закрыть DeskNX, вернувшись в hbmenu или систему.",
+                           "Save settings and close DeskNX, returning to hbmenu or the system.")});
     }
     return rows;
 }
@@ -901,10 +1032,35 @@ void App::toggleAnimations() {
         focusAnim_ = 1.0f;
         focusAnimActive_ = false;
         libScrollRow_ = static_cast<float>(libScrollTargetRow_);
+        settingsScroll_ = static_cast<float>(settingsTopRow_ * 52);
+        transitionActive_ = false;
+        cardMorphs_.clear();
+    } else {
+        bumpFocus();
     }
     saveConfig();
     dirty_ = true;
     showToast(config_.animations ? tr("Анимации включены", "Animations on") : tr("Анимации выключены", "Animations off"),
+              0);
+}
+
+void App::toggleReduceMotion() {
+    if (!config_.animations) return;
+    config_.reduceMotion = !config_.reduceMotion;
+    saveConfig();
+    dirty_ = true;
+    showToast(config_.reduceMotion ? tr("Reduced Motion включён", "Reduced Motion on")
+                                   : tr("Reduced Motion выключен", "Reduced Motion off"),
+              0);
+}
+
+void App::toggleWallpaperEffects() {
+    config_.wallpaperEffects = !config_.wallpaperEffects;
+    applyPalette();
+    saveConfig();
+    dirty_ = true;
+    showToast(config_.wallpaperEffects ? tr("Эффекты обоев включены", "Wallpaper effects on")
+                                       : tr("Эффекты обоев выключены", "Wallpaper effects off"),
               0);
 }
 
@@ -917,30 +1073,91 @@ void App::toggleClock24() {
               0);
 }
 
+void App::changeBehaviorSetting(int index) {
+    if (index == 0) {
+        config_.desktopWrap = !config_.desktopWrap;
+        saveConfig();
+        dirty_ = true;
+        showToast(config_.desktopWrap ? tr("Зацикливание столов включено", "Desktop wrap on")
+                                      : tr("Зацикливание столов выключено", "Desktop wrap off"),
+                  0);
+    } else if (index == 1) {
+        config_.contextAnchored = !config_.contextAnchored;
+        saveConfig();
+        dirty_ = true;
+        showToast(config_.contextAnchored ? tr("Контекстные панели у карточки", "Context panels anchored")
+                                          : tr("Контекстные панели по центру", "Context panels centred"),
+                  0);
+    } else if (index == 2) {
+        config_.showKeyHints = !config_.showKeyHints;
+        saveConfig();
+        dirty_ = true;
+        showToast(config_.showKeyHints ? tr("Подсказки кнопок показаны", "Bottom key hints shown")
+                                       : tr("Подсказки кнопок скрыты", "Bottom key hints hidden"),
+                  0);
+    }
+}
+
+void App::ensureSettingsRowVisible() {
+    const int count = settingsRowCount();
+    const int visible = 7;
+    int top = std::clamp(settingsTopRow_, 0, std::max(0, count - visible));
+    if (settingsRow_ < top) top = settingsRow_;
+    else if (settingsRow_ >= top + visible) top = settingsRow_ - visible + 1;
+    settingsTopRow_ = std::clamp(top, 0, std::max(0, count - visible));
+    if (!config_.animations) settingsScroll_ = static_cast<float>(settingsTopRow_ * 52);
+}
+
+void App::openSectionShortcut(int section) {
+    if (screen_ != Screen::Settings) settingsReturn_ = screen_ == Screen::Library ? Screen::Library : Screen::Desktop;
+    overlay_ = Overlay::None;
+    screen_ = Screen::Settings;
+    settingsSection_ = std::clamp(section, 0, 4);
+    settingsRow_ = 0;
+    settingsTopRow_ = 0;
+    settingsScroll_ = 0.0f;
+    focusArea_ = FocusArea::Content;
+    dirty_ = true;
+}
+
 void App::changeSetting(int delta) {
     if (delta == 0) return;
     auto rows = settingRows(settingsSection_);
     if (settingsRow_ < 0 || settingsRow_ >= static_cast<int>(rows.size())) return;
     if (!rows[static_cast<size_t>(settingsRow_)].enabled) return;
     const int row = settingsRow_;
+    const bool want = delta > 0;
     if (settingsSection_ == 0) {
         if (row == 0) changeTheme(delta);
         else if (row == 1) changeAccent(delta);
         else if (row == 2) changeWallpaper(delta);
         else if (row == 3) changeLanguage(delta);
-        else if (row == 4 || row == 5) {
-            bool want = delta > 0;
-            bool &flag = (row == 4) ? config_.animations : config_.clock24;
-            if (flag == want) return;
-            if (row == 4) {
-                toggleAnimations();
-            } else {
-                toggleClock24();
-            }
+        else if (row == 4) {
+            if (config_.animations == want) return;
+            toggleAnimations();
+        } else if (row == 5) {
+            if (!config_.animations || config_.reduceMotion == want) return;
+            toggleReduceMotion();
+        } else if (row == 6) {
+            if (config_.wallpaperEffects == want) return;
+            toggleWallpaperEffects();
+        } else if (row == 7) {
+            if (config_.clock24 == want) return;
+            toggleClock24();
         }
     } else if (settingsSection_ == 1) {
         if (row == 1) switchDesktop(delta, true);
         else if (row == 3) changeWallpaper(delta);
+        else if (row == 6) {
+            if (config_.desktopWrap == want) return;
+            changeBehaviorSetting(0);
+        } else if (row == 7) {
+            if (config_.contextAnchored == want) return;
+            changeBehaviorSetting(1);
+        } else if (row == 8) {
+            if (config_.showKeyHints == want) return;
+            changeBehaviorSetting(2);
+        }
     }
 }
 
@@ -953,7 +1170,10 @@ void App::activateSetting() {
         if (row <= 2) changeSetting(1);
         else if (row == 3) changeLanguage(1);
         else if (row == 4) toggleAnimations();
-        else if (row == 5) toggleClock24();
+        else if (row == 5) {
+            if (config_.animations) toggleReduceMotion();
+        } else if (row == 6) toggleWallpaperEffects();
+        else if (row == 7) toggleClock24();
     } else if (settingsSection_ == 1) {
         if (row == 0) openDesktopManager();
         else if (row == 1) changeSetting(1);
@@ -961,12 +1181,19 @@ void App::activateSetting() {
         else if (row == 3) changeWallpaper(1);
         else if (row == 4) dmAddDesktop();
         else if (row == 5) dmRequestDelete();
+        else if (row == 6) changeBehaviorSetting(0);
+        else if (row == 7) changeBehaviorSetting(1);
+        else if (row == 8) changeBehaviorSetting(2);
     } else if (settingsSection_ == 2) {
         if (row == 0) {
             refreshSystem(true);
             showToast(tr("Сведения обновлены", "Information refreshed"), 1);
         } else if (row == 7) {
             requestSteamGridDbKey();
+        } else if (row == 8) {
+            openDiagnostics();
+        } else if (row == 10) {
+            requestResetAllSettings();
         }
     } else if (settingsSection_ == 4) {
         if (row == 3) {
@@ -982,17 +1209,24 @@ void App::navigateSettings(uint32_t p) {
     if (p & Btn::Prev) {
         settingsSection_ = (settingsSection_ + 4) % 5;
         settingsRow_ = 0;
+        settingsTopRow_ = 0;
+        settingsScroll_ = 0.0f;
+        bumpFocus();
         dirty_ = true;
         return;
     }
     if (p & Btn::Next) {
         settingsSection_ = (settingsSection_ + 1) % 5;
         settingsRow_ = 0;
+        settingsTopRow_ = 0;
+        settingsScroll_ = 0.0f;
+        bumpFocus();
         dirty_ = true;
         return;
     }
     if (p & Btn::Back) {
         screen_ = settingsReturn_;
+        focusArea_ = FocusArea::Content;
         dirty_ = true;
         return;
     }
@@ -1000,20 +1234,31 @@ void App::navigateSettings(uint32_t p) {
         activateSetting();
         return;
     }
-    int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
-    int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
-    if (dy) {
-        int cnt = settingsRowCount();
-        if (cnt > 0) {
-            int nr = std::clamp(settingsRow_ + dy, 0, cnt - 1);
-            if (nr != settingsRow_) {
-                settingsRow_ = nr;
-                dirty_ = true;
-            }
+    const int cnt = settingsRowCount();
+    if (p & Btn::Up) {
+        if (cnt <= 0 || settingsRow_ <= 0) {
+            enterTopBar();
+            return;
         }
-    } else if (dx) {
-        changeSetting(dx);
+        settingsRow_ = std::clamp(settingsRow_ - 1, 0, cnt - 1);
+        bumpFocus();
+        ensureSettingsRowVisible();
+        dirty_ = true;
+        return;
     }
+    if (p & Btn::Down) {
+        if (cnt <= 0 || settingsRow_ >= cnt - 1) {
+            enterDock();
+            return;
+        }
+        settingsRow_ = std::clamp(settingsRow_ + 1, 0, cnt - 1);
+        bumpFocus();
+        ensureSettingsRowVisible();
+        dirty_ = true;
+        return;
+    }
+    int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    if (dx) changeSetting(dx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1059,7 +1304,7 @@ void App::openCardContext(int cardIndex, float ax, float ay) {
                 items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
             }
         },
-        true, ax, ay);
+        config_.contextAnchored, ax, ay);
     (void)card;
 }
 
@@ -1626,6 +1871,8 @@ void App::performConfirm() {
         config_.theme = "aurora";
         config_.accent = "auto";
         config_.animations = true;
+        config_.reduceMotion = false;
+        config_.wallpaperEffects = true;
         config_.clock24 = true;
         for (Desktop &d : config_.desktops) d.wallpaper = "aurora";
         applyPalette();
@@ -1634,6 +1881,25 @@ void App::performConfirm() {
         overlay_ = confirm_.returnTo;
         dirty_ = true;
         showToast(tr("Оформление сброшено", "Appearance reset"), 1);
+        return;
+    }
+    if (act == ConfirmAction::ResetAllSettings) {
+        config_.theme = "aurora";
+        config_.accent = "auto";
+        config_.animations = true;
+        config_.reduceMotion = false;
+        config_.wallpaperEffects = true;
+        config_.clock24 = true;
+        config_.desktopWrap = true;
+        config_.contextAnchored = true;
+        config_.showKeyHints = true;
+        for (Desktop &d : config_.desktops) d.wallpaper = "aurora";
+        applyPalette();
+        applyWallpaperNow(true);
+        saveConfig();
+        overlay_ = confirm_.returnTo;
+        dirty_ = true;
+        showToast(tr("Настройки сброшены", "Settings reset"), 1);
         return;
     }
     overlay_ = confirm_.returnTo;
@@ -1650,6 +1916,23 @@ void App::requestResetAppearance() {
     cs.confirmLabel = tr("Сбросить", "Reset");
     cs.cancelLabel = tr("Отмена", "Cancel");
     cs.action = ConfirmAction::ResetAppearance;
+    cs.destructive = false;
+    cs.showCancel = true;
+    cs.focus = 1;
+    cs.returnTo = Overlay::None;
+    openConfirm(cs);
+}
+
+void App::requestResetAllSettings() {
+    ConfirmState cs;
+    cs.title = tr("Сбросить настройки?", "Reset settings?");
+    cs.message = tr("Оформление, анимации, обои и поведение рабочего пространства вернутся к значениям по умолчанию. "
+                    "Рабочие столы, раскладка, избранное и файлы сохранятся.",
+                    "Appearance, motion, wallpapers and workspace behaviour will return to defaults. Desktops, layout, "
+                    "favourites and files are kept.");
+    cs.confirmLabel = tr("Сбросить", "Reset");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    cs.action = ConfirmAction::ResetAllSettings;
     cs.destructive = false;
     cs.showCancel = true;
     cs.focus = 1;

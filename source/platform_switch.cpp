@@ -769,6 +769,7 @@ public:
         if (b & HidNpadButton_ZR) h |= Btn::Rescan;
         if (b & HidNpadButton_Plus) h |= Btn::Plus;
         if (b & HidNpadButton_Minus) h |= Btn::Minus;
+        if (b & (HidNpadButton_StickL | HidNpadButton_StickR)) h |= Btn::Tools;
 
         const bool stickUp = (b & HidNpadButton_StickLUp) || (b & HidNpadButton_StickRUp);
         const bool stickDown = (b & HidNpadButton_StickLDown) || (b & HidNpadButton_StickRDown);
@@ -784,14 +785,25 @@ public:
         size_t n = hidGetTouchScreenStates(&ts, 1);
         if (n > 0 && ts.count > 0) {
             const HidTouchState &t = ts.touches[0];
+            const float tx = static_cast<float>(t.x);
+            const float ty = static_cast<float>(t.y);
             if (!touchActive_ || t.finger_id != touchFinger_) {
                 touchActive_ = true;
                 touchFinger_ = t.finger_id;
-                lastTouchX_ = static_cast<float>(t.x);
-                lastTouchY_ = static_cast<float>(t.y);
+                lastTouchX_ = tx;
+                lastTouchY_ = ty;
                 in.touchDown = true;
-                in.touchX = lastTouchX_;
-                in.touchY = lastTouchY_;
+                in.touchHeld = true;
+                in.touchX = tx;
+                in.touchY = ty;
+            } else {
+                in.touchHeld = true;
+                in.touchDX = tx - lastTouchX_;
+                in.touchDY = ty - lastTouchY_;
+                in.touchX = tx;
+                in.touchY = ty;
+                lastTouchX_ = tx;
+                lastTouchY_ = ty;
             }
         } else if (touchActive_) {
             touchActive_ = false;
@@ -1421,6 +1433,20 @@ public:
         HidLaControllerSupportResultInfo result {};
         const Result rc = hidLaShowControllerSupport(&result, &arg);
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openControllersMenu result", rc);
+        return R_SUCCEEDED(rc);
+    }
+
+    bool requestReboot() override {
+        LOG_INFO("platform: requestReboot begin");
+        const Result rc = appletRequestToReboot();
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestReboot result", rc);
+        return R_SUCCEEDED(rc);
+    }
+
+    bool requestShutdown() override {
+        LOG_INFO("platform: requestShutdown begin");
+        const Result rc = appletRequestToShutdown();
+        logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: requestShutdown result", rc);
         return R_SUCCEEDED(rc);
     }
 

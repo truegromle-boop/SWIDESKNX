@@ -295,11 +295,14 @@ void App::drawTopBar(Canvas &c) {
     textVC(c, 54, 22, 32, ds, "D");
     textVL(c, 80, 14, 48, bs, "DeskNX");
 
-    // Quick tools: settings, gallery, controllers.
-    const Icon toolIcons[3] = {Icon::Settings, Icon::Folder, Icon::Gamepad};
-    for (int i = 0; i < 3; ++i) {
+    // Quick tools: settings, gallery, controllers and the tools menu.
+    const Icon toolIcons[4] = {Icon::Settings, Icon::Folder, Icon::Gamepad, Icon::More};
+    for (int i = 0; i < 4; ++i) {
         const float bx = 184.0f + static_cast<float>(i) * 48.0f;
-        const bool active = (i == 0 && screen_ == Screen::Settings);
+        const bool active = (i == 0 && screen_ == Screen::Settings && overlay_ == Overlay::None) ||
+                            (i == 3 && (overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
+                                        overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
+                                        overlay_ == Overlay::Diagnostics));
         drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 14.0f, active, true);
         if (active) c.strokeRoundRect(bx + 1.0f, 17.0f, 42.0f, 42.0f, 13.0f, 1.6f, pal_.accent);
         drawIcon(c, toolIcons[i], bx + 22.0f, 38.0f, 20.0f, active ? pal_.accent : pal_.text);
@@ -433,6 +436,7 @@ void App::addTopBarHits() {
     addHit("top:settings", 184.0f, 16.0f, 44.0f, 44.0f);
     addHit("top:gallery", 232.0f, 16.0f, 44.0f, 44.0f);
     addHit("top:pads", 280.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:tools", 328.0f, 16.0f, 44.0f, 44.0f);
     if (screen_ == Screen::Desktop) {
         const float pillW = 280.0f, pillH = 50.0f, pillY = 13.0f;
         const float pillX = kW * 0.5f - pillW * 0.5f;
@@ -492,6 +496,8 @@ void App::drawTopBarCached(Canvas &c) {
         key += '|';
         key += std::to_string(settingsSection_);
     }
+    key += (overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings || overlay_ == Overlay::AddWidgets ||
+            overlay_ == Overlay::Power || overlay_ == Overlay::Diagnostics) ? "|t1" : "|t0";
     if (!topbarCacheValid_ || topbarCacheKey_ != key || topbarCache_.w != c.w) {
         if (topbarCache_.w != c.w || topbarCache_.h != 112) topbarCache_.resize(c.w, 112);
         topbarCache_.clear(RGBA{0, 0, 0, 0});
@@ -500,6 +506,21 @@ void App::drawTopBarCached(Canvas &c) {
         topbarCacheValid_ = true;
     }
     c.blit(topbarCache_, 0.0f, 0.0f, 1.0f);
+    if (focusArea_ == FocusArea::TopBar && overlay_ == Overlay::None) {
+        const auto items = topBarFocusItems();
+        if (!items.empty()) {
+            const int idx = std::clamp(topBarFocus_, 0, static_cast<int>(items.size()) - 1);
+            const std::string &act = items[static_cast<size_t>(idx)];
+            const RectF r = topBarItemRect(act);
+            const float fp = focusPhase();
+            float rad = 16.0f;
+            if (act == "top:deskpill" || act == "top:profile") rad = 25.0f;
+            else if (act == "top:prevdesk" || act == "top:nextdesk") rad = 20.0f;
+            c.softShadow(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 12.0f, 2.0f,
+                         alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(130.0f * fp, 0.0f, 255.0f))));
+            c.strokeRoundRect(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 2.2f, pal_.accent);
+        }
+    }
     addTopBarHits();
 }
 
@@ -552,6 +573,11 @@ void App::drawDock(Canvas &c) {
             ts.color = pal_.textDim;
             textVL(c, gx + 26.0f, ty, th, ts, label);
         }
+        if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
+            c.softShadow(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 12.0f, 2.0f,
+                         alphaOf(pal_.accent, 110));
+            c.strokeRoundRect(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 2.2f, pal_.accent);
+        }
         addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
     }
 }
@@ -562,7 +588,7 @@ void App::drawDock(Canvas &c) {
 
 void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right) {
     // Modal overlays cover the screen and carry their own cues; page hints would be stale there.
-    if (launching_ || overlay_ != Overlay::None) return;
+    if (launching_ || overlay_ != Overlay::None || !config_.showKeyHints) return;
     const float y = 692.0f;
     const float h = 28.0f;
     // Left group.
@@ -666,6 +692,7 @@ void App::render(Canvas &canvas) {
     if (overlay_ == Overlay::None || overlay_ == Overlay::DesktopManager) drawToast(canvas);
     if (trace) LOG_INFO("render: toast done");
     if (launching_ || overlay_ == Overlay::Launching) drawLaunchingOverlay(canvas);
+    blendTransition(canvas);
     if (trace) {
         LOG_INFO("render: first frame complete hits=%zu", hits_.size());
         renderTrace_ = false;

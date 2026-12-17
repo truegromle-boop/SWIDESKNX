@@ -29,7 +29,7 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	DeskNX
 APP_AUTHOR	:=	truegromle-boop
-APP_VERSION	:=	1.2.0
+APP_VERSION	:=	1.3.0
 
 #---------------------------------------------------------------------------------
 # options for code generation

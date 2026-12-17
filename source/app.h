@@ -21,9 +21,11 @@ struct RectF {
 };
 
 enum class Screen { Desktop, Library, Settings };
-enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles };
+enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics };
+enum class FocusArea { Content, TopBar, Dock };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
-enum class ConfirmAction { None, DeleteDesktop, ResetAppearance };
+enum class ConfirmAction { None, DeleteDesktop, ResetAppearance, ResetAllSettings };
 
 struct LibraryItem {
     std::string id;
@@ -115,6 +117,7 @@ struct SettingRow {
     std::string label;
     std::string value;
     bool enabled = true;
+    std::string description;
 };
 
 struct SgdbUiState {
@@ -200,6 +203,34 @@ private:
     int heldOrigCol_ = 0, heldOrigRow_ = 0;
     float focusAnim_ = 1.0f;
     bool focusAnimActive_ = false;
+    FocusArea focusArea_ = FocusArea::Content;
+    int topBarFocus_ = 0;
+    int dockFocus_ = 0;
+    struct CardMorph {
+        RectF from;
+        float t = 0.0f;
+    };
+    std::unordered_map<std::string, CardMorph> cardMorphs_;
+    std::unordered_map<std::string, RectF> seenCardRects_;
+    int seenCardDesktop_ = -1;
+    Canvas transitionCanvas_;
+    bool transitionActive_ = false;
+    float transitionT_ = 0.0f;
+    float transitionDur_ = 0.14f;
+    bool hasRenderedFrame_ = false;
+    int viewScreen_ = -1;
+    int viewOverlay_ = -1;
+    int viewDesktop_ = -1;
+    std::string viewTheme_;
+    float fps_ = 0.0f;
+    float frameMs_ = 0.0f;
+    // Touch gesture state.
+    bool touchTapPending_ = false;
+    bool touchDragging_ = false;
+    float touchPendingX_ = 0.0f, touchPendingY_ = 0.0f;
+    float touchScrollAccum_ = 0.0f;
+    bool editTouchDrag_ = false;
+    bool editTouchMoved_ = false;
     std::string wpFrom_ = "aurora";
     std::string wpTo_ = "aurora";
     float wpFade_ = 1.0f;
@@ -232,9 +263,17 @@ private:
     std::vector<ConsoleProfile> profiles_;
     int profileIndex_ = 0;
 
+    // overlays: tools & quick settings
+    int toolsFocus_ = 0;
+    int quickSettingsFocus_ = 0;
+    int addWidgetsFocus_ = 0;
+    int powerFocus_ = 0;
+
     // settings
     int settingsSection_ = 0;
     int settingsRow_ = 0;
+    int settingsTopRow_ = 0;
+    float settingsScroll_ = 0.0f;
 
     // input
     uint32_t prevHeld_ = 0;
@@ -286,7 +325,7 @@ private:
     // ----- input actions: desktop -----
     void switchDesktop(int delta, bool wrap);
     void onEnterDesktop();
-    void moveDesktopFocus(int dx, int dy);
+    bool moveDesktopFocus(int dx, int dy);
     int cardAtCell(int col, int row) const;
     void enterEditMode();
     void exitEditMode();
@@ -327,8 +366,58 @@ private:
     void changeAccent(int delta);
     void changeLanguage(int delta);
     void toggleAnimations();
+    void toggleReduceMotion();
+    void toggleWallpaperEffects();
     void toggleClock24();
+    void changeBehaviorSetting(int index);
     void applyWallpaperNow(bool animate);
+    void ensureSettingsRowVisible();
+    void openSectionShortcut(int section);
+
+    // ----- motion & transitions -----
+    float motionDuration(float base) const;
+    float focusPhase() const;
+    void bumpFocus();
+    void maybeStartTransition(Canvas &canvas);
+    void blendTransition(Canvas &canvas);
+    void updateCardMorphs(float dt);
+    void trackCardGeometry();
+    RectF morphRectFor(const std::string &itemId, const RectF &target) const;
+    bool cardMorphing(const std::string &itemId) const;
+
+    // ----- focus navigation: top bar & dock -----
+    std::vector<std::string> topBarFocusItems() const;
+    RectF topBarItemRect(const std::string &action) const;
+    bool isTopBarAction(const std::string &action) const;
+    void enterTopBar();
+    void enterDock();
+    void navigateTopBar(uint32_t p);
+    void navigateDock(uint32_t p);
+    void activateTopBarItem();
+
+    // ----- tool menu, quick settings, widgets, power, diagnostics -----
+    void openTools();
+    void navigateTools(uint32_t p);
+    void activateToolCard(int index);
+    std::string toolCardState(int index) const;
+    void drawToolsOverlay(Canvas &c);
+    void openQuickSettings();
+    void navigateQuickSettings(uint32_t p);
+    int quickSettingRowCount() const;
+    void quickSettingChange(int row, int delta);
+    void quickSettingActivate(int row);
+    std::vector<SettingRow> quickSettingRows() const;
+    void drawQuickSettingsOverlay(Canvas &c);
+    void openAddWidgets();
+    void navigateAddWidgets(uint32_t p);
+    void activateAddWidget(int index);
+    void drawAddWidgetsOverlay(Canvas &c);
+    void openPowerMenu();
+    void navigatePowerMenu(uint32_t p);
+    void activatePowerItem(int index);
+    void drawPowerOverlay(Canvas &c);
+    void openDiagnostics();
+    void drawDiagnosticsOverlay(Canvas &c);
 
     // ----- overlays: menus & actions -----
     template <class F> void buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool anchored, float ax, float ay);
@@ -367,6 +456,7 @@ private:
     void dmRequestDelete();
     void dmRequestRename();
     void requestResetAppearance();
+    void requestResetAllSettings();
     void openConfirm(const ConfirmState &cs);
     void activateConfirm();
     void cancelConfirm();

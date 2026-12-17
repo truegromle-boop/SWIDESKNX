@@ -153,6 +153,7 @@ bool App::loadInitialConfig() {
 void App::applyPalette() {
     pal_ = makePalette(config_.theme, config_.accent);
     gUiStyle.cornerScale = pal_.cornerScale;
+    gWallpaperEffects = config_.wallpaperEffects;
     topbarCacheValid_ = false;
     bgCacheValid_ = false;
     widgetSprites_.clear();
@@ -306,6 +307,8 @@ std::string App::filterName(const std::string &filter) const {
     if (filter == "game") return tr("Игры", "Games");
     if (filter == "homebrew") return "Homebrew";
     if (filter == "widget") return tr("Виджеты", "Widgets");
+    if (filter == "favorites") return tr("Избранное", "Favorites");
+    if (filter == "recent") return tr("Недавние", "Recent");
     return tr("Все", "All");
 }
 
@@ -788,16 +791,22 @@ bool App::itemMatchesQuery(const LibraryItem &it, const std::string &query) cons
 
 void App::rebuildVisible(bool resetSelectionIfMissing) {
     (void)resetSelectionIfMissing;
-    auto passesFilter = [&](const LibraryItem &it) {
-        if (config_.filter == "game") return it.type == ObjType::Game;
-        if (config_.filter == "homebrew") return it.type == ObjType::Homebrew;
-        if (config_.filter == "widget") return it.type == ObjType::Widget;
-        return true;
-    };
     auto alphaKey = [&](const LibraryItem &it) { return lowerAsciiRu(displayTitle(it) + "\n" + it.id); };
     auto lastPlayed = [&](const std::string &id) -> uint64_t {
         auto st = config_.items.find(id);
         return st == config_.items.end() ? 0 : st->second.lastPlayed;
+    };
+    auto isFavorite = [&](const std::string &id) -> bool {
+        auto st = config_.items.find(id);
+        return st != config_.items.end() && st->second.favorite;
+    };
+    auto passesFilter = [&](const LibraryItem &it) {
+        if (config_.filter == "game") return it.type == ObjType::Game;
+        if (config_.filter == "homebrew") return it.type == ObjType::Homebrew;
+        if (config_.filter == "widget") return it.type == ObjType::Widget;
+        if (config_.filter == "recent") return lastPlayed(it.id) > 0;
+        if (config_.filter == "favorites") return isFavorite(it.id);
+        return true;
     };
 
     std::vector<LibraryItem *> list;
@@ -807,7 +816,7 @@ void App::rebuildVisible(bool resetSelectionIfMissing) {
         if (!itemMatchesQuery(it, libSearch_)) continue;
         list.push_back(&it);
     }
-    const std::string sort = config_.sort;
+    const std::string sort = config_.filter == "recent" ? std::string("recent") : config_.sort;
     std::sort(list.begin(), list.end(), [&](const LibraryItem *a, const LibraryItem *b) {
         if (sort == "recent") {
             uint64_t ra = lastPlayed(a->id), rb = lastPlayed(b->id);
@@ -924,8 +933,92 @@ void App::addNav(uint32_t held, float dt, uint32_t &pressed) {
 void App::handleInput(const RawInput &input, float dt) {
     uint32_t pressed = 0;
     addNav(input.held, dt, pressed);
+
+    // Touch gestures: library grid taps are deferred until release so a vertical
+    // swipe can scroll instead of activating a card. Desktop edit mode arms a
+    // drag after picking up a tile; releasing on a free cell drops it there.
     if (input.touchDown) {
-        if (handleTap(input.touchX, input.touchY)) return;
+        touchTapPending_ = false;
+        touchDragging_ = false;
+        touchScrollAccum_ = 0.0f;
+        editTouchDrag_ = false;
+        editTouchMoved_ = false;
+        const bool libGridTouch = overlay_ == Overlay::None && screen_ == Screen::Library &&
+                                  libFocus_ != LibFocus::Toolbar && input.touchX >= 65.0f && input.touchX <= 795.0f &&
+                                  input.touchY >= 152.0f && input.touchY <= 612.0f;
+        if (libGridTouch) {
+            touchTapPending_ = true;
+            touchPendingX_ = input.touchX;
+            touchPendingY_ = input.touchY;
+        } else {
+            handleTap(input.touchX, input.touchY);
+            if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
+                editTouchDrag_ = true;
+                editTouchMoved_ = false;
+            }
+        }
+    }
+    if (input.touchHeld && touchTapPending_) {
+        if (!touchDragging_) {
+            if (std::fabs(input.touchX - touchPendingX_) > 14.0f || std::fabs(input.touchY - touchPendingY_) > 14.0f) {
+                touchDragging_ = true;
+                touchScrollAccum_ = 0.0f;
+            }
+        }
+        if (touchDragging_ && screen_ == Screen::Library && overlay_ == Overlay::None && libFocus_ == LibFocus::Grid) {
+            touchScrollAccum_ += input.touchDY;
+            while (touchScrollAccum_ >= 44.0f) {
+                touchScrollAccum_ -= 44.0f;
+                moveGridVertical(-1);
+            }
+            while (touchScrollAccum_ <= -44.0f) {
+                touchScrollAccum_ += 44.0f;
+                moveGridVertical(1);
+            }
+        }
+    }
+    if (input.touchHeld && editTouchDrag_ && overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ &&
+        heldCard_ >= 0 && !config_.desktops.empty()) {
+        Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+        if (heldCard_ < static_cast<int>(d.cards.size())) {
+            const Card &c = d.cards[static_cast<size_t>(heldCard_)];
+            int col = static_cast<int>(std::floor((input.touchX - 65.0f) / 194.0f));
+            int row = static_cast<int>(std::floor((input.touchY - 96.0f) / 178.0f));
+            col = std::clamp(col, 0, kGridCols - c.w);
+            row = std::clamp(row, 0, kGridRows - c.h);
+            if (col != editCursorCol_ || row != editCursorRow_) {
+                editCursorCol_ = col;
+                editCursorRow_ = row;
+                editTouchMoved_ = true;
+                dirty_ = true;
+            }
+        }
+    }
+    if (input.touchUp) {
+        if (touchTapPending_) {
+            if (!touchDragging_) handleTap(touchPendingX_, touchPendingY_);
+            touchTapPending_ = false;
+            touchDragging_ = false;
+        }
+        if (editTouchDrag_) {
+            if (editTouchMoved_ && heldCard_ >= 0 && overlay_ == Overlay::None && screen_ == Screen::Desktop &&
+                editMode_ && !config_.desktops.empty()) {
+                Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                if (heldCard_ < static_cast<int>(d.cards.size())) {
+                    const Card &c = d.cards[static_cast<size_t>(heldCard_)];
+                    if (editCursorCol_ != heldOrigCol_ || editCursorRow_ != heldOrigRow_) {
+                        if (cardFits(d, editCursorCol_, editCursorRow_, c.w, c.h, heldCard_)) {
+                            editPickOrDrop();
+                        } else {
+                            showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
+                            dirty_ = true;
+                        }
+                    }
+                }
+            }
+            editTouchDrag_ = false;
+            editTouchMoved_ = false;
+        }
     }
     if (pressed) navigate(pressed);
 }
@@ -982,8 +1075,38 @@ void App::navigate(uint32_t p) {
     case Overlay::Profiles:
         navigateProfiles(p);
         return;
+    case Overlay::Tools:
+        navigateTools(p);
+        return;
+    case Overlay::QuickSettings:
+        navigateQuickSettings(p);
+        return;
+    case Overlay::AddWidgets:
+        navigateAddWidgets(p);
+        return;
+    case Overlay::Power:
+        navigatePowerMenu(p);
+        return;
+    case Overlay::Diagnostics:
+        if (p & (Btn::Confirm | Btn::Back | Btn::Context)) {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        }
+        return;
     case Overlay::None:
         break;
+    }
+    if (p & Btn::Tools) {
+        openTools();
+        return;
+    }
+    if (focusArea_ == FocusArea::TopBar) {
+        navigateTopBar(p);
+        return;
+    }
+    if (focusArea_ == FocusArea::Dock) {
+        navigateDock(p);
+        return;
     }
     if (screen_ == Screen::Desktop) navigateDesktop(p);
     else if (screen_ == Screen::Library) navigateLibrary(p);
@@ -1003,6 +1126,9 @@ void App::handleAction(const std::string &action) {
         screen_ = Screen::Settings;
         settingsSection_ = 2;
         settingsRow_ = 0;
+        settingsTopRow_ = 0;
+        settingsScroll_ = 0.0f;
+        focusArea_ = FocusArea::Content;
         dirty_ = true;
         return;
     }
@@ -1018,6 +1144,10 @@ void App::handleAction(const std::string &action) {
         dirty_ = true;
         return;
     }
+    if (action == "top:tools") {
+        openTools();
+        return;
+    }
     if (action == "top:profile") {
         openProfilePicker();
         return;
@@ -1031,6 +1161,90 @@ void App::handleAction(const std::string &action) {
     if (startsWith(action, "profile:")) {
         int idx = 0;
         if (parseIntStrict(action.substr(8), idx)) selectProfile(idx);
+        return;
+    }
+    if (startsWith(action, "tools:")) {
+        if (action == "tools:outside" || action == "tools:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "tools:panel") {
+            return;
+        } else if (startsWith(action, "tools:card:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(11), idx) && idx >= 0 && idx < 8) {
+                toolsFocus_ = idx;
+                activateToolCard(idx);
+            }
+        }
+        return;
+    }
+    if (startsWith(action, "qs:")) {
+        if (action == "qs:outside" || action == "qs:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "qs:panel") {
+            return;
+        } else if (startsWith(action, "qs:dec:") || startsWith(action, "qs:inc:")) {
+            const bool inc = startsWith(action, "qs:inc:");
+            int idx = 0;
+            if (parseIntStrict(action.substr(7), idx) && idx >= 0 && idx < quickSettingRowCount()) {
+                quickSettingsFocus_ = idx;
+                quickSettingChange(idx, inc ? 1 : -1);
+            }
+        } else if (startsWith(action, "qs:row:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(7), idx) && idx >= 0 && idx < quickSettingRowCount()) {
+                const auto rows = quickSettingRows();
+                const bool was = (quickSettingsFocus_ == idx);
+                quickSettingsFocus_ = idx;
+                bumpFocus();
+                if (idx < static_cast<int>(rows.size())) {
+                    const SettingRow &row = rows[static_cast<size_t>(idx)];
+                    if (row.enabled && (row.kind == SettingRow::Toggle || row.kind == SettingRow::Action ||
+                                        (row.kind == SettingRow::Choice && was))) {
+                        quickSettingActivate(idx);
+                    }
+                }
+                dirty_ = true;
+            }
+        }
+        return;
+    }
+    if (startsWith(action, "addw:")) {
+        if (action == "addw:outside" || action == "addw:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "addw:panel") {
+            return;
+        } else if (startsWith(action, "addw:row:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(9), idx) && idx >= 0 && idx < static_cast<int>(WidgetKind::Count)) {
+                addWidgetsFocus_ = idx;
+                activateAddWidget(idx);
+            }
+        }
+        return;
+    }
+    if (startsWith(action, "power:")) {
+        if (action == "power:outside" || action == "power:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "power:panel") {
+            return;
+        } else if (startsWith(action, "power:row:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(10), idx) && idx >= 0 && idx < 3) {
+                powerFocus_ = idx;
+                activatePowerItem(idx);
+            }
+        }
+        return;
+    }
+    if (startsWith(action, "diag:")) {
+        if (action == "diag:outside" || action == "diag:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        }
         return;
     }
     if (action == "sgdb:close" || action == "sgdb:back") {
@@ -1079,6 +1293,7 @@ void App::handleAction(const std::string &action) {
         overlay_ = Overlay::None;
         editMode_ = false;
         heldCard_ = -1;
+        focusArea_ = FocusArea::Content;
         if (screen_ != Screen::Library) {
             screen_ = Screen::Library;
             libFocus_ = LibFocus::Grid;
@@ -1090,10 +1305,13 @@ void App::handleAction(const std::string &action) {
             settingsReturn_ = screen_ == Screen::Library ? Screen::Library : Screen::Desktop;
             settingsSection_ = 0;
             settingsRow_ = 0;
+            settingsTopRow_ = 0;
+            settingsScroll_ = 0.0f;
         }
         overlay_ = Overlay::None;
         editMode_ = false;
         heldCard_ = -1;
+        focusArea_ = FocusArea::Content;
         screen_ = Screen::Settings;
         dirty_ = true;
     };
@@ -1101,6 +1319,7 @@ void App::handleAction(const std::string &action) {
         overlay_ = Overlay::None;
         editMode_ = false;
         heldCard_ = -1;
+        focusArea_ = FocusArea::Content;
         screen_ = Screen::Desktop;
         dirty_ = true;
     };
@@ -1223,12 +1442,20 @@ void App::handleAction(const std::string &action) {
         if (stripInt(action, "set:section:", v)) {
             settingsSection_ = std::clamp(v, 0, 4);
             settingsRow_ = 0;
+            settingsTopRow_ = 0;
+            settingsScroll_ = 0.0f;
+            focusArea_ = FocusArea::Content;
+            bumpFocus();
             dirty_ = true;
             return;
         }
         if (stripInt(action, "set:row:", v)) {
             int cnt = settingsRowCount();
-            if (cnt > 0) settingsRow_ = std::clamp(v, 0, cnt - 1);
+            if (cnt > 0) {
+                settingsRow_ = std::clamp(v, 0, cnt - 1);
+                bumpFocus();
+                ensureSettingsRowVisible();
+            }
             dirty_ = true;
             return;
         }
@@ -1237,6 +1464,8 @@ void App::handleAction(const std::string &action) {
             if (cnt > 0 && v >= 0 && v < cnt) {
                 bool inc = action.find(":inc:") != std::string::npos;
                 settingsRow_ = v;
+                bumpFocus();
+                ensureSettingsRowVisible();
                 changeSetting(inc ? 1 : -1);
             }
             return;
@@ -1245,9 +1474,14 @@ void App::handleAction(const std::string &action) {
             int cnt = settingsRowCount();
             if (cnt > 0 && v >= 0 && v < cnt) {
                 settingsRow_ = v;
+                bumpFocus();
+                ensureSettingsRowVisible();
                 auto rows = settingRows(settingsSection_);
-                if (v < static_cast<int>(rows.size()) && rows[static_cast<size_t>(v)].kind == SettingRow::Toggle)
-                    changeSetting(1);
+                if (v < static_cast<int>(rows.size()) && rows[static_cast<size_t>(v)].kind == SettingRow::Toggle &&
+                    rows[static_cast<size_t>(v)].enabled) {
+                    const bool on = rows[static_cast<size_t>(v)].value == "Вкл" || rows[static_cast<size_t>(v)].value == "On";
+                    changeSetting(on ? -1 : 1);
+                }
             }
             return;
         }
@@ -1255,6 +1489,8 @@ void App::handleAction(const std::string &action) {
             int cnt = settingsRowCount();
             if (cnt > 0 && v >= 0 && v < cnt) {
                 settingsRow_ = v;
+                bumpFocus();
+                ensureSettingsRowVisible();
                 activateSetting();
             }
             return;
@@ -1343,7 +1579,7 @@ void App::handleAction(const std::string &action) {
         std::string rest = action.substr(4);
         if (startsWith(rest, "filter:")) {
             std::string f = rest.substr(7);
-            if (f == "all" || f == "game" || f == "homebrew" || f == "widget") {
+            if (f == "all" || f == "game" || f == "homebrew" || f == "widget" || f == "favorites" || f == "recent") {
                 libFocus_ = LibFocus::Grid;
                 setFilterDirect(f);
             }
@@ -1465,6 +1701,14 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     static bool firstRenderDone = false;
     dt = std::clamp(dt, 0.001f, 0.05f);
     animTime_ += dt;
+    const float fpsSample = 1.0f / dt;
+    if (fps_ <= 0.0f) {
+        fps_ = fpsSample;
+        frameMs_ = dt * 1000.0f;
+    } else {
+        fps_ += (fpsSample - fps_) * 0.06f;
+        frameMs_ = dt * 1000.0f;
+    }
     if (saveErrorCooldown_ > 0.0f) saveErrorCooldown_ -= dt;
 
     // Clock update every second.
@@ -1502,30 +1746,49 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     if (wpFade_ < 1.0f) {
-        float dur = config_.animations ? 0.34f : 0.02f;
-        wpFade_ += dt / dur;
-        if (wpFade_ >= 1.0f) {
+        const float dur = motionDuration(0.34f);
+        if (dur <= 0.001f) {
             wpFade_ = 1.0f;
             wpFrom_ = wpTo_;
+        } else {
+            wpFade_ += dt / dur;
+            if (wpFade_ >= 1.0f) {
+                wpFade_ = 1.0f;
+                wpFrom_ = wpTo_;
+            }
         }
         dirty_ = true;
     }
     if (focusAnimActive_) {
-        float dur = config_.animations ? 0.13f : 0.02f;
-        focusAnim_ += dt / dur;
-        if (focusAnim_ >= 1.0f) {
+        float dur = motionDuration(0.13f);
+        if (dur <= 0.001f) {
             focusAnim_ = 1.0f;
             focusAnimActive_ = false;
+        } else {
+            focusAnim_ += dt / dur;
+            if (focusAnim_ >= 1.0f) {
+                focusAnim_ = 1.0f;
+                focusAnimActive_ = false;
+            }
         }
         dirty_ = true;
     }
     if (libScrollRow_ != static_cast<float>(libScrollTargetRow_)) {
-        float speed = config_.animations ? 12.0f : 1000.0f;
+        float speed = config_.animations ? (config_.reduceMotion ? 24.0f : 12.0f) : 1000.0f;
         float diff = static_cast<float>(libScrollTargetRow_) - libScrollRow_;
         if (std::fabs(diff) < 0.02f) libScrollRow_ = static_cast<float>(libScrollTargetRow_);
         else libScrollRow_ += diff * std::min(1.0f, dt * speed);
         dirty_ = true;
     }
+    if (settingsScroll_ != static_cast<float>(settingsTopRow_ * 52.0f)) {
+        float target = static_cast<float>(settingsTopRow_ * 52.0f);
+        float diff = target - settingsScroll_;
+        float speed = config_.animations ? (config_.reduceMotion ? 26.0f : 14.0f) : 1000.0f;
+        if (std::fabs(diff) < 0.25f) settingsScroll_ = target;
+        else settingsScroll_ += diff * std::min(1.0f, dt * speed);
+        dirty_ = true;
+    }
+    updateCardMorphs(dt);
 
     if (launching_) {
         launchElapsed_ += dt;
@@ -1533,6 +1796,17 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         prevHeld_ = input.held;
     } else {
         handleInput(input, dt);
+    }
+
+    trackCardGeometry();
+    maybeStartTransition(canvas);
+    if (transitionActive_) {
+        transitionT_ += dt / std::max(0.001f, transitionDur_);
+        if (transitionT_ >= 1.0f) {
+            transitionT_ = 1.0f;
+            transitionActive_ = false;
+        }
+        dirty_ = true;
     }
 
     bool redrawn = false;
@@ -1544,6 +1818,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         }
         hits_.clear();
         render(canvas);
+        hasRenderedFrame_ = true;
         dirty_ = false;
         redrawn = true;
         if (!firstRenderDone) {

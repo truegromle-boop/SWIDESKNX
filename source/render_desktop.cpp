@@ -1017,7 +1017,7 @@ std::string App::widgetSpriteKey(const Card &card, const LibraryItem *it, const 
 void App::drawWidgetCardVisual(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float opacity, bool focused,
                                bool held, bool invalid) {
     const float radius = 20.0f;
-    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusAnim_)), 0.0f, 255.0f));
+    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusPhase())), 0.0f, 255.0f));
     if (focused) {
         c.softShadow(r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f, radius + 2.0f, 18.0f, 4.0f,
                      alphaOf(invalid ? pal_.danger : pal_.accent, glowA));
@@ -1049,7 +1049,8 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     const bool unavailable = !it || (!pending && !it->available);
 
     if (isWidget) {
-        const bool cacheable = !held && !invalid && !editMode_ && !(focused && focusAnimActive_);
+        const bool cacheable = !held && !invalid && !editMode_ && !(focused && focusAnimActive_) &&
+                               !cardMorphing(card.itemId);
         if (cacheable) {
             const std::string key = widgetSpriteKey(card, it, r, focused);
             auto kit = widgetSprites_.find(key);
@@ -1074,7 +1075,7 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
         return;
     }
 
-    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusAnim_)), 0.0f, 255.0f));
+    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusPhase())), 0.0f, 255.0f));
     if (focused) {
         c.softShadow(r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f, radius + 2.0f, 18.0f, 4.0f,
                      alphaOf(invalid ? pal_.danger : pal_.accent, glowA));
@@ -1260,8 +1261,11 @@ void App::renderDesktop(Canvas &c) {
             }
             bool focused = (i == focus) && !editMode_;
             float grow = 0.0f;
-            if (focused) grow = 3.2f * (config_.animations ? ui::easeOutCubic(ui::clamp01(focusAnim_)) : 1.0f);
-            RectF r = cardScreenRect(card, grow);
+            if (focused) {
+                grow = 3.2f * (config_.animations ? ui::easeOutCubic(ui::clamp01(focusAnim_)) : 1.0f);
+                if (config_.reduceMotion) grow *= 0.5f;
+            }
+            RectF r = morphRectFor(card.itemId, cardScreenRect(card, grow));
             drawDesktopCard(c, i, card, r, 1.0f, focused, false, false);
             if (renderTrace_) LOG_INFO("render: desktop card %d done", i);
         }

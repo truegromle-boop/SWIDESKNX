@@ -62,6 +62,9 @@ struct Palette {
 
 Palette makePalette(const std::string &themeId, const std::string &accentId);
 
+// Decorative wallpaper glows/ribbons can be disabled in Appearance settings.
+extern bool gWallpaperEffects;
+
 const Image &wallpaperImage(const std::string &id);
 // Fills the whole canvas (or given rect scaled) with the cached low-res procedural wallpaper.
 void drawWallpaper(Canvas &c, const std::string &id, float x, float y, float w, float h, float alpha = 1.0f);

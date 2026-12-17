@@ -334,8 +334,13 @@ Config defaultConfig(Lang lang) {
     c.theme = "aurora";
     c.accent = "auto";
     c.animations = true;
+    c.reduceMotion = false;
+    c.wallpaperEffects = true;
     c.clock24 = true;
     c.activeDesktop = 0;
+    c.desktopWrap = true;
+    c.contextAnchored = true;
+    c.showKeyHints = true;
     c.sort = "name";
     c.filter = "all";
     c.firstRun = true;
@@ -418,7 +423,8 @@ int sanitizeConfig(Config &cfg) {
         cfg.selectedProfileUid = cleaned.size() == 32 ? cleaned : std::string();
     }
     if (cfg.sort != "name" && cfg.sort != "recent" && cfg.sort != "size") cfg.sort = "name";
-    if (cfg.filter != "all" && cfg.filter != "game" && cfg.filter != "homebrew" && cfg.filter != "widget")
+    if (cfg.filter != "all" && cfg.filter != "game" && cfg.filter != "homebrew" && cfg.filter != "widget" &&
+        cfg.filter != "favorites" && cfg.filter != "recent")
         cfg.filter = "all";
     Lang lang = cfg.language == "ru" ? Lang::Ru : Lang::En;
     cfg.version = 1;
@@ -504,8 +510,13 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.accent = getStr(j, "accent", "auto");
     c.language = getStr(j, "language", "ru");
     c.animations = getBool(j, "animations", true);
+    c.reduceMotion = getBool(j, "reduceMotion", false);
+    c.wallpaperEffects = getBool(j, "wallpaperEffects", true);
     c.clock24 = getBool(j, "clock24", true);
     c.activeDesktop = getInt(j, "activeDesktop", 0);
+    c.desktopWrap = getBool(j, "desktopWrap", true);
+    c.contextAnchored = getBool(j, "contextAnchored", true);
+    c.showKeyHints = getBool(j, "showKeyHints", true);
     c.sort = getStr(j, "sort", "name");
     c.filter = getStr(j, "filter", "all");
     c.steamGridDbKey = getStr(j, "steamGridDbKey", "");
@@ -564,8 +575,13 @@ std::string serializeConfig(const Config &cfg) {
     j["accent"] = cfg.accent;
     j["language"] = cfg.language;
     j["animations"] = cfg.animations;
+    j["reduceMotion"] = cfg.reduceMotion;
+    j["wallpaperEffects"] = cfg.wallpaperEffects;
     j["clock24"] = cfg.clock24;
     j["activeDesktop"] = cfg.activeDesktop;
+    j["desktopWrap"] = cfg.desktopWrap;
+    j["contextAnchored"] = cfg.contextAnchored;
+    j["showKeyHints"] = cfg.showKeyHints;
     j["sort"] = cfg.sort;
     j["filter"] = cfg.filter;
     j["steamGridDbKey"] = cfg.steamGridDbKey;

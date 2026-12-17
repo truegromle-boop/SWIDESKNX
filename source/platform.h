@@ -21,6 +21,7 @@ constexpr uint32_t Edit = 1u << 10;    // ZL
 constexpr uint32_t Rescan = 1u << 11;  // ZR
 constexpr uint32_t Plus = 1u << 12;    // +
 constexpr uint32_t Minus = 1u << 13;   // -
+constexpr uint32_t Tools = 1u << 14;   // L3 / R3 stick click
 constexpr uint32_t NavMask = Up | Down | Left | Right;
 } // namespace Btn
 
@@ -33,7 +34,9 @@ struct RawInput {
     uint32_t held = 0; // bits from namespace Btn
     bool touchDown = false;
     bool touchUp = false;
+    bool touchHeld = false; // finger is still on the screen
     float touchX = 0.0f, touchY = 0.0f;
+    float touchDX = 0.0f, touchDY = 0.0f; // movement since the previous frame while touchHeld
 };
 
 // NRO asset metadata read directly from the file header (name/author/version/icon).
@@ -239,6 +242,9 @@ public:
     virtual bool profileSelectionApplies() const { return true; }
     virtual bool openGallery() { return false; }
     virtual bool openControllersMenu() { return false; }
+    // System power requests. Return true when the system accepted the request.
+    virtual bool requestReboot() { return false; }
+    virtual bool requestShutdown() { return false; }
 
     virtual bool isSimulated() const { return false; }
     virtual bool exitRequested() const { return false; } // e.g. a successful game launch on Switch

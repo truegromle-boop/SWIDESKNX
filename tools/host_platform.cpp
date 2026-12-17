@@ -342,6 +342,16 @@ bool HostPlatform::openControllersMenu() {
     return true;
 }
 
+bool HostPlatform::requestReboot() {
+    launchLog.push_back("requestReboot");
+    return true;
+}
+
+bool HostPlatform::requestShutdown() {
+    launchLog.push_back("requestShutdown");
+    return true;
+}
+
 LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {
     launchLog.push_back("launchHomebrew " + path);
     LaunchOutcome o;

@@ -20,10 +20,10 @@ controls, atomic config persistence, and honest error/unavailable states.
 - UI flows, persistence, config recovery, launching logic, profiles, themes
   and failure states are covered by the host preview harness with simulated
   platform data.
-- On-device smoke testing of the 1.2 additions (profile picker, top-bar
-  applet shortcuts, four new themes, SteamGridDB cover download) is still
-  pending; the console-specific limits of profile switching are described
-  below.
+- Builds 1.2/1.3 add motion transitions, Reduced Motion, the Tools menu,
+  Quick Settings, the reworked Appearance/Workspace/System settings, touch
+  drag/swipe, and new themes/profiles. These are covered by the host harness
+  and cross-compiled; on-device smoke testing on HOS 23.5 is still recommended.
 
 ## Features
 
@@ -37,10 +37,12 @@ controls, atomic config persistence, and honest error/unavailable states.
   desktop, size, rename, cover style, **SteamGridDB cover…**, details, and
   **remove tile** (does not uninstall games or delete files).
 - **Library.** Adaptive card grid with detail pane, filters (All / Games /
-  Homebrew / Widgets), sorting (name / recent / size), RU+EN search, manual
-  rescan (ZR), and incremental result merging without wiping existing items,
-  covers, favourites or layout. Unavailable/broken items stay visible with an
-  explanation; sizes come from the system/FS only and are hidden when unknown.
+  Homebrew / Widgets / Favorites / Recent), sorting (name / recent / size),
+  RU+EN search, manual rescan (ZR), and incremental result merging without
+  wiping existing items, covers, favourites or layout. Recent lists items with
+  a recorded launch and sorts newest first; Favorites shows starred items.
+  Unavailable/broken items stay visible with an explanation; sizes come from
+  the system/FS only and are hidden when unknown.
 - **Covers via SteamGridDB.** Add your own SteamGridDB API key in
   **Settings → System → SteamGridDB API key…**, then open the item menu and
   choose **Обложка SteamGridDB…** / **SteamGridDB cover…**. Pick the matching
@@ -53,6 +55,15 @@ controls, atomic config persistence, and honest error/unavailable states.
   Storage, Network (connection type, IP, Wi-Fi signal) and Controllers
   (per-controller battery). Readings are shown as “Unavailable” rather than
   fabricated when a service is missing.
+- **Motion & focus.** Short, purposeful transitions explain state changes:
+  crossfades for screen, desktop, theme and overlay/menu appearance; animated
+  focus rings; card resize/move morphs; wallpaper fades; toast fades. Focus is
+  reachable with a controller across cards/widgets, the top bar (Up from the
+  top row) and the dock (Down from the bottom row / last settings row).
+  **Animations** can be switched off completely, and a separate **Reduced
+  Motion** mode shortens transitions, halves focus growth and keeps every
+  state clear without large movement. Decorative wallpaper glows/ribbons have
+  their own toggle.
 - **Themes.** Aurora, Sunset, Mint, Mono, **SOCOMA** (flat technical panels,
   grid wallpaper, cyan accents), **Windows 98** (classic teal desktop, flat
   beveled gray chrome, navy title accents), **macOS** (light frosted rounded
@@ -72,17 +83,42 @@ controls, atomic config persistence, and honest error/unavailable states.
     applied.
 - **Top bar shortcuts.** Gear opens DeskNX Settings (System section), folder
   opens the system Album (`albumLaShowAllAlbumFiles`), gamepad opens the
-  system controller/Joy-Con applet (`hidLaShowControllerSupport`). If an
-  applet is refused in the current mode, a toast explains it.
-- **Settings.** Themes, accent colour, desktop wallpaper, interface language
-  (Русский/English), animations, 24-hour clock, desktop manager,
-  console/system information, SteamGridDB API key, full control guide, and an
-  About section with appearance reset and Exit DeskNX.
+  system controller/Joy-Con applet (`hidLaShowControllerSupport`), and the
+  “…” button opens the Tools menu (also on L3). The top bar is controller-
+  focusable: press Up from the top row, move with Left/Right, confirm with A,
+  leave with Down or B. If an applet is refused in the current mode, a toast
+  explains it.
+- **Tools menu (L3 or “…”).** Eight cards with icon, title, short description
+  and availability state: Library, Recent, Favorites, Power (reboot, shutdown,
+  exit; sleep is intentionally omitted because an NRO cannot hold it — use the
+  Power button), Arrange / Edit, Add Widgets, Quick Settings and Runtime
+  Diagnostics. Gallery, Settings and Controllers are deliberately not
+  duplicated here; they live in the top bar.
+- **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
+  Motion, Desktop manager entry and a shortcut to full Settings; every change
+  applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
+  switches are not available to apps, so no fake toggles are shown — a note
+  points to the console System Settings instead.
+- **Settings.** Organised into Appearance (theme, accent, wallpaper, language,
+  animations, Reduced Motion, wallpaper effects, 24-hour clock, small live
+  previews and per-row descriptions), Workspace (desktop manager, rename/add/
+  delete, wrap desktops, anchored context panels, bottom key hints, fixed 6×3
+  grid explanation), System (console/firmware/memory/SD, SteamGridDB key,
+  Diagnostics, component summary, reset all settings), Controls guide and
+  About (reset appearance, Exit DeskNX). Lists longer than seven rows scroll
+  smoothly and keep the focused row visible; the focused row’s description is
+  shown in a footer with a preview swatch for appearance fields.
+- **Runtime Diagnostics.** Live values only: renderer, measured FPS/frame time,
+  library/scan counters, process memory, SD space, battery, network, controllers,
+  firmware, launch/profile mode and appearance state; unknown values read
+  “Unavailable”.
 - **Persistence and reliability.** Config is written atomically with `.bak`
   rotation; a corrupt config falls back to `.bak`, then to defaults with a
   `.corrupt` copy of the damaged file. Invalid cards/desktops are dropped
-  individually during validation. Launch failures open an explanatory modal
-  instead of hanging or changing the layout.
+  individually during validation. Layout, sizes, favourites, theme, motion
+  and workspace preferences, filter/sort, profile and covers survive restarts;
+  new fields default safely when absent. Launch failures open an explanatory
+  modal instead of hanging or changing the layout.
 
 See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 (sections 8–17, in Russian).
@@ -101,10 +137,21 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 | ZR | — | rescan library | — |
 | + | card details (without focus → library) | item details | — |
 | − | settings | settings | — |
+| L3 (stick click) | Tools menu | Tools menu | Tools menu |
 
-- **Top bar (touch or tap):** brand pill → desktop, gear → Settings,
-  folder → system Album, gamepad → controller applet, desktop pill arrows →
-  previous/next desktop, profile chip → profile picker.
+- **Focus route:** Up from a top-row desktop card (or the library toolbar /
+  first settings row) moves focus to the top bar; Down from a bottom-row card
+  (or the bottom of the library grid / last settings row) moves to the dock.
+  Left/Right cycles top-bar controls or dock tabs, A activates, Up/Down or B
+  returns to content. Focus rings animate in and remain high-contrast in every
+  theme. Pressing Down on an empty desktop or empty library enters the dock.
+- **Top bar (controller or touch):** gear → Settings, folder → system Album,
+  gamepad → controller applet, “…” → Tools menu, desktop pill arrows →
+  previous/next desktop, desktop pill → desktop manager, profile chip →
+  profile picker. The brand pill returns to the desktop by touch.
+- **Tools / Quick Settings / dialogs:** D-pad moves focus, A activates
+  (toggles/choices apply immediately), B closes; tapping rows and left/right
+  arrows works too. Power and Diagnostics close with B or A.
 - **Profile picker:** Up/Down selects an account, A applies it, B closes;
   tapping a row selects it, tapping outside closes. In title-override mode a
   note explains that the console will still launch games under the current
@@ -124,7 +171,10 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
   Rename/Delete buttons.
 - **Touch** works across cards, docks, toolbar, top-bar shortcuts, profile
   picker, menus, settings rows, desktop manager tiles and dialog buttons.
-  Menus and dialogs capture all input.
+  In desktop edit mode a card can be dragged with a finger to a free cell and
+  drops on release; in the library grid a vertical swipe scrolls/advances the
+  selection without activating the card (short taps still activate). Menus and
+  dialogs capture all input.
 
 ## Build
 
@@ -219,7 +269,8 @@ library and system data in screenshots are synthetic.
 mkdir -p hostbuild
 g++ -std=gnu++20 -O2 -fno-rtti -fno-exceptions -Wall -Wextra -Ivendor -Iinclude \
   source/gfx.cpp source/text.cpp source/icons.cpp source/theme.cpp \
-  source/config.cpp source/app.cpp source/app_nav.cpp \
+  source/config.cpp source/app.cpp source/app_nav.cpp source/motion.cpp \
+  source/focus_nav.cpp source/tools_ui.cpp source/tools_render.cpp \
   source/render_common.cpp source/render_desktop.cpp \
   source/render_library.cpp source/render_settings.cpp \
   source/render_overlays.cpp source/sgdb_ui.cpp source/profiles_ui.cpp \
@@ -227,16 +278,19 @@ g++ -std=gnu++20 -O2 -fno-rtti -fno-exceptions -Wall -Wextra -Ivendor -Iinclude 
   tools/preview_main.cpp -o hostbuild/desknx_host
 
 ./hostbuild/desknx_host romfs hostbuild/shots hostbuild/cfg \
-  first rich edit launch library settings confirm dm themes profiles honest corrupt
+  first rich edit launch library settings confirm dm themes profiles toolspec \
+  touchspec honest corrupt
 ```
 
-`tools/preview_main.cpp` drives scripted touches/button presses and writes 103
-BMP screenshots to `hostbuild/shots/`. Scenarios cover first run, rich
-desktop, edit/move, launch states, library flows, settings/language/theme
+`tools/preview_main.cpp` drives scripted touches/button presses/gestures and
+writes 122 BMP screenshots to `hostbuild/shots/`. Scenarios cover first run,
+rich desktop, edit/move, launch states, library flows, settings/language/theme
 changes, confirmation dialogs, desktop manager, all eight themes, top-bar
 shortcuts, profile picker/selection and launch UID propagation, the
-title-override profile notice, unavailable data and corrupt-config recovery.
-`hostbuild/` is git-ignored.
+title-override profile notice, Tools/Quick Settings/Add Widgets/Power/
+Diagnostics, Reduced Motion persistence, top-bar focus, desktop touch drag,
+library swipe, Recent/Favorites filters, unavailable data and corrupt-config
+recovery. `hostbuild/` is git-ignored.
 
 ## Project layout
 
@@ -275,9 +329,11 @@ title-override profile notice, unavailable data and corrupt-config recovery.
 ## Known limitations
 
 - On-device verification covers the 1.1.0 desktop/widgets/scan build; the 1.2
-  profile picker, top-bar applet shortcuts, new themes and SteamGridDB UI are
-  exercised on the host harness and cross-compiled for Switch, but should be
-  smoke-tested on the console.
+  profile picker, top-bar applet shortcuts, new themes and SteamGridDB UI, as
+  well as the 1.3 motion layer, Tools menu, Quick Settings, settings rewrite
+  and touch gestures are exercised on the host harness and cross-compiled for
+  Switch, but should be smoke-tested on the console (especially crossfade
+  timing and 60 fps responsiveness on real hardware).
 - In title-override (Application) mode retail HOS does not let a launcher
   choose the account; profile selection only takes effect in Album applet mode
   (HOS 11.0+, SAMS `0x20`) or on environments that accept the debug
@@ -292,4 +348,9 @@ title-override profile notice, unavailable data and corrupt-config recovery.
   large library still walks titles/NROs in small steps and can take a while.
 - Cover styles remain procedural when no installed icon/SGDB cover is
   available (auto / accent / dark / light).
+- System Wi‑Fi/Bluetooth/power toggles are not controllable by this NRO, so
+  Quick Settings does not pretend to switch them; the Power menu only exposes
+  reboot, shutdown and exit, and notes that sleep requires the Power button.
+- The desktop grid is fixed at 6×3 (settings explain this rather than exposing
+  a non-functional grid-size control).
 - The application icon is embedded; there is no custom animated boot logo.

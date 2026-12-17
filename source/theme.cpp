@@ -230,22 +230,24 @@ Image renderWallpaper(const std::string &id) {
             float sw = std::exp(-sd * sd);
             col = mixc(col, s.sweepCol, clamp01(sw * s.sweepA));
 
-            for (const Glow &g : s.glows) {
-                float dx = (u - g.x) * aspect;
-                float dy = (v - g.y);
-                float d = std::sqrt(dx * dx + dy * dy) / g.r;
-                if (d < 1.0f) {
-                    float f = 1.0f - d;
-                    f = f * f * (3.0f - 2.0f * f);
-                    col = mixc(col, g.col, f * f * g.a);
+            if (gWallpaperEffects) {
+                for (const Glow &g : s.glows) {
+                    float dx = (u - g.x) * aspect;
+                    float dy = (v - g.y);
+                    float d = std::sqrt(dx * dx + dy * dy) / g.r;
+                    if (d < 1.0f) {
+                        float f = 1.0f - d;
+                        f = f * f * (3.0f - 2.0f * f);
+                        col = mixc(col, g.col, f * f * g.a);
+                    }
                 }
-            }
-            for (const Ribbon &r : s.ribbons) {
-                float curve = r.y + r.amp * std::sin(u * r.freq + r.phase) +
-                              r.amp2 * std::sin(u * r.freq2 + r.phase2);
-                float d = v - curve;
-                float band = std::exp(-(d * d) / (2.0f * r.thick * r.thick));
-                col = mixc(col, r.col, clamp01(band * r.a));
+                for (const Ribbon &r : s.ribbons) {
+                    float curve = r.y + r.amp * std::sin(u * r.freq + r.phase) +
+                                  r.amp2 * std::sin(u * r.freq2 + r.phase2);
+                    float d = v - curve;
+                    float band = std::exp(-(d * d) / (2.0f * r.thick * r.thick));
+                    col = mixc(col, r.col, clamp01(band * r.a));
+                }
             }
             // Soft vignette for center focus.
             float vx = (u - 0.5f) * 1.12f;
@@ -481,11 +483,14 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
     return p;
 }
 
+bool gWallpaperEffects = true;
+
 const Image &wallpaperImage(const std::string &id) {
     static std::map<std::string, Image> cache;
-    auto it = cache.find(id);
+    const std::string key = id + (gWallpaperEffects ? "|fx" : "|plain");
+    auto it = cache.find(key);
     if (it != cache.end()) return it->second;
-    auto res = cache.emplace(id, renderWallpaper(id));
+    auto res = cache.emplace(key, renderWallpaper(id));
     return res.first->second;
 }
 

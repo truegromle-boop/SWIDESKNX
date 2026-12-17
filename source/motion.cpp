@@ -20,15 +20,88 @@ float App::focusPhase() const {
 }
 
 void App::bumpFocus() {
-    focusAnim_ = 0.0f;
     // Multi-frame focus scaling is only worth it on screens with cheap redraws
     // (desktop uses the cached scene; library uses the cached grid). On Settings
     // and modal overlays each frame repaints the whole panel, so the focus
     // highlight appears immediately instead of dropping animation frames.
     // Reduced Motion also shows focus/highlight changes immediately, without
     // scaling; transitions still use a short gentle crossfade.
+    // IMPORTANT: when no animation is started focusAnim_ must be 1.0f, otherwise
+    // focusPhase() stays at 0 and all focus highlights (including the selected
+    // desktop card after closing an overlay) become invisible.
     const bool cheapRedraw = screen_ == Screen::Desktop || screen_ == Screen::Library;
-    focusAnimActive_ = config_.animations && !config_.reduceMotion && cheapRedraw && overlay_ == Overlay::None;
+    const bool animate = config_.animations && !config_.reduceMotion && cheapRedraw && overlay_ == Overlay::None;
+    focusAnim_ = animate ? 0.0f : 1.0f;
+    focusAnimActive_ = animate;
+}
+
+void App::updateParallax(float dt) {
+    // "Live wallpaper" combines the decorative wallpaper glows/waves with a
+    // subtle tilt parallax driven by the console accelerometer. Reduced Motion,
+    // animations off, or the toggle off keep the background static.
+    const bool enabled = config_.wallpaperEffects && config_.animations && !config_.reduceMotion;
+    float targetX = 0.0f, targetY = 0.0f;
+    MotionSample sample;
+    const bool got = enabled && platform_.readMotion(sample) && sample.valid;
+    if (got) {
+        const float len = std::sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
+        if (len > 0.35f && len < 2.8f) {
+            const float ax = sample.ax / len, ay = sample.ay / len, az = sample.az / len;
+            if (!gyroBaseValid_) {
+                gyroBaseX_ = ax;
+                gyroBaseY_ = ay;
+                gyroBaseZ_ = az;
+                gyroBaseValid_ = true;
+            } else {
+                // Slowly forget the boot posture so long posture changes recenter.
+                const float adapt = std::min(1.0f, dt * 0.025f);
+                gyroBaseX_ += (ax - gyroBaseX_) * adapt;
+                gyroBaseY_ += (ay - gyroBaseY_) * adapt;
+                gyroBaseZ_ += (az - gyroBaseZ_) * adapt;
+                const float bl = std::sqrt(gyroBaseX_ * gyroBaseX_ + gyroBaseY_ * gyroBaseY_ + gyroBaseZ_ * gyroBaseZ_);
+                if (bl > 0.1f) {
+                    gyroBaseX_ /= bl;
+                    gyroBaseY_ /= bl;
+                    gyroBaseZ_ /= bl;
+                }
+            }
+            // For a handheld console X is left/right and Z is toward/away from
+            // the player; deltas against the calibrated posture become tilt.
+            auto deadzone = [](float v) {
+                const float a = std::fabs(v);
+                if (a <= 0.05f) return 0.0f;
+                const float n = std::min(1.0f, (a - 0.05f) / 0.85f);
+                return v < 0.0f ? -n : n;
+            };
+            targetX = deadzone(-(ax - gyroBaseX_) * 2.6f);
+            targetY = deadzone(-(az - gyroBaseZ_) * 2.0f);
+            gyroInvalidTime_ = 0.0f;
+        } else {
+            gyroInvalidTime_ += dt;
+        }
+    } else if (enabled) {
+        gyroInvalidTime_ += dt;
+    }
+    if (gyroInvalidTime_ > 1.5f) gyroBaseValid_ = false;
+    if (!enabled) {
+        gyroBaseValid_ = false;
+        gyroInvalidTime_ = 0.0f;
+        targetX = targetY = 0.0f;
+    }
+    // Instant snap when motion is disabled/animations are off; otherwise a
+    // gentle ~0.16 s low-pass so the background never feels twitchy.
+    const bool snap = !config_.animations || config_.reduceMotion || !config_.wallpaperEffects;
+    const float k = snap ? 1.0f : (1.0f - std::exp(-dt * 6.5f));
+    gyroSmoothX_ += (targetX - gyroSmoothX_) * k;
+    gyroSmoothY_ += (targetY - gyroSmoothY_) * k;
+    const float nx = std::clamp(gyroSmoothX_, -1.0f, 1.0f) * ui_layout::kParallaxMaxX;
+    const float ny = std::clamp(gyroSmoothY_, -1.0f, 1.0f) * ui_layout::kParallaxMaxY;
+    parallaxAnimating_ = std::fabs(nx - parallaxX_) > 0.20f || std::fabs(ny - parallaxY_) > 0.20f;
+    // The cached background is sampled with integer offsets; only request a
+    // redraw when a rounded pixel offset actually changes.
+    if (std::lround(nx) != std::lround(parallaxX_) || std::lround(ny) != std::lround(parallaxY_)) dirty_ = true;
+    parallaxX_ = nx;
+    parallaxY_ = ny;
 }
 
 void App::copyCanvasBuffer(Canvas &dst, const Canvas &src) {

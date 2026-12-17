@@ -23,6 +23,17 @@ public:
     void setLanguage(const std::string &lang) override { lang_ = lang; }
     SystemInfo querySystemInfo(bool full) override;
     RawInput pollInput() override { return RawInput{}; }
+    bool readMotion(MotionSample &out) override {
+        if (!motionValid) {
+            out = MotionSample{};
+            return false;
+        }
+        out.valid = true;
+        out.ax = motionAx;
+        out.ay = motionAy;
+        out.az = motionAz;
+        return true;
+    }
 
     bool loadConfigFile(std::string &out, bool backup) override;
     bool saveConfigFile(const std::string &data, bool rotateBackup) override;
@@ -69,6 +80,9 @@ public:
     void queueKeyboard(const std::string &s) { kbQueue_.push_back(s); }
     bool scanGamesOk = true;
     bool scanHomebrewOk = true;
+    // Optional synthetic accelerometer tilt for host parallax tests.
+    bool motionValid = false;
+    float motionAx = 0.0f, motionAy = -1.0f, motionAz = 0.0f;
     std::vector<DiscoveredGame> fakeGames;
     std::vector<DiscoveredHomebrew> fakeHb;
     std::vector<std::string> launchLog;

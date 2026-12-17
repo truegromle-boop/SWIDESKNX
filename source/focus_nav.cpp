@@ -17,14 +17,16 @@ std::vector<std::string> App::topBarFocusItems() const {
 }
 
 RectF App::topBarItemRect(const std::string &action) const {
-    if (action == "top:profile") return ui_layout::topProfileSurface();
-    if (action == "top:gallery") return ui_layout::topQuickSurface(0);
-    if (action == "top:pads") return ui_layout::topQuickSurface(1);
-    if (action == "top:settings") return ui_layout::topQuickSurface(2);
-    if (action == "top:prevdesk") return ui_layout::topPrevSurface();
-    if (action == "top:deskpill") return ui_layout::topCenterSurface();
-    if (action == "top:nextdesk") return ui_layout::topNextSurface();
-    return RectF{};
+    RectF r{};
+    if (action == "top:profile") r = ui_layout::topProfileSurface();
+    else if (action == "top:gallery") r = ui_layout::topQuickSurface(0);
+    else if (action == "top:pads") r = ui_layout::topQuickSurface(1);
+    else if (action == "top:settings") r = ui_layout::topQuickSurface(2);
+    else if (action == "top:prevdesk") r = ui_layout::topPrevSurface();
+    else if (action == "top:deskpill") r = ui_layout::topCenterSurface();
+    else if (action == "top:nextdesk") r = ui_layout::topNextSurface();
+    if ((pal_.chrome == ThemeChrome::MacOS || pal_.chrome == ThemeChrome::Vita) && r.w > 0.0f) r.y -= 6.0f;
+    return r;
 }
 
 bool App::isTopBarAction(const std::string &action) const {

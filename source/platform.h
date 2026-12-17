@@ -39,6 +39,13 @@ struct RawInput {
     float touchDX = 0.0f, touchDY = 0.0f; // movement since the previous frame while touchHeld
 };
 
+// Raw accelerometer sample (gravity + motion, in g) used for the optional
+// wallpaper parallax. Not every platform/session provides a sensor.
+struct MotionSample {
+    bool valid = false;
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+};
+
 // NRO asset metadata read directly from the file header (name/author/version/icon).
 struct DiscoveredGame {
     std::string id;      // game:<16 hex>
@@ -206,6 +213,10 @@ public:
     virtual void setLanguage(const std::string &lang) { (void)lang; }
     virtual SystemInfo querySystemInfo(bool full) = 0;
     virtual RawInput pollInput() = 0;
+    virtual bool readMotion(MotionSample &out) {
+        (void)out;
+        return false;
+    }
 
     // Persistent config primitives. saveConfigFile must be atomic (tmp + fsync + rename) and rotate .bak.
     virtual bool loadConfigFile(std::string &out, bool backup) = 0;

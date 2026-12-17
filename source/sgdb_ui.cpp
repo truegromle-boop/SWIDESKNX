@@ -81,6 +81,12 @@ void App::pollSteamGrid() {
             sgdb_.busy = false;
             sgdb_.stage = 2;
             sgdb_.error = snap.error.empty() ? tr("Не удалось загрузить превью", "Could not load preview") : snap.error;
+        } else if (snap.request == 2 && !sgdb_.matches.empty()) {
+            // Keep the match list so the user can retry just the artwork fetch
+            // (A on the selected game) instead of repeating the whole search.
+            sgdb_.busy = false;
+            sgdb_.stage = 1;
+            sgdb_.error = snap.error.empty() ? tr("Не удалось загрузить варианты", "Could not load artwork") : snap.error;
         } else {
             sgdb_.busy = false;
             sgdb_.stage = 5;
@@ -379,9 +385,15 @@ void App::drawSteamGridOverlay(Canvas &c) {
             textVR(c, px + pw - 52.0f, ry, 50.0f, scoreTs, std::to_string(pct) + "%");
             addHit("sgdb:match:" + std::to_string(i), px + 32.0f, ry, pw - 64.0f, 50.0f);
         }
+        if (!sgdb_.error.empty()) {
+            TextStyle ets{FontWeight::Medium, 12.5f, pal_.warning};
+            textVL(c, px + 32.0f, py + ph - 84.0f, 22.0f, ets,
+                   text_.ellipsize(pw - 64.0f, ets, sgdb_.error));
+        }
         float hx = px + 32.0f, hy = py + ph - 54.0f;
-        drawKeyHint(c, hx, hy, "A", tr("Выбрать", "Select"));
-        hx += keyHintWidth("A", tr("Выбрать", "Select")) + 18.0f;
+        const char *aLabel = sgdb_.error.empty() ? tr("Выбрать", "Select") : tr("Повторить", "Retry");
+        drawKeyHint(c, hx, hy, "A", aLabel);
+        hx += keyHintWidth("A", aLabel) + 18.0f;
         drawKeyHint(c, hx, hy, "X", tr("Тип", "Kind"));
         hx += keyHintWidth("X", tr("Тип", "Kind")) + 18.0f;
         drawKeyHint(c, hx, hy, "B", tr("Назад", "Back"));

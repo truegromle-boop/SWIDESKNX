@@ -28,35 +28,6 @@ std::string versionStr(const std::string &version) {
     return version;
 }
 
-void strokeRoundRectClipped(Canvas &c, float x, float y, float w, float h, float r, float thickness, RGBA col,
-                            float clipX0, float clipY0, float clipX1, float clipY1) {
-    if (col.a == 0 || w <= 0.0f || h <= 0.0f || thickness <= 0.0f) return;
-    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
-    const float ht = thickness * 0.5f;
-    const float ox = x - ht, oy = y - ht, ow = w + thickness, oh = h + thickness;
-    const float orad = std::max(0.0f, r + ht);
-    const float ix = x + ht, iy = y + ht, iw = w - thickness, ih = h - thickness;
-    const float irad = std::max(0.0f, r - ht);
-    const int yy0 = std::max(0, std::max(static_cast<int>(std::floor(clipY0)), static_cast<int>(std::floor(oy))));
-    const int yy1 = std::min(c.h, std::min(static_cast<int>(std::ceil(clipY1)), static_cast<int>(std::ceil(oy + oh))));
-    for (int yy = yy0; yy < yy1; ++yy) {
-        const float fy = static_cast<float>(yy) + 0.5f;
-        float xl = 0.0f, xr = 0.0f;
-        if (!roundedRowExtent(ox, oy, ow, oh, orad, fy, xl, xr)) continue;
-        auto span = [&](float a, float b) {
-            a = std::max(a, clipX0);
-            b = std::min(b, clipX1);
-            if (b > a) c.fillSpanAA(a, b, yy, col);
-        };
-        float xli = 0.0f, xri = 0.0f;
-        if (iw <= 0.0f || ih <= 0.0f || !roundedRowExtent(ix, iy, iw, ih, irad, fy, xli, xri)) {
-            span(xl, xr);
-            continue;
-        }
-        if (xli > xl) span(xl, xli);
-        if (xr > xri) span(xri, xr);
-    }
-}
 void blitCanvasClipped(Canvas &dst, const Canvas &src, int dx, int dy, float cx0, float cy0, float cx1, float cy1) {
     const int ix0 = std::max(0, std::max(dx, static_cast<int>(std::ceil(cx0))));
     const int iy0 = std::max(0, std::max(dy, static_cast<int>(std::ceil(cy0))));
@@ -490,10 +461,11 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
     if (selIdx >= 0) {
         const float sx = area.x + static_cast<float>(selIdx % kLibCols) * kPitchX;
         const float sy = area.y + static_cast<float>(selIdx / kLibCols) * kPitchY - scrollRows * kPitchY;
-        const float th = (libFocus_ == LibFocus::Grid) ? 2.6f : 2.0f;
-        const float selR = (pal_.chrome == ThemeChrome::Vita) ? 15.0f : 14.5f;
-        strokeRoundRectClipped(c, sx + 1.5f, sy + 1.5f, kCardW - 3.0f, kCardH - 3.0f, selR, th, pal_.accent,
-                               area.x, area.y, area.x + area.w, area.y + area.h);
+        const float fitR = (pal_.chrome == ThemeChrome::Vita) ? 16.0f : 18.0f;
+        const float ph = focusPhase();
+        const float baseI = (libFocus_ == LibFocus::Grid) ? 1.0f : 0.55f;
+        const float inten = baseI * std::max(0.30f, ph);
+        drawSelectionGlow(c, RectF{sx, sy, kCardW, kCardH}, fitR, pal_.accent, pal_.accent2, inten, 12.0f);
     }
 
     // Hit regions (screen coordinates, clamped to the grid area).

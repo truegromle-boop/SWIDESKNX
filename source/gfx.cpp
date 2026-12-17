@@ -67,10 +67,27 @@ void Canvas::blendSpan(int x0, int x1, int y, RGBA c) {
     int ia = 255 - a;
     for (int x = x0; x < x1; ++x) {
         RGBA &d = row[x];
-        d.r = static_cast<uint8_t>((c.r * a + d.r * ia + 127) / 255);
-        d.g = static_cast<uint8_t>((c.g * a + d.g * ia + 127) / 255);
-        d.b = static_cast<uint8_t>((c.b * a + d.b * ia + 127) / 255);
-        d.a = 255;
+        if (d.a == 255) {
+            d.r = static_cast<uint8_t>((c.r * a + d.r * ia + 127) / 255);
+            d.g = static_cast<uint8_t>((c.g * a + d.g * ia + 127) / 255);
+            d.b = static_cast<uint8_t>((c.b * a + d.b * ia + 127) / 255);
+        } else if (d.a == 0) {
+            d.r = c.r;
+            d.g = c.g;
+            d.b = c.b;
+            d.a = c.a;
+        } else {
+            // Straight-alpha source-over on a partially transparent canvas
+            // (needed for the transparent desktop-cards layer and shadows).
+            const int da = d.a;
+            const int outA = a + (da * ia + 127) / 255;
+            const int wS = a * 255;
+            const int wD = da * ia;
+            d.r = static_cast<uint8_t>((c.r * wS + d.r * wD + outA * 127) / (outA * 255));
+            d.g = static_cast<uint8_t>((c.g * wS + d.g * wD + outA * 127) / (outA * 255));
+            d.b = static_cast<uint8_t>((c.b * wS + d.b * wD + outA * 127) / (outA * 255));
+            d.a = static_cast<uint8_t>(outA);
+        }
     }
 }
 

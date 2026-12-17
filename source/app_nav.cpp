@@ -1158,9 +1158,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
                                  "Less motion without removing feedback: screen/desktop changes use a short gentle crossfade, focus and scrolling update instantly, cards do not morph. Unlike Animations off, soft fades remain.")
                             : tr("Недоступно, пока анимации выключены. Включите анимации, чтобы пользоваться Reduced Motion.",
                                  "Unavailable while animations are off. Turn animations on to use Reduced Motion.")});
-        rows.push_back({SettingRow::Toggle, tr("Эффекты обоев", "Wallpaper effects"), config_.wallpaperEffects ? yes : no, true,
-                        tr("Декоративные свечения и ленты на фоне. Градиент и цветовая композиция темы сохраняются.",
-                           "Decorative wallpaper glows and ribbons. The theme gradient and colour composition stay intact.")});
+        rows.push_back({SettingRow::Toggle, tr("Живые обои (свечение и параллакс)", "Live wallpaper (glow & parallax)"),
+                        config_.wallpaperEffects ? yes : no, true,
+                        tr("Свечения, волны и лёгкий наклон фона от гироскопа. Выключено — статичный фон без эффектов.",
+                           "Wallpaper glows, waves and a slight gyroscope background parallax. Off — static plain background.")});
         rows.push_back({SettingRow::Toggle, tr("24-часовой формат", "24-hour clock"), config_.clock24 ? yes : no, true,
                         tr("Формат времени в часах, верхней панели и виджетах: 24 часа или 12 часов с AM/PM.",
                            "Time format in clocks, the top bar and widgets: 24-hour or 12-hour with AM/PM.")});
@@ -1464,8 +1465,9 @@ void App::toggleWallpaperEffects() {
     applyPalette();
     saveConfig();
     dirty_ = true;
-    showToast(config_.wallpaperEffects ? tr("Эффекты обоев включены", "Wallpaper effects on")
-                                       : tr("Эффекты обоев выключены", "Wallpaper effects off"),
+    showToast(config_.wallpaperEffects ? tr("Живые обои: свечение, волны и параллакс включены",
+                                             "Live wallpaper: glow, waves and parallax on")
+                                       : tr("Живые обои: статичный фон", "Live wallpaper: static background"),
               0);
 }
 

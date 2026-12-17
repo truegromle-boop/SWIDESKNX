@@ -3,6 +3,7 @@
 #include <desknx/SteamGridDbClient.hpp>
 #include <desknx/SteamGridDbParse.hpp>
 #include <curl/curl.h>
+#include "log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -100,6 +101,10 @@ void setCommonOptions(CURL *c, CancelInfo &cancellation, CancelCheck shouldCance
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(c, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
     curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+    // devkitPro ships libcurl 7.69.x; HTTP/1.1 is more reliable than HTTP/2 on
+    // large JSON responses there, and plain identity encoding avoids extra
+    // decompression dependencies in the network worker.
+    curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
     cancellation.check = shouldCancel;
     cancellation.context = cancelContext;
     if (shouldCancel) {
@@ -129,12 +134,16 @@ bool request(const std::string &key, const std::string &url, std::string &body, 
     Body b;
     curl_easy_setopt(c, CURLOPT_URL, url.c_str());
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 6000L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 7000L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 15000L);
-    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, receive);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &b);
     setCommonOptions(c, cancellation, shouldCancel, cancelContext);
+
+    std::string path = url;
+    const std::string apiPrefix(Api);
+    if (path.compare(0, apiPrefix.size(), apiPrefix) == 0) path = path.substr(apiPrefix.size());
+    if (path.size() > 200) path.resize(200);
 
     CURLcode rc = CURLE_OK;
     long status = 0;
@@ -148,17 +157,26 @@ bool request(const std::string &key, const std::string &url, std::string &body, 
         b.value.clear();
         b.overflow = false;
         status = 0;
+        if (attempt > 0) curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+        LOG_INFO("sgdb: http begin attempt=%d path=%s", attempt + 1, path.c_str());
         rc = curl_easy_perform(c);
         if (rc == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
         if (rc == CURLE_OK && status == 200 && !b.overflow) {
+            LOG_INFO("sgdb: http ok attempt=%d status=%ld bytes=%zu path=%s", attempt + 1, status, b.value.size(),
+                     path.c_str());
             body.swap(b.value);
             curl_slist_free_all(headers);
             curl_easy_cleanup(c);
             return true;
         }
-        if (isCancelled(shouldCancel, cancelContext)) break;
+        const bool cancelled = isCancelled(shouldCancel, cancelContext);
         const bool transient = !b.overflow && ((rc != CURLE_OK && transientCurl(rc)) ||
                                                (rc == CURLE_OK && transientStatus(status)));
+        LOG_WARN("sgdb: http fail attempt=%d rc=%d(%s) status=%ld bytes=%zu overflow=%d cancelled=%d retry=%d path=%s",
+                 attempt + 1, static_cast<int>(rc), curl_easy_strerror(rc), status, b.value.size(),
+                 b.overflow ? 1 : 0, cancelled ? 1 : 0, (attempt == 0 && transient && !cancelled) ? 1 : 0,
+                 path.c_str());
+        if (cancelled) break;
         if (attempt == 0 && transient) continue;
         break;
     }
@@ -304,10 +322,14 @@ bool fetchAssets(const std::string &key, std::uint64_t gameId, ArtworkKind kind,
     }
     const char *ep = kind == ArtworkKind::Hero ? "heroes" : kind == ArtworkKind::Logo ? "logos"
                       : kind == ArtworkKind::Icon ? "icons" : "grids";
+    // Explicit pagination + PNG/JPEG filter keep the response bounded and avoid
+    // huge multi-megabyte asset lists timing out on the console network stack.
+    const bool rasterGridHero = (kind == ArtworkKind::Grid || kind == ArtworkKind::Hero);
+    std::string url = std::string(Api) + "/" + ep + "/game/" + std::to_string(gameId) +
+                      "?types=static&limit=50&page=0";
+    if (rasterGridHero) url += "&mimes=image/png,image/jpeg";
     std::string body;
-    if (!request(key, std::string(Api) + "/" + ep + "/game/" + std::to_string(gameId) + "?types=static", body, error,
-                 shouldCancel, cancelContext))
-        return false;
+    if (!request(key, url, body, error, shouldCancel, cancelContext)) return false;
     if (isCancelled(shouldCancel, cancelContext)) {
         error = "Request cancelled";
         return false;
@@ -373,6 +395,9 @@ bool downloadImage(const std::string &url, const std::string &destination, std::
         if (isCancelled(shouldCancel, cancelContext)) break;
         const bool transient = !sink.overflow && ((rc != CURLE_OK && transientCurl(rc)) ||
                                                   (rc == CURLE_OK && transientStatus(status)));
+        LOG_WARN("sgdb: image download fail attempt=%d rc=%d(%s) status=%ld bytes=%zu retry=%d", attempt + 1,
+                 static_cast<int>(rc), curl_easy_strerror(rc), status, sink.bytes,
+                 (attempt == 0 && transient && !isCancelled(shouldCancel, cancelContext)) ? 1 : 0);
         if (attempt == 0 && transient) continue;
         if (sink.overflow) error = "Image exceeds 16 MiB";
         else if (rc != CURLE_OK) error = std::string("Download failed: ") + curl_easy_strerror(rc);

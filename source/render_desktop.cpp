@@ -511,9 +511,7 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
     const float cBot = r.y + r.h - 16.0f;
     const float cH = cBot - cTop;
     const float leftX = r.x + 20.0f, rightX = r.x + r.w - 20.0f, innerW = r.w - 40.0f;
-    const bool wide = (r.w >= 300.0f && r.h <= 166.0f);
-    const bool tall = r.h >= 480.0f;
-    const bool largeW = r.w >= 500.0f;
+
 
     auto ell = [&](const std::string &text, const TextStyle &tst, float maxW) { return text_.ellipsize(maxW, tst, text); };
 
@@ -567,12 +565,13 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
     switch (kind) {
     case WidgetKind::Clock: {
         const std::string timeStr = formatTime(now_, false);
-        const std::string timeSec = formatTime(now_, true);
         const std::string dateS = now_.valid ? formatDateShort(now_) : "—";
         const std::string wd = now_.valid ? weekdayName(now_.wday, ru()) : "";
         const std::string yr = now_.valid ? std::to_string(now_.year) : "";
-        const std::string secOnly = timeSec.size() >= 8 ? timeSec.substr(6) : "";
-        auto drawMonthCalendar = [&](float x, float y, float w, float h, float titleSize, float cellSize) {
+        // Month grid. stretchRows lets tall cards fill their height with evenly
+        // spaced rows instead of leaving a large empty area below a small calendar.
+        auto drawMonthCalendar = [&](float x, float y, float w, float h, float titleSize, float cellSize,
+                                     bool stretchRows) {
             if (!now_.valid || now_.month < 1 || now_.month > 12) {
                 TextStyle ts{FontWeight::Medium, 14.0f, dim};
                 textVC(c, x + w * 0.5f, y + h * 0.5f - 12.0f, 24.0f, ts, tr("Календарь недоступен", "Calendar unavailable"));
@@ -587,14 +586,16 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             const int month = now_.month;
             const int year = now_.year;
             const std::string title = std::string(ru() ? ruMonths[month - 1] : enMonths[month - 1]) + " " + std::to_string(year);
-            TextStyle mts{FontWeight::SemiBold, titleSize, ink};
-            textVL(c, x, y, titleSize * 1.35f, mts, title);
             const float colW = w / 7.0f;
-            const float headY = y + titleSize * 1.30f + 2.0f;
-            TextStyle wdTs{FontWeight::Medium, cellSize * 0.66f, dim};
-            for (int i = 0; i < 7; ++i) {
-                textVC(c, x + colW * (static_cast<float>(i) + 0.5f), headY, cellSize * 1.1f, wdTs, ru() ? ruWd[i] : enWd[i]);
-            }
+            const float titleBox = titleSize * 1.30f;
+            TextStyle mts{FontWeight::SemiBold, titleSize, ink};
+            textVL(c, x, y, titleBox, mts, text_.ellipsize(w, mts, title));
+            const float wdFont = std::clamp(std::min(cellSize * 0.56f, colW * 0.46f), 8.2f, 14.0f);
+            const float headH = std::max(10.0f, wdFont * 1.25f);
+            const float headY = y + titleBox;
+            TextStyle wdTs{FontWeight::Medium, wdFont, dim};
+            for (int i = 0; i < 7; ++i)
+                textVC(c, x + colW * (static_cast<float>(i) + 0.5f), headY, headH, wdTs, ru() ? ruWd[i] : enWd[i]);
             int days = 31;
             if (month == 4 || month == 6 || month == 9 || month == 11) days = 30;
             else if (month == 2) {
@@ -605,88 +606,126 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             const int firstMon = ((todayMon - ((now_.day - 1) % 7)) % 7 + 7) % 7;
             int rows = (firstMon + days + 6) / 7;
             if (rows < 5) rows = 5;
-            const float gridY = headY + cellSize * 1.22f;
-            const float availH = y + h - gridY;
+            const float gridY = headY + headH + std::max(2.0f, cellSize * 0.16f);
+            const float availH = std::max(cellSize * static_cast<float>(rows), y + h - gridY);
             float rowH = availH / static_cast<float>(rows);
-            const float capH = cellSize * 1.55f;
-            if (rowH > capH) rowH = capH;
-            if (rowH < cellSize * 1.05f) rowH = cellSize * 1.05f;
-            TextStyle dayTs{FontWeight::Medium, cellSize * 0.66f, ink};
-            TextStyle dayDim{FontWeight::Regular, cellSize * 0.66f, dim};
-            TextStyle todayTs{FontWeight::Bold, cellSize * 0.66f, pal_.onAccent};
+            if (!stretchRows) {
+                const float capH = cellSize * 1.62f;
+                if (rowH > capH) rowH = capH;
+            }
+            const float minRowH = cellSize * 1.02f;
+            if (rowH < minRowH) rowH = minRowH;
+            const float dayFont = std::clamp(std::min(cellSize * 0.68f, colW * 0.62f), 9.2f, 22.0f);
+            TextStyle dayTs{FontWeight::Medium, dayFont, ink};
+            TextStyle dayDim{FontWeight::Regular, dayFont, dim};
+            TextStyle todayTs{FontWeight::Bold, dayFont, pal_.onAccent};
+            const float markW = std::min(colW * 0.84f, cellSize * 1.72f);
+            float markH = std::min(rowH * 0.78f, cellSize * 1.45f);
+            // Keep the "today" highlight close to a rounded square even when tall
+            // cards stretch calendar rows vertically.
+            markH = std::min(markH, markW * 1.28f);
             for (int d = 1; d <= days; ++d) {
                 const int slot = firstMon + d - 1;
                 const int col = slot % 7;
                 const int row = slot / 7;
                 const float cx = x + colW * (static_cast<float>(col) + 0.5f);
                 const float cy = gridY + static_cast<float>(row) * rowH + rowH * 0.5f;
-                const float textH = cellSize * 1.25f;
                 if (d == now_.day) {
-                    const float rr = std::min(rowH, colW) * 0.42f;
-                    c.fillCircle(cx, cy, rr, alphaOf(pal_.accent, 240));
-                    textVC(c, cx, cy - textH * 0.5f, textH, todayTs, std::to_string(d));
+                    c.fillRoundRect(cx - markW * 0.5f, cy - markH * 0.5f, markW, markH, std::min(markW, markH) * 0.42f,
+                                    alphaOf(pal_.accent, 240));
+                    textVC(c, cx, cy - rowH * 0.5f, rowH, todayTs, std::to_string(d));
                 } else if (col >= 5) {
-                    textVC(c, cx, cy - textH * 0.5f, textH, dayDim, std::to_string(d));
+                    textVC(c, cx, cy - rowH * 0.5f, rowH, dayDim, std::to_string(d));
                 } else {
-                    textVC(c, cx, cy - textH * 0.5f, textH, dayTs, std::to_string(d));
+                    textVC(c, cx, cy - rowH * 0.5f, rowH, dayTs, std::to_string(d));
                 }
             }
         };
-        if (compactW) {
+        // On Win98 the widget title is a full-width window bar, so the calendar
+        // starts below it instead of overlapping the bar; other themes only have
+        // a small chip on the left and the calendar can start at the top right.
+        const float calTop = isWin98 ? (cTop - 4.0f) : (r.y + 10.0f);
+        if (card.w == 1 && card.h == 1) {
             TextStyle bigTs{FontWeight::Bold, 27.0f, ink};
             textVC(c, r.cx(), cTop + 2.0f, 36.0f, bigTs, timeStr);
             TextStyle dts{FontWeight::Medium, 12.0f, dim};
             textVC(c, r.cx(), cTop + 38.0f, 18.0f, dts, dateS);
             TextStyle wts{FontWeight::Regular, 10.5f, dim};
             textVC(c, r.cx(), cTop + 58.0f, 16.0f, wts, ell(wd, wts, innerW));
-        } else if (wide) {
-            const float bigSize = largeW ? 52.0f : 42.0f;
-            TextStyle bigTs{FontWeight::Bold, bigSize, ink};
-            textVL(c, leftX, cTop - 4.0f, cH + 8.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::SemiBold, 15.0f, ink};
-            dts.color.a = 228;
-            textVR(c, rightX, cTop + 4.0f, 24.0f, dts, dateS);
-            TextStyle wts{FontWeight::Regular, 13.0f, dim};
-            textVR(c, rightX, cTop + 30.0f, 22.0f, wts, wd);
-            if (largeW) {
+        } else if (card.h == 1) {
+            // 2x1 and 3x1: clock on the left, month calendar on the right
+            // (calendar is available starting from the 2x1 size).
+            const bool wide3 = card.w >= 3;
+            const float calW = wide3 ? std::min(306.0f, innerW - 214.0f) : 170.0f;
+            const float calX = rightX - calW;
+            const float calY = calTop;
+            const float calH = cBot - calY;
+            drawMonthCalendar(calX, calY, calW, calH, wide3 ? 15.5f : 13.0f, wide3 ? 18.5f : 14.8f, true);
+            const float leftW = std::max(80.0f, calX - leftX - 14.0f);
+            TextStyle bigTs{FontWeight::Bold, wide3 ? 44.0f : 40.0f, ink};
+            textVL(c, leftX, cTop - (wide3 ? 6.0f : 4.0f), wide3 ? 50.0f : 48.0f, bigTs, ell(timeStr, bigTs, leftW));
+            TextStyle dts{FontWeight::Medium, wide3 ? 13.5f : 13.0f, dim};
+            textVL(c, leftX + 1.0f, cTop + (wide3 ? 40.0f : 42.0f), 18.0f, dts, ell(dateS, dts, leftW));
+            TextStyle wts{FontWeight::Regular, wide3 ? 12.5f : 12.0f, dim};
+            textVL(c, leftX + 1.0f, cTop + (wide3 ? 59.0f : 61.0f), 17.0f, wts, ell(wd, wts, leftW));
+            if (wide3) {
                 TextStyle yts{FontWeight::Regular, 12.0f, dim};
-                textVR(c, rightX, cTop + 54.0f, 20.0f, yts, yr);
+                textVL(c, leftX + 1.0f, cTop + 77.0f, 17.0f, yts, yr);
             }
-        } else if (tall) {
-            // Portrait widget: compact clock header + month calendar.
-            TextStyle bigTs{FontWeight::Bold, 46.0f, ink};
-            textVL(c, leftX, cTop - 2.0f, 56.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::Medium, 14.5f, dim};
-            textVL(c, leftX, cTop + 52.0f, 22.0f, dts, dateS);
-            TextStyle wts{FontWeight::Regular, 13.0f, dim};
-            textVR(c, rightX, cTop + 52.0f, 22.0f, wts, now_.valid ? wd + " · " + yr : "");
-            const float calY = cTop + 86.0f;
-            drawMonthCalendar(leftX, calY, innerW, std::max(120.0f, cBot - calY), 18.0f, 17.0f);
-        } else if (largeW) {
-            // Wide/large widget: clock column + month calendar.
-            TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
-            textVL(c, leftX, cTop - 2.0f, 60.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::Medium, 14.5f, dim};
-            textVL(c, leftX + 2.0f, cTop + 56.0f, 22.0f, dts, dateS);
-            TextStyle wts{FontWeight::Regular, 13.0f, dim};
-            textVL(c, leftX + 2.0f, cTop + 80.0f, 20.0f, wts, wd);
-            TextStyle yts{FontWeight::Regular, 12.5f, dim};
-            textVL(c, leftX + 2.0f, cTop + 102.0f, 20.0f, yts, yr);
-            const float calX = leftX + 188.0f;
-            const float calW = rightX - calX;
-            drawMonthCalendar(calX, cTop - 2.0f, calW, std::max(140.0f, cBot - cTop + 2.0f), 17.5f, 15.5f);
-        } else {
-            TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
-            textVL(c, leftX, cTop - 2.0f, 60.0f, bigTs, timeStr);
-            TextStyle dts{FontWeight::Medium, 14.5f, dim};
-            textVL(c, leftX + 2.0f, cTop + 58.0f, 22.0f, dts, dateS);
-            TextStyle wts{FontWeight::Regular, 13.0f, dim};
-            textVL(c, leftX + 2.0f, cTop + 82.0f, 20.0f, wts, wd);
+        } else if (card.w == 2 && card.h == 2) {
+            // 2x2: clock column + analog clock on the left, full-height calendar on the right.
+            const float calW = 168.0f;
+            const float calX = rightX - calW;
+            const float calY = calTop;
+            drawMonthCalendar(calX, calY, calW, cBot - calY, 15.8f, 20.5f, true);
+            const float leftW = std::max(90.0f, calX - leftX - 14.0f);
+            TextStyle bigTs{FontWeight::Bold, 42.0f, ink};
+            textVL(c, leftX, cTop - 4.0f, 50.0f, bigTs, ell(timeStr, bigTs, leftW));
+            TextStyle dts{FontWeight::Medium, 13.5f, dim};
+            textVL(c, leftX + 1.0f, cTop + 44.0f, 20.0f, dts, ell(dateS, dts, leftW));
+            TextStyle wts{FontWeight::Regular, 12.5f, dim};
+            textVL(c, leftX + 1.0f, cTop + 66.0f, 18.0f, wts, ell(wd, wts, leftW));
             TextStyle yts{FontWeight::Regular, 12.0f, dim};
-            textVL(c, leftX + 2.0f, cTop + 104.0f, 20.0f, yts, yr);
-            float rad = 58.0f;
-            float ccx = r.x + r.w - 24.0f - rad;
-            float ccy = cTop + cH * 0.56f;
+            textVL(c, leftX + 1.0f, cTop + 86.0f, 18.0f, yts, yr);
+            const float rad = std::clamp(std::min(leftW * 0.34f, 46.0f), 34.0f, 46.0f);
+            const float ccx = leftX + leftW * 0.5f;
+            const float ccy = cBot - rad - 6.0f;
+            drawAnalogClock(c, ccx, ccy, rad, now_, ink, accentCol, track);
+        } else if (card.w == 3 && card.h == 2) {
+            // 3x2: large clock + analog clock on the left, spacious month calendar on the right.
+            const float calW = 312.0f;
+            const float calX = rightX - calW;
+            const float calY = cTop - 2.0f;
+            drawMonthCalendar(calX, calY, calW, cBot - calY + 2.0f, 18.0f, 22.0f, true);
+            const float leftW = std::max(120.0f, calX - leftX - 20.0f);
+            TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
+            textVL(c, leftX, cTop - 2.0f, 60.0f, bigTs, ell(timeStr, bigTs, leftW));
+            TextStyle dts{FontWeight::Medium, 14.5f, dim};
+            textVL(c, leftX + 2.0f, cTop + 54.0f, 22.0f, dts, ell(dateS, dts, leftW));
+            TextStyle wts{FontWeight::Regular, 13.0f, dim};
+            textVL(c, leftX + 2.0f, cTop + 78.0f, 20.0f, wts, ell(wd, wts, leftW));
+            TextStyle yts{FontWeight::Regular, 12.5f, dim};
+            textVL(c, leftX + 2.0f, cTop + 100.0f, 20.0f, yts, yr);
+            const float rad = std::clamp(std::min(leftW * 0.32f, 54.0f), 38.0f, 54.0f);
+            drawAnalogClock(c, leftX + leftW * 0.5f, cBot - rad - 4.0f, rad, now_, ink, accentCol, track);
+        } else {
+            // 2x3 portrait: clock + analog clock on the left, tall calendar on the right.
+            const float calW = 170.0f;
+            const float calX = rightX - calW;
+            const float calY = calTop;
+            drawMonthCalendar(calX, calY, calW, cBot - calY, 17.0f, 22.0f, true);
+            const float leftW = std::max(90.0f, calX - leftX - 14.0f);
+            TextStyle bigTs{FontWeight::Bold, 44.0f, ink};
+            textVL(c, leftX, cTop - 2.0f, 54.0f, bigTs, ell(timeStr, bigTs, leftW));
+            TextStyle dts{FontWeight::Medium, 14.0f, dim};
+            textVL(c, leftX + 1.0f, cTop + 50.0f, 20.0f, dts, ell(dateS, dts, leftW));
+            TextStyle wts{FontWeight::Regular, 12.8f, dim};
+            textVL(c, leftX + 1.0f, cTop + 74.0f, 18.0f, wts, ell(wd, wts, leftW));
+            TextStyle yts{FontWeight::Regular, 12.0f, dim};
+            textVL(c, leftX + 1.0f, cTop + 96.0f, 18.0f, yts, yr);
+            const float rad = std::clamp(leftW * 0.38f, 40.0f, 56.0f);
+            const float ccx = leftX + leftW * 0.5f;
+            const float ccy = (cTop + 132.0f + cBot) * 0.5f;
             drawAnalogClock(c, ccx, ccy, rad, now_, ink, accentCol, track);
         }
         break;
@@ -878,6 +917,7 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             TextStyle vts{FontWeight::Medium, 13.0f, ink};
             infoRow(leftX, rowY, innerW, 22.0f, tr("Занято", "Used"), usedText, lts, vts);
             infoRow(leftX, rowY + 28.0f, innerW, 22.0f, tr("Свободно", "Free"), freeText, lts, vts);
+            infoRow(leftX, rowY + 56.0f, innerW, 22.0f, tr("Лимит процесса", "Process limit"), totalText, lts, vts);
         } else if (chh == 2 && cw == 3) {
             TextStyle bigTs{FontWeight::Bold, 60.0f, ink};
             textVL(c, leftX, cTop + 2.0f, 72.0f, bigTs, pctText);
@@ -1135,6 +1175,15 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                                                        : (ru() ? ruControllersLabel(count) : "controllers connected"));
         const bool haveJoy = sysInfo_.joyconLeft.connected || sysInfo_.joyconRight.connected;
         const std::string shortLabel = known ? (count == 0 ? tr("нет", "none") : tr("подключено", "connected")) : tr("Недоступно", "Unavailable");
+        // Joy-Con charge is reported separately by joyconLeft/joyconRight. The
+        // platform list also contains Joy-Con entries; filter them here so the
+        // widget never shows the same Joy-Con batteries twice.
+        std::vector<const ControllerPower *> extra;
+        extra.reserve(sysInfo_.controllerPower.size());
+        for (const auto &cp : sysInfo_.controllerPower) {
+            if (cp.name.find("Joy-Con") != std::string::npos) continue;
+            extra.push_back(&cp);
+        }
         auto powerRow = [&](const ControllerPower &cp, float x, float y, float w, float h, float ts) {
             TextStyle nts{FontWeight::Medium, ts, ink};
             const float nameW = w * 0.56f;
@@ -1147,6 +1196,16 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                 TextStyle nt{FontWeight::Regular, ts - 1.0f, dim};
                 textVR(c, x + w, y, h, nt, "—");
             }
+        };
+        auto extraText = [&](float x, float y, float w, float h, float ts) {
+            TextStyle nts{FontWeight::Regular, ts, dim};
+            std::string msg;
+            if (!known) msg = tr("Недоступно", "Unavailable");
+            else if (!extra.empty()) msg = "";
+            else if (!haveJoy && !sysInfo_.controllerNames.empty()) msg = sysInfo_.controllerNames;
+            else if (haveJoy) msg = tr("Дополнительные контроллеры не подключены", "No extra controllers");
+            else msg = tr("Нет данных", "No data");
+            if (!msg.empty()) textVL(c, x, y, h, nts, ell(msg, nts, w));
         };
         const int cw = card.w, chh = card.h;
         if (chh == 1) {
@@ -1169,39 +1228,42 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                 TextStyle lts{FontWeight::Medium, 11.5f, dim};
                 textVL(c, leftX, cTop + 42.0f, 18.0f, lts, ell(shortLabel, lts, 108.0f));
                 const float px = leftX + 116.0f, pw = rightX - px;
-                if (known && !sysInfo_.controllerPower.empty()) {
-                    const int rows = std::min<int>(2, static_cast<int>(sysInfo_.controllerPower.size()));
+                if (known && !extra.empty()) {
+                    const int rows = std::min<int>(2, static_cast<int>(extra.size()));
                     for (int i = 0; i < rows; ++i)
-                        powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 16.0f + static_cast<float>(i) * 28.0f, pw, 22.0f, 11.5f);
-                    if (static_cast<int>(sysInfo_.controllerPower.size()) > rows) {
+                        powerRow(*extra[static_cast<size_t>(i)], px, cTop + 16.0f + static_cast<float>(i) * 28.0f, pw, 22.0f, 11.5f);
+                    if (static_cast<int>(extra.size()) > rows) {
                         TextStyle mts{FontWeight::Regular, 11.0f, dim};
-                        textVR(c, rightX, cTop + 66.0f, 18.0f, mts, "+" + std::to_string(static_cast<int>(sysInfo_.controllerPower.size()) - rows));
+                        textVR(c, rightX, cTop + 66.0f, 18.0f, mts, "+" + std::to_string(static_cast<int>(extra.size()) - rows));
                     }
+                } else if (haveJoy) {
+                    joyconRow(true, px, cTop + 22.0f, pw, 24.0f, 12.0f, false);
+                    joyconRow(false, px, cTop + 52.0f, pw, 24.0f, 12.0f, false);
                 } else {
-                    TextStyle nts{FontWeight::Regular, 12.5f, dim};
-                    textVL(c, px, cTop + 30.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
+                    extraText(px, cTop + 30.0f, pw, 22.0f, 12.5f);
                 }
             } else {
                 TextStyle bigTs{FontWeight::Bold, 36.0f, ink};
                 textVL(c, leftX, cTop + 1.0f, 44.0f, bigTs, num);
                 TextStyle lts{FontWeight::Medium, 12.5f, dim};
                 textVL(c, leftX, cTop + 46.0f, 20.0f, lts, ell(shortLabel, lts, 148.0f));
-                const float px = leftX + 120.0f, pw = 232.0f;
-                if (known && !sysInfo_.controllerPower.empty()) {
-                    const int rows = std::min<int>(3, static_cast<int>(sysInfo_.controllerPower.size()));
+                const float px = leftX + 120.0f, pw = rightX - px;
+                if (known && !extra.empty()) {
+                    const float midRight = haveJoy ? rightX - 190.0f : rightX;
+                    const float rowW = std::max(80.0f, midRight - px);
+                    const int rows = std::min<int>(3, static_cast<int>(extra.size()));
                     for (int i = 0; i < rows; ++i)
-                        powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 6.0f + static_cast<float>(i) * 26.0f, pw, 20.0f, 11.5f);
+                        powerRow(*extra[static_cast<size_t>(i)], px, cTop + 6.0f + static_cast<float>(i) * 26.0f, rowW, 20.0f, 11.5f);
+                    if (haveJoy) {
+                        const float jx = rightX - 176.0f;
+                        joyconRow(true, jx, cTop + 24.0f, 176.0f, 22.0f, 11.5f, true);
+                        joyconRow(false, jx, cTop + 54.0f, 176.0f, 22.0f, 11.5f, true);
+                    }
+                } else if (haveJoy) {
+                    joyconRow(true, px, cTop + 24.0f, pw, 22.0f, 12.5f, true);
+                    joyconRow(false, px, cTop + 54.0f, pw, 22.0f, 12.5f, true);
                 } else {
-                    TextStyle nts{FontWeight::Regular, 12.5f, dim};
-                    textVL(c, px, cTop + 30.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
-                }
-                const float jx = rightX - 176.0f;
-                if (haveJoy) {
-                    joyconRow(true, jx, cTop + 24.0f, 176.0f, 22.0f, 11.5f, true);
-                    joyconRow(false, jx, cTop + 54.0f, 176.0f, 22.0f, 11.5f, true);
-                } else {
-                    TextStyle jts{FontWeight::Regular, 11.5f, dim};
-                    textVR(c, rightX, cTop + 40.0f, 22.0f, jts, "Joy-Con: —");
+                    extraText(px, cTop + 30.0f, pw, 22.0f, 12.5f);
                 }
             }
         } else if (chh == 2 && cw == 2) {
@@ -1209,21 +1271,27 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             textVL(c, leftX, cTop + 2.0f, 66.0f, bigTs, num);
             TextStyle lts{FontWeight::Medium, 13.5f, dim};
             textVL(c, leftX, cTop + 68.0f, 22.0f, lts, ell(label, lts, innerW));
-            if (known && !sysInfo_.controllerPower.empty()) {
-                const int rows = std::min<int>(3, static_cast<int>(sysInfo_.controllerPower.size()));
+            if (known && !extra.empty()) {
+                const int rows = std::min<int>(3, static_cast<int>(extra.size()));
                 for (int i = 0; i < rows; ++i)
-                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], leftX, cTop + 104.0f + static_cast<float>(i) * 28.0f, innerW, 22.0f, 12.5f);
-            } else {
-                TextStyle nts{FontWeight::Regular, 13.0f, dim};
-                textVL(c, leftX, cTop + 110.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, innerW));
+                    powerRow(*extra[static_cast<size_t>(i)], leftX, cTop + 104.0f + static_cast<float>(i) * 28.0f, innerW, 22.0f, 12.5f);
+            } else if (!haveJoy) {
+                extraText(leftX, cTop + 110.0f, innerW, 22.0f, 13.0f);
             }
-            const float jy = cBot - 72.0f;
-            TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
-            textVL(c, leftX, jy, 18.0f, jh, "Joy-Con");
             if (haveJoy) {
-                joyconRow(true, leftX, jy + 24.0f, innerW, 18.0f, 12.0f, true);
-                joyconRow(false, leftX, jy + 44.0f, innerW, 18.0f, 12.0f, true);
+                const bool single = extra.empty();
+                const float jy = single ? cTop + 128.0f : cBot - 72.0f;
+                const float rh = single ? 26.0f : 18.0f;
+                const float step = single ? 36.0f : 20.0f;
+                const float jfs = single ? 14.0f : 12.0f;
+                TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
+                textVL(c, leftX, jy, 18.0f, jh, "Joy-Con");
+                joyconRow(true, leftX, jy + 28.0f, innerW, rh, jfs, true);
+                joyconRow(false, leftX, jy + 28.0f + step, innerW, rh, jfs, true);
             } else {
+                const float jy = cBot - 72.0f;
+                TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
+                textVL(c, leftX, jy, 18.0f, jh, "Joy-Con");
                 TextStyle jts{FontWeight::Regular, 11.5f, dim};
                 textVL(c, leftX, jy + 28.0f, 20.0f, jts, tr("Не подключены", "Not connected"));
             }
@@ -1245,38 +1313,48 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             const float px = r.x + r.w * 0.43f, pw = rightX - px;
             TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
             textVL(c, px, cTop + 4.0f, 20.0f, cap, tr("Контроллеры и заряд", "Controllers and charge"));
-            if (known && !sysInfo_.controllerPower.empty()) {
-                const int rows = std::min<int>(4, static_cast<int>(sysInfo_.controllerPower.size()));
+            if (known && !extra.empty()) {
+                const int rows = std::min<int>(4, static_cast<int>(extra.size()));
                 for (int i = 0; i < rows; ++i)
-                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 32.0f + static_cast<float>(i) * 32.0f, pw, 24.0f, 13.0f);
-            } else {
-                TextStyle nts{FontWeight::Regular, 13.0f, dim};
-                textVL(c, px, cTop + 38.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
+                    powerRow(*extra[static_cast<size_t>(i)], px, cTop + 32.0f + static_cast<float>(i) * 32.0f, pw, 24.0f, 13.0f);
+            } else if (!haveJoy) {
+                extraText(px, cTop + 38.0f, pw, 22.0f, 13.0f);
             }
         } else {
             TextStyle bigTs{FontWeight::Bold, 58.0f, ink};
             textVL(c, leftX, cTop + 4.0f, 72.0f, bigTs, num);
             TextStyle lts{FontWeight::Medium, 15.0f, dim};
             textVL(c, leftX, cTop + 76.0f, 22.0f, lts, ell(label, lts, innerW));
-            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
-            textVL(c, leftX, cTop + 116.0f, 20.0f, cap, tr("Контроллеры", "Controllers"));
-            if (known && !sysInfo_.controllerPower.empty()) {
-                const int rows = std::min<int>(4, static_cast<int>(sysInfo_.controllerPower.size()));
-                for (int i = 0; i < rows; ++i)
-                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], leftX, cTop + 144.0f + static_cast<float>(i) * 36.0f, innerW, 26.0f, 14.0f);
+            if (haveJoy && extra.empty()) {
+                // Only Joy-Con attached: one large charge section uses the tall card
+                // instead of repeating the same batteries in two lists.
+                TextStyle jh{FontWeight::SemiBold, 14.5f, dim};
+                textVL(c, leftX, cTop + 150.0f, 24.0f, jh, "Joy-Con");
+                joyconRow(true, leftX, cTop + 200.0f, innerW, 32.0f, 16.0f, true);
+                joyconRow(false, leftX, cTop + 270.0f, innerW, 32.0f, 16.0f, true);
+                TextStyle note{FontWeight::Regular, 12.5f, dim};
+                textVL(c, leftX, cTop + 342.0f, 22.0f, note,
+                       tr("Заряд левого и правого Joy-Con", "Left and right Joy-Con charge"));
             } else {
-                TextStyle nts{FontWeight::Regular, 13.5f, dim};
-                textVL(c, leftX, cTop + 148.0f, 24.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, innerW));
-            }
-            const float jy = cBot - 86.0f;
-            TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
-            textVL(c, leftX, jy, 20.0f, jh, "Joy-Con");
-            if (haveJoy) {
-                joyconRow(true, leftX, jy + 28.0f, innerW, 22.0f, 13.0f, true);
-                joyconRow(false, leftX, jy + 56.0f, innerW, 22.0f, 13.0f, true);
-            } else {
-                TextStyle jts{FontWeight::Regular, 12.5f, dim};
-                textVL(c, leftX, jy + 30.0f, 22.0f, jts, tr("Не подключены", "Not connected"));
+                TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
+                textVL(c, leftX, cTop + 116.0f, 20.0f, cap, tr("Контроллеры", "Controllers"));
+                if (known && !extra.empty()) {
+                    const int rows = std::min<int>(4, static_cast<int>(extra.size()));
+                    for (int i = 0; i < rows; ++i)
+                        powerRow(*extra[static_cast<size_t>(i)], leftX, cTop + 144.0f + static_cast<float>(i) * 36.0f, innerW, 26.0f, 14.0f);
+                } else {
+                    extraText(leftX, cTop + 148.0f, innerW, 24.0f, 13.5f);
+                }
+                const float jy = cBot - 86.0f;
+                TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
+                textVL(c, leftX, jy, 20.0f, jh, "Joy-Con");
+                if (haveJoy) {
+                    joyconRow(true, leftX, jy + 28.0f, innerW, 22.0f, 13.0f, true);
+                    joyconRow(false, leftX, jy + 56.0f, innerW, 22.0f, 13.0f, true);
+                } else {
+                    TextStyle jts{FontWeight::Regular, 12.5f, dim};
+                    textVL(c, leftX, jy + 30.0f, 22.0f, jts, tr("Не подключены", "Not connected"));
+                }
             }
         }
         break;
@@ -1375,11 +1453,6 @@ std::string App::widgetSpriteKey(const Card &card, const LibraryItem *it, const 
 void App::drawWidgetCardVisual(Canvas &c, const Card &card, const LibraryItem *it, const RectF &r, float opacity, bool focused,
                                bool held, bool invalid) {
     const float radius = 20.0f;
-    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusPhase())), 0.0f, 255.0f));
-    if (focused) {
-        c.softShadow(r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f, radius + 2.0f, 18.0f, 4.0f,
-                     alphaOf(invalid ? pal_.danger : pal_.accent, glowA));
-    }
     c.softShadow(r.x, r.y + (held ? 10.0f : 5.0f), r.w, r.h, radius, focused ? 18.0f : 14.0f, held ? 5.0f : 2.0f, pal_.shadow);
     drawWidget(c, it, card, r, opacity);
     auto st = config_.items.find(card.itemId);
@@ -1391,9 +1464,9 @@ void App::drawWidgetCardVisual(Canvas &c, const Card &card, const LibraryItem *i
         drawIcon(c, Icon::StarFilled, fx, fy, 14.0f, pal_.warning);
     }
     if (focused) {
-        RGBA ring = invalid ? pal_.danger : pal_.accent;
-        c.strokeRoundRect(r.x + 1.5f, r.y + 1.5f, r.w - 3.0f, r.h - 3.0f, radius - 1.5f, 2.6f, ring);
-        c.strokeRoundRect(r.x + 4.0f, r.y + 4.0f, r.w - 8.0f, r.h - 8.0f, radius - 4.0f, 1.0f, rgba255(255, 255, 255, 70));
+        const RGBA ca = invalid ? pal_.danger : pal_.accent;
+        const RGBA cb = invalid ? pal_.danger : pal_.accent2;
+        drawSelectionGlow(c, r, radius, ca, cb, held ? 1.0f : std::max(0.25f, focusPhase()), 14.0f);
     }
 }
 
@@ -1433,11 +1506,6 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
         return;
     }
 
-    uint8_t glowA = static_cast<uint8_t>(std::clamp(100.0f * (held ? 1.0f : std::max(0.25f, focusPhase())), 0.0f, 255.0f));
-    if (focused) {
-        c.softShadow(r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f, radius + 2.0f, 18.0f, 4.0f,
-                     alphaOf(invalid ? pal_.danger : pal_.accent, glowA));
-    }
     c.softShadow(r.x, r.y + (held ? 10.0f : 5.0f), r.w, r.h, radius, focused ? 18.0f : 14.0f, held ? 5.0f : 2.0f, pal_.shadow);
 
     drawCardCover(c, card, it, r, radius, opacity, r.h <= 166.0f);
@@ -1576,12 +1644,11 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
         }
     }
 
-    // Focus ring.
+    // Selection glow: smooth accent -> accent2 halo instead of a thick hard outline.
     if (focused) {
-        RGBA ring = invalid ? pal_.danger : pal_.accent;
-        c.strokeRoundRect(r.x + 1.5f, r.y + 1.5f, r.w - 3.0f, r.h - 3.0f, radius - 1.5f, 2.6f, ring);
-        c.strokeRoundRect(r.x + 4.0f, r.y + 4.0f, r.w - 8.0f, r.h - 8.0f, radius - 4.0f, 1.0f,
-                          lightInk ? rgba255(0, 0, 0, 42) : rgba255(255, 255, 255, 70));
+        const RGBA ca = invalid ? pal_.danger : pal_.accent;
+        const RGBA cb = invalid ? pal_.danger : pal_.accent2;
+        drawSelectionGlow(c, r, radius, ca, cb, held ? 1.0f : std::max(0.25f, focusPhase()), 14.0f);
     }
 }
 
@@ -1808,17 +1875,7 @@ void App::drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const {
     const Card &card = d.cards[static_cast<size_t>(deskFocusIndex_)];
     const RectF r = cardScreenRect(card);
     const float ph = focusPhase();
-    const uint8_t aGlow = static_cast<uint8_t>(std::clamp(52.0f * ph, 0.0f, 255.0f));
-    const uint8_t aRing = static_cast<uint8_t>(std::clamp(238.0f * ph, 0.0f, 255.0f));
-    const uint8_t aIn = static_cast<uint8_t>(std::clamp(74.0f * ph, 0.0f, 255.0f));
-    if (!gUiStyle.noShadows) {
-        c.strokeRoundRect(r.x - 2.5f, r.y - 2.5f, r.w + 5.0f, r.h + 5.0f, 22.5f, 5.0f, alphaOf(pal_.accent, aGlow));
-    }
-    c.strokeRoundRect(r.x - 0.5f, r.y - 0.5f, r.w + 1.0f, r.h + 1.0f, 20.5f, 2.8f, alphaOf(pal_.accent, aRing));
-    if (!gUiStyle.flatFills) {
-        c.strokeRoundRect(r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, 17.5f, 1.0f,
-                          pal_.dark ? alphaOf(rgb(255, 255, 255), aIn) : rgba255(0, 0, 0, static_cast<uint8_t>(aIn / 2)));
-    }
+    drawSelectionGlow(c, r, 20.0f, pal_.accent, pal_.accent2, std::max(0.20f, ph), 15.0f);
     if (pal_.chrome == ThemeChrome::SwitchHome) {
         // HOS HOME shows the selected game's title in neon cyan above the tile row.
         auto iit = items_.find(card.itemId);
@@ -1827,8 +1884,9 @@ void App::drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const {
         if (!isWidget) {
             const std::string title = cardTitle(card);
             if (!title.empty()) {
-                c.fillRoundRect(65.0f, 76.0f, 11.0f, 11.0f, 2.0f, alphaOf(pal_.accent, aRing));
-                TextStyle tts{FontWeight::SemiBold, 15.0f, alphaOf(pal_.accent, aRing)};
+                const uint8_t aTitle = static_cast<uint8_t>(std::clamp(238.0f * ph, 0.0f, 255.0f));
+                c.fillRoundRect(65.0f, 76.0f, 11.0f, 11.0f, 2.0f, alphaOf(pal_.accent, aTitle));
+                TextStyle tts{FontWeight::SemiBold, 15.0f, alphaOf(pal_.accent, aTitle)};
                 text_.drawEllipsized(c, 84.0f, 67.0f, 560.0f, tts, title);
             }
         }
@@ -1841,10 +1899,13 @@ void App::renderDesktop(Canvas &c) {
     const Desktop &d = config_.desktops[static_cast<size_t>(di)];
     const bool cacheAllowed = cardMorphs_.empty() && !d.cards.empty();
     if (cacheAllowed) {
+        // Cache only the desktop foreground (cards/widgets) on a transparent
+        // canvas; the wallpaper is drawn separately so its gyroscope parallax can
+        // shift without rebuilding the expensive card layer.
         const std::string key = desktopSceneCacheKey(di);
         if (!desktopSceneValid_ || desktopSceneKey_ != key || desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) {
             if (desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) desktopSceneCache_.resize(c.w, c.h);
-            drawBackground(desktopSceneCache_);
+            desktopSceneCache_.clear(RGBA{0, 0, 0, 0});
             const int savedFocus = deskFocusIndex_;
             const bool savedEdit = editMode_;
             deskFocusIndex_ = -1;
@@ -1855,14 +1916,8 @@ void App::renderDesktop(Canvas &c) {
             desktopSceneKey_ = key;
             desktopSceneValid_ = true;
         }
-        if (desktopSceneCache_.px.size() == c.px.size()) {
-            std::memcpy(c.px.data(), desktopSceneCache_.px.data(), c.px.size() * sizeof(RGBA));
-        } else {
-            desktopSceneCache_.resize(c.w, c.h);
-            drawBackground(desktopSceneCache_);
-            renderDesktopVisuals(desktopSceneCache_);
-            std::memcpy(c.px.data(), desktopSceneCache_.px.data(), c.px.size() * sizeof(RGBA));
-        }
+        drawBackground(c);
+        c.blit(desktopSceneCache_, 0, 0, 1.0f);
         if (editMode_) {
             drawEditGuide(c);
         } else if (overlay_ == Overlay::None) {

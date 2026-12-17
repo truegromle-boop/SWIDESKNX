@@ -699,6 +699,21 @@ public:
         padInitializeDefault(&pad_);
         hidInitializeTouchScreen();
         touchActive_ = false;
+        // Six-axis sensors for the optional wallpaper parallax. Handheld and a
+        // connected full-key controller are enough; failures are non-fatal.
+        {
+            auto startSix = [&](HidSixAxisSensorHandle &handle, HidNpadIdType id, HidNpadStyleTag style, bool &ok,
+                                const char *label) {
+                handle = HidSixAxisSensorHandle{};
+                Result r = hidGetSixAxisSensorHandles(&handle, 1, id, style);
+                if (R_SUCCEEDED(r)) r = hidStartSixAxisSensor(handle);
+                ok = R_SUCCEEDED(r);
+                if (ok) LOG_INFO("platform: sixaxis %s ok", label);
+                else LOG_WARN("platform: sixaxis %s unavailable rc=0x%X", label, static_cast<unsigned>(r));
+            };
+            startSix(sixHandheld_, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld, sixHandheldOk_, "handheld");
+            startSix(sixFullKey_, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey, sixFullKeyOk_, "fullkey");
+        }
 
         LOG_INFO("platform: appletGetAppletType");
         appletMode_ = appletGetAppletType();
@@ -711,6 +726,14 @@ public:
 
     void shutdown() override {
         LOG_INFO("platform: shutdown begin");
+        if (sixHandheldOk_) {
+            hidStopSixAxisSensor(sixHandheld_);
+            sixHandheldOk_ = false;
+        }
+        if (sixFullKeyOk_) {
+            hidStopSixAxisSensor(sixFullKey_);
+            sixFullKeyOk_ = false;
+        }
         cancelAndJoinSgdbWorker();
         if (sgdbCurlInited_) {
             curl_global_cleanup();
@@ -1034,6 +1057,27 @@ public:
             in.touchY = lastTouchY_;
         }
         return in;
+    }
+
+    bool readMotion(MotionSample &out) override {
+        out = MotionSample{};
+        auto tryHandle = [&](const HidSixAxisSensorHandle &handle) -> bool {
+            HidSixAxisSensorState st{};
+            if (hidGetSixAxisSensorStates(handle, &st, 1) == 0) return false;
+            out.valid = true;
+            out.ax = st.acceleration.x;
+            out.ay = st.acceleration.y;
+            out.az = st.acceleration.z;
+            return true;
+        };
+        const u64 style = padGetStyleSet(&pad_);
+        if ((style & HidNpadStyleTag_NpadHandheld) && sixHandheldOk_ && tryHandle(sixHandheld_)) return true;
+        if ((style & HidNpadStyleTag_NpadFullKey) && sixFullKeyOk_ && tryHandle(sixFullKey_)) return true;
+        // Fallback for tabletop/docked sessions where the style set may be empty.
+        if (sixHandheldOk_ && tryHandle(sixHandheld_)) return true;
+        if (sixFullKeyOk_ && tryHandle(sixFullKey_)) return true;
+        out = MotionSample{};
+        return false;
     }
 
     bool loadConfigFile(std::string &out, bool backup) override {
@@ -2486,6 +2530,7 @@ private:
             std::vector<desknx::steamgriddb::ArtworkAsset> assets;
             const auto kind = job.kind == 1 ? desknx::steamgriddb::ArtworkKind::Hero
                                              : desknx::steamgriddb::ArtworkKind::Grid;
+            LOG_INFO("sgdb: assets request game=%llu kind=%d", static_cast<unsigned long long>(job.gameId), job.kind);
             if (desknx::steamgriddb::fetchAssets(job.apiKey, job.gameId, kind, assets, err, &sgdbShouldCancel,
                                                  cancelCtx) &&
                 !cancelledNow()) {
@@ -2564,6 +2609,11 @@ private:
         }
         state->result = std::move(res);
     }
+
+    HidSixAxisSensorHandle sixHandheld_ {};
+    HidSixAxisSensorHandle sixFullKey_ {};
+    bool sixHandheldOk_ = false;
+    bool sixFullKeyOk_ = false;
 
     SgdbSnapshot sgdbSnap_;
     std::shared_ptr<SgdbThreadState> sgdbActive_;

@@ -277,6 +277,13 @@ private:
     Canvas bgCache_;
     std::string bgCacheKey_;
     bool bgCacheValid_ = false;
+    // Gyroscope wallpaper parallax state (smoothed tilt + current pixel offset).
+    bool gyroBaseValid_ = false;
+    float gyroBaseX_ = 0.0f, gyroBaseY_ = 0.0f, gyroBaseZ_ = 0.0f;
+    float gyroSmoothX_ = 0.0f, gyroSmoothY_ = 0.0f;
+    float gyroInvalidTime_ = 0.0f;
+    float parallaxX_ = 0.0f, parallaxY_ = 0.0f;
+    bool parallaxAnimating_ = false;
     Canvas topbarCache_;
     std::string topbarCacheKey_;
     bool topbarCacheValid_ = false;
@@ -442,6 +449,7 @@ private:
     float motionDuration(float base) const;
     float focusPhase() const;
     void bumpFocus();
+    void updateParallax(float dt);
     bool detectStateChanges();
     void compositeTransition(Canvas &canvas, float t);
     void copyCanvasBuffer(Canvas &dst, const Canvas &src);
@@ -606,6 +614,8 @@ private:
 
     // shared drawing helpers
     void drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color);
+    void drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, RGBA colB, float intensity,
+                           float spread = 14.0f) const;
     void drawSparkline(Canvas &c, float x, float y, float w, float h, const std::vector<float> &vals, RGBA color);
     void drawBar(Canvas &c, float x, float y, float w, float h, float t, RGBA track, RGBA fill);
     void drawRing(Canvas &c, float cx, float cy, float r, float t, float thickness, RGBA track, RGBA fill);

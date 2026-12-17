@@ -74,7 +74,19 @@ Image renderWindowsScenery(const std::string &id) {
     Image img;
     img.reset(W, H);
     if (id == "winteal") {
-        for (int i = 0; i < W * H; ++i) img.px[static_cast<size_t>(i)] = rgb(0, 128, 128);
+        for (int y = 0; y < H; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
+            for (int x = 0; x < W; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
+                RGBA col = rgb(0, 128, 128);
+                if (gWallpaperEffects) {
+                    col = mixc(rgb(0, 146, 146), rgb(0, 108, 122), smooth(v));
+                    const float d = (u - 0.24f) * 0.8f + (v - 0.18f);
+                    col = mixc(col, rgb(180, 240, 238), std::exp(-(d * d) / 0.045f) * 0.16f);
+                }
+                img.px[static_cast<size_t>(y) * W + static_cast<size_t>(x)] = col;
+            }
+        }
         return img;
     }
     const bool skyOnly = (id == "winclouds");
@@ -108,9 +120,14 @@ Image renderWindowsScenery(const std::string &id) {
                 const float t = clamp01(v / 0.60f);
                 col = mixc(rgb(30, 104, 212), rgb(104, 170, 238), smooth(t));
                 col = mixc(col, rgb(198, 226, 248), smooth((t - 0.55f) / 0.45f) * 0.80f);
+            }
+            if (gWallpaperEffects) {
                 const float sdx = (u - 0.22f) * 1.7778f, sdy = v - 0.14f;
                 const float sd = std::sqrt(sdx * sdx + sdy * sdy) / 0.34f;
-                if (sd < 1.0f) col = mixc(col, rgb(255, 247, 224), (1.0f - sd) * (1.0f - sd) * 0.30f);
+                if (sd < 1.0f)
+                    col = mixc(col, rgb(255, 247, 224), (1.0f - sd) * (1.0f - sd) * (skyOnly ? 0.42f : 0.32f));
+                const float ray = (u * 0.36f + v * 0.93f - 0.30f) / 0.20f;
+                col = mixc(col, rgb(255, 250, 235), std::exp(-(ray * ray)) * 0.12f);
             }
             // Soft layered cumulus clouds.
             float cloudA = 0.0f, cloudShade = 0.0f;
@@ -206,13 +223,21 @@ Image renderVitaWallpaper() {
             RGBA col = mixc(rgb(10, 62, 186), rgb(44, 134, 236), smooth(clamp01(v / 0.62f)));
             col = mixc(col, rgb(132, 206, 252), smooth((v - 0.44f) / 0.36f) * 0.55f);
             if (gWallpaperEffects) {
+                // Prominent sun bloom + broad diagonal sky ribbons so toggling
+                // "Wallpaper effects" is clearly visible on the Vita wallpaper.
                 const float dx = (u - 0.74f) * 1.7778f, dy = v - 0.24f;
-                const float d = std::sqrt(dx * dx + dy * dy) / 0.48f;
+                const float d = std::sqrt(dx * dx + dy * dy) / 0.52f;
                 if (d < 1.0f) {
                     float f = 1.0f - d;
                     f = f * f * (3.0f - 2.0f * f);
-                    col = mixc(col, rgb(194, 234, 255), f * 0.42f);
+                    col = mixc(col, rgb(214, 242, 255), f * 0.58f);
                 }
+                const float r1 = (u * 0.55f + v * 0.84f - 0.58f) / 0.11f;
+                col = mixc(col, rgb(255, 255, 255), std::exp(-(r1 * r1)) * 0.16f);
+                const float r2 = (u * 0.42f + v * 0.91f - 0.82f) / 0.075f;
+                col = mixc(col, rgb(214, 242, 255), std::exp(-(r2 * r2)) * 0.13f);
+                const float r3 = (u * 0.62f + v * 0.78f - 0.36f) / 0.055f;
+                col = mixc(col, rgb(255, 255, 255), std::exp(-(r3 * r3)) * 0.10f);
             }
             // Luminous curved horizon / cloud bank.
             const float hy = 0.615f + 0.175f * smooth(u) - 0.020f * std::sin(u * 4.6f + 0.7f);
@@ -465,12 +490,13 @@ Image renderWallpaper(const std::string &id) {
             float bt = v + 0.035f * std::sin(u * 3.1f + phase * 0.2f);
             RGBA col = mixc(s.top, s.bottom, smooth(bt));
 
-            // Diagonal light sweep.
-            float sd = (u * 0.55f + v * s.sweepSlope - s.sweepPos) / s.sweepWidth;
-            float sw = std::exp(-sd * sd);
-            col = mixc(col, s.sweepCol, clamp01(sw * s.sweepA));
-
             if (gWallpaperEffects) {
+                // Diagonal light sweep + saturated glows and ribbons. With effects
+                // off the wallpaper falls back to the plain base gradient so the
+                // toggle has an obvious visual meaning.
+                float sd = (u * 0.55f + v * s.sweepSlope - s.sweepPos) / s.sweepWidth;
+                float sw = std::exp(-sd * sd);
+                col = mixc(col, s.sweepCol, clamp01(sw * s.sweepA * 1.45f));
                 for (const Glow &g : s.glows) {
                     float dx = (u - g.x) * aspect;
                     float dy = (v - g.y);
@@ -478,7 +504,7 @@ Image renderWallpaper(const std::string &id) {
                     if (d < 1.0f) {
                         float f = 1.0f - d;
                         f = f * f * (3.0f - 2.0f * f);
-                        col = mixc(col, g.col, f * f * g.a);
+                        col = mixc(col, g.col, std::min(1.0f, f * f * g.a * 1.35f));
                     }
                 }
                 for (const Ribbon &r : s.ribbons) {
@@ -486,7 +512,7 @@ Image renderWallpaper(const std::string &id) {
                                   r.amp2 * std::sin(u * r.freq2 + r.phase2);
                     float d = v - curve;
                     float band = std::exp(-(d * d) / (2.0f * r.thick * r.thick));
-                    col = mixc(col, r.col, clamp01(band * r.a));
+                    col = mixc(col, r.col, clamp01(band * r.a * 1.65f));
                 }
             }
             // Soft vignette for center focus.

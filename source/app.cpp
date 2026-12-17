@@ -9,6 +9,10 @@
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
+// Holding a finger on a desktop tile for this long enters edit-drag mode.
+// Short taps and accidental swipes stay normal taps so the layout is not moved by
+// mistake.
+constexpr float kDesktopTouchLongPressSec = 2.0f;
 
 bool stripInt(const std::string &s, const char *prefix, int &out) {
     size_t n = std::strlen(prefix);
@@ -315,8 +319,8 @@ std::string App::widgetName(WidgetKind k) const {
 std::string App::widgetDescription(WidgetKind k) const {
     switch (k) {
     case WidgetKind::Clock:
-        return tr("Время и дата; на больших размерах — календарь месяца.",
-                  "Time and date; large sizes switch to a month calendar.");
+        return tr("Время и дата; с размера 2×1 календарь месяца справа.",
+                  "Time and date; a month calendar appears on the right from 2×1.");
     case WidgetKind::Battery:
         return tr("Заряд консоли, зарядка и заряд Joy-Con L/R.",
                   "Console battery, charging state and Joy-Con L/R charge.");
@@ -1162,12 +1166,12 @@ void App::handleInput(const RawInput &input, float dt) {
         }
     }
 
-    // Long-press or drag movement on a desktop tile starts edit mode and picks it up.
+    // Long-press on a desktop tile (2 seconds) starts edit mode and picks it up.
+    // A finger resting or sliding slightly before that stays a normal tap, so
+    // tiles cannot be picked up accidentally.
     if (input.touchHeld && desktopTouchPending_) {
         desktopTouchHold_ += dt;
-        const float dx = input.touchX - desktopTouchStartX_;
-        const float dy = input.touchY - desktopTouchStartY_;
-        if (desktopTouchHold_ >= 0.32f || std::fabs(dx) > 18.0f || std::fabs(dy) > 18.0f) {
+        if (desktopTouchHold_ >= kDesktopTouchLongPressSec) {
             const int idx = desktopTouchIndex_;
             desktopTouchPending_ = false;
             desktopTouchIndex_ = -1;
@@ -1201,7 +1205,12 @@ void App::handleInput(const RawInput &input, float dt) {
         if (desktopTouchPending_) {
             desktopTouchPending_ = false;
             desktopTouchIndex_ = -1;
-            handleTap(desktopTouchStartX_, desktopTouchStartY_);
+            const float moveX = input.touchX - desktopTouchStartX_;
+            const float moveY = input.touchY - desktopTouchStartY_;
+            // A short swipe/scrub that did not reach the 2 s long-press threshold
+            // is not a tap, so it neither launches the tile nor moves it.
+            if (std::fabs(moveX) <= 18.0f && std::fabs(moveY) <= 18.0f)
+                handleTap(desktopTouchStartX_, desktopTouchStartY_);
         }
         if (editTouchDrag_) {
             if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
@@ -2034,8 +2043,9 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         refreshSystem(false);
     }
 
+    updateParallax(dt);
     const bool uiActive = input.held != 0 || input.touchDown || input.touchUp || input.touchHeld || transActive_ ||
-                          focusAnimActive_ || launching_ || scan_.active;
+                          focusAnimActive_ || parallaxAnimating_ || launching_ || scan_.active;
     if (uiActive) inputQuiet_ = 0.0f;
     else inputQuiet_ = std::min(inputQuiet_ + dt, 10.0f);
 

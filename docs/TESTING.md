@@ -60,8 +60,10 @@ Homebrew + chain-load quit), `library` (фильтры L/R, карточка Los
 (Tools, Quick Settings, Add Widgets, Power, Diagnostics, фильтры Recent/
 Favorites, настройки), `touchspec` (drag в edit mode, свайп библиотеки),
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
-profiles/picker/desktop manager), `dndspec` (long-press drag, edge-cross-desktop,
-controller carry, mid-slide), `wallpapers` (album JPG/PNG, reload, touch pick,
+profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
+controller carry, mid-slide, short swipe ignored), `parallax` (synthetic gyro
+tilt shifts the background while cached cards stay pixel-identical), `wallpapers`
+(album JPG/PNG, reload, touch pick,
 Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 (неизвестные датчики), `corrupt` (восстановление из `.bak` и дефолтов).
 
@@ -69,7 +71,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.7.1)
+## 2. Чек-лист проверки на консоли (1.7.2)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -108,21 +110,33 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
    не роняет приложение; PNG и JPG открываются как обои; пользовательский
    `.ttf` из `DeskNX/fonts` применяется, битый шрифт откатывается на Inter;
    при заполненной/read-only SD приложение показывает ошибку, а не зависает.
-9. **Тач и редактор:** drag-and-drop внутри стола и между столами (long-press
-   и edge-перенос), свайпы библиотеки, изменения размера/удаление.
-10. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
+9. **Тач и редактор:** удержание плитки ~2 секунды для переноса (короткий свайп
+   ничего не двигает и не запускает), drag-and-drop внутри стола и между
+   столами (long-press и edge-перенос), свайпы библиотеки, изменения
+   размера/удаление. Верхняя панель Vita/macOS выровнена по центру полосы.
+10. **Живые обои и параллакс:** переключение «Живые обои (свечение и параллакс)»
+    заметно меняет фон (свечение/волны/ленты vs статичный градиент); при
+    включённом режиме фон мягко смещается от наклона консоли (в логе
+    `platform: sixaxis handheld ok`/`fullkey ok`), карточки при этом стоят на
+    месте; в Reduced Motion/Анимации выкл параллакса нет.
+11. **Виджеты:** часы 2×1 уже с календарём справа, 2×2/3×2/2×3 без пустых
+    половин; у виджета контроллеров заряд Joy-Con показан один раз; на PS Vita
+    верхние показатели выровнены по центру светлой полосы.
+12. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
     обложки на всю плитку без круглых пузырей, читаемый заголовок на скриме,
     светлый тип-чип на light-обложках), PSP Wave (плоский синий хром),
-    SOCOMA (Apple-dark), стеклянные пресеты.
+    SOCOMA (Apple-dark), стеклянные пресеты. Выделение карточек — мягкое
+    свечение, а не толстая обводка (в Win98 — тонкая классическая рамка).
 
 ## 3. Лог и отчёт
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.7.1 log start`, `main: start version=1.7.1
-  build=...`, `platform: firmware=`, `app: boot healthy marker written`,
+- Полезные маркеры: `=== DeskNX 1.7.2 log start`, `main: start version=1.7.2
+  build=...`, `platform: firmware=`, `platform: sixaxis`, `sgdb: http`,
+  `app: boot healthy marker written`,
   `scanGames: done`, `scanHomebrew: done`, `platform: album scan root=`,
   `sgdb:`, `flushConfigSave failed`, `assertion failed`, `fatal signal`,
   `out of memory`.

@@ -118,6 +118,41 @@ controls, atomic config persistence, and honest error/unavailable states.
     light colour on all themes (previously dark-on-dark on light themes), and
     non-auto cover styles in the PS Vita library keep their type/colour
     distinction.
+- **1.7.2** is a usability/network polish pass from console feedback:
+  - **Selection highlight:** the thick hard focus outline was replaced by a soft
+    accent→accent2 glow on desktop cards, widgets, library cards and the top-bar
+    lane (Win98 keeps a thin crisp classic outline). Fixed a focus-animation bug
+    where `focusPhase()` could stay at 0 after navigating Settings/overlays, so
+    the selected card's highlight could disappear after closing menus.
+  - **Touch tiles:** moving a tile now requires holding a finger for ~2 seconds;
+    short swipes are ignored (neither picked up nor launched) instead of
+    entering drag mode after 0.32 s or an 18 px move.
+  - **Widgets:** the Clock widget shows a month calendar on the right starting
+    at 2×1, with stretched month rows and an analogue clock on larger sizes
+    (2×2, 3×2, 2×3) to fill wasted space; Memory 2×2 adds a process-limit row;
+    Controllers no longer lists Joy-Con L/R twice (Joy-Con entries are filtered
+    from the generic battery list, leaving one Joy-Con charge section). PS
+    Vita/macOS top-bar controls and read-outs are vertically centred on the
+    strip.
+  - **Live wallpaper (formerly “Wallpaper effects”):** the toggle now clearly
+    changes the wallpaper (glows, waves and diagonal light ribbons on vs a plain
+    static gradient/background off) and enables a subtle gyroscope tilt parallax
+    of the background. Parallax is disabled with Reduced Motion or Animations
+    off; cards stay static via a transparent desktop-cards cache and an
+    overscanned background cache. If the console exposes no six-axis sensor, the
+    background simply stays static.
+  - **SteamGridDB:** the console log showed search succeeded but the artwork
+    request timed out twice (2×15 s). Requests now force HTTP/1.1 and identity
+    encoding, use a fresh connection on retry, add explicit
+    `limit=50&page=0` + PNG/JPEG mime filters, and log
+    `sgdb: http begin/ok/fail` with attempt/status/bytes. An assets failure
+    returns to the match list with an inline error and A = Retry instead of
+    restarting the search.
+  - **Tests:** the new `parallax` scenario asserts gyro tilt shifts the
+    background while cached cards stay pixel-identical, and
+    `dnd.short_swipe_ignored` asserts a quick swipe neither launches nor moves
+    a tile. Console verification of a full SteamGridDB cover apply and real
+    six-axis motion is still required.
 
 ## Features
 
@@ -130,8 +165,8 @@ controls, atomic config persistence, and honest error/unavailable states.
   mode.
 - **Cards.** Games, Homebrew and widgets are distinct object types. Six sizes
   (`1×1`, `2×1`, `3×1`, `2×2`, `3×2`, `2×3`) with size-adaptive composition,
-  rounded cover-first tiles, gradient legibility, selection highlight, and
-  themed fallback covers. Per-card menu: launch/open, favourite, move to
+  rounded cover-first tiles, gradient legibility, soft glowing selection
+  highlight, and themed fallback covers. Per-card menu: launch/open, favourite, move to
   desktop, size, rename, cover style, **SteamGridDB cover…**, details, and
   **remove tile** (does not uninstall games or delete files).
 - **Library.** Full-width 4-column card grid (12 cards visible at 1280×720)
@@ -151,25 +186,31 @@ controls, atomic config persistence, and honest error/unavailable states.
   Cover files are cached on SD (`sdmc:/switch/DeskNX/covers/<titleid>.img`) and
   keep working offline after download. Without a key or network the picker
   says so instead of inventing artwork.
-- **Widgets.** Clock (analogue, digital, and month calendar in large sizes),
-  Battery (console % plus Joy-Con L/R charge and charging state), Memory,
-  Storage, Network (connection type, IP, Wi-Fi signal) and Controllers
-  (per-controller battery). Readings are shown as “Unavailable” rather than
-  fabricated when a service is missing.
+- **Widgets.** Clock (digital, analogue, and a month calendar on the right
+  starting from 2×1; 2×2/3×2/2×3 combine the clock, analogue face and a
+  full-height month calendar), Battery (console % plus Joy-Con L/R charge and
+  charging state), Memory, Storage, Network (connection type, IP, Wi-Fi signal)
+  and Controllers (extra controllers with one Joy-Con L/R section — no duplicate
+  charge rows). Readings are shown as “Unavailable” rather than fabricated when
+  a service is missing.
 - **Motion & focus.** The main loop is capped at 60 Hz. Transitions render the
   target frame once and composite two pre-rendered buffers: during slides only
   the content area (tiles/wallpaper) slides while the top bar, profile chip,
   quick buttons and dock stay fixed in place; overlays, themes and wallpapers
   use a short crossfade (NEON blend on Switch, scalar fallback on host). The
-  desktop scene and library grid are cached, so focus rings and edit guides
-  draw as light overlays. Config writes are debounced to SD-idle frames and
-  icons are decoded only while the UI is quiet. Focus is reachable with a
-  controller across cards/widgets, the top bar (Up from the top row) and the
-  dock (Down from the bottom row / last settings row). **Animations off** makes
-  everything instant; **Reduced Motion** removes sliding, card morphs, focus
-  scaling and scroll animation but keeps a short gentle crossfade on screen,
-  desktop, theme and overlay changes. Decorative wallpaper glows/ribbons have
-  their own toggle.
+  desktop cards/widgets are cached on a transparent layer and the library grid
+  is cached, so the soft glow selection and edit guides draw as light overlays.
+  Config writes are debounced to SD-idle frames and icons are decoded only
+  while the UI is quiet. Focus is reachable with a controller across
+  cards/widgets, the top bar (Up from the top row) and the dock (Down from the
+  bottom row / last settings row). **Animations off** makes everything instant;
+  **Reduced Motion** removes sliding, card morphs, focus scaling, scroll
+  animation and gyro parallax but keeps a short gentle crossfade on screen,
+  desktop, theme and overlay changes. **Live wallpaper (glow & parallax)** turns
+  the wallpaper glows/light waves on/off and enables the subtle six-axis
+  background parallax when on (plain static background when off). Holding a
+  finger on a desktop tile for ~2 seconds picks it up for drag-and-drop; shorter
+  swipes stay taps/no-ops.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
   - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
@@ -260,8 +301,8 @@ controls, atomic config persistence, and honest error/unavailable states.
 - **Settings.** Compact sidebar list + wide content panel (10 rows visible
   without scrolling, no permanent description box). Sections: Appearance
   (theme, theme-scoped accent, wallpaper, gallery picker, language, animations,
-  Reduced Motion, wallpaper effects, 24-hour clock, interface font, UI scale
-  Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
+  Reduced Motion, live wallpaper (glow & parallax), 24-hour clock, interface
+  font, UI scale Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
   desktops, anchored context panels, bottom key hints, fixed 6×3 grid),
   System (console/firmware/memory/SD, SteamGridDB key, Diagnostics, component
   summary, reset all settings), Controls guide and About (version + build id,
@@ -510,7 +551,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.7.1) are exercised by the host harness/CI and
+  newer releases (up to 1.7.2) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode and onboarding).

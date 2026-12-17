@@ -29,7 +29,7 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	DeskNX
 APP_AUTHOR	:=	truegromle-boop
-APP_VERSION	:=	1.7.1
+APP_VERSION	:=	1.7.2
 BUILD_ID	:=	$(shell git rev-parse --short HEAD 2>/dev/null || echo local)
 
 #---------------------------------------------------------------------------------

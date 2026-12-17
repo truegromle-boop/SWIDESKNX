@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -272,6 +274,118 @@ void App::drawSparkline(Canvas &c, float x, float y, float w, float h, const std
     }
 }
 
+namespace {
+struct GlowMaskPixel {
+    int16_t dx;
+    int16_t dy;
+    uint8_t cov;
+    uint8_t grad;
+};
+struct GlowMask {
+    std::vector<GlowMaskPixel> px;
+};
+float sdRoundBoxGlow(float px, float py, float cx, float cy, float hw, float hh, float r) {
+    const float qx = std::fabs(px - cx) - (hw - r);
+    const float qy = std::fabs(py - cy) - (hh - r);
+    const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
+    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - r;
+}
+// Cached soft-halo mask around a rounded rectangle. Only pixels close to the
+// border are stored, so applying the glow is cheap even on large tiles.
+const std::vector<GlowMaskPixel> &selectionGlowMask(int w, int h, float rawR, float spread) {
+    static std::unordered_map<uint64_t, GlowMask> cache;
+    const int wq = std::clamp(w, 0, 4095);
+    const int hq = std::clamp(h, 0, 4095);
+    const int rq = std::clamp(static_cast<int>(std::lround(rawR * 2.0f)), 0, 1023);
+    const int sq = std::clamp(static_cast<int>(std::lround(spread * 2.0f)), 1, 1023);
+    const uint64_t key = static_cast<uint64_t>(wq) | (static_cast<uint64_t>(hq) << 12) |
+                         (static_cast<uint64_t>(rq) << 24) | (static_cast<uint64_t>(sq) << 36);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second.px;
+    if (cache.size() >= 32) cache.clear();
+    GlowMask mask;
+    const float r = static_cast<float>(rq) * 0.5f;
+    const float sp = static_cast<float>(sq) * 0.5f;
+    const float cx = static_cast<float>(w) * 0.5f;
+    const float cy = static_cast<float>(h) * 0.5f;
+    const float hw = static_cast<float>(w) * 0.5f;
+    const float hh = static_cast<float>(h) * 0.5f;
+    const float sigmaWide = std::max(1.0f, sp * 0.42f);
+    const float sigmaCore = std::max(0.9f, sp * 0.13f);
+    const int pad = static_cast<int>(std::ceil(sp * 1.9f));
+    const float innerPad = sp * 0.55f;
+    for (int yy = -pad; yy < h + pad; ++yy) {
+        for (int xx = -pad; xx < w + pad; ++xx) {
+            const float fx = static_cast<float>(xx) + 0.5f;
+            const float fy = static_cast<float>(yy) + 0.5f;
+            const float d = sdRoundBoxGlow(fx, fy, cx, cy, hw, hh, r);
+            if (d > sp * 1.75f || d < -innerPad) continue;
+            float a;
+            if (d >= 0.0f) {
+                const float wide = std::exp(-(d * d) / (sigmaWide * sigmaWide));
+                const float core = std::exp(-(d * d) / (sigmaCore * sigmaCore));
+                a = std::clamp(wide * 0.55f + core * 0.45f, 0.0f, 1.0f);
+            } else {
+                const float in = -d;
+                const float wide = std::exp(-(in * in) / (sigmaWide * sigmaWide * 0.25f));
+                const float core = std::exp(-(in * in) / (sigmaCore * sigmaCore * 0.30f));
+                a = std::clamp(wide * 0.20f + core * 0.36f, 0.0f, 1.0f);
+            }
+            if (a < 0.02f) continue;
+            const float nx = (fx - cx) / std::max(1.0f, hw);
+            const float ny = (fy - cy) / std::max(1.0f, hh);
+            const float grad = std::clamp(0.5f + 0.25f * (nx + ny), 0.0f, 1.0f);
+            mask.px.push_back(GlowMaskPixel{static_cast<int16_t>(xx), static_cast<int16_t>(yy),
+                                            static_cast<uint8_t>(std::clamp(a * 255.0f + 0.5f, 0.0f, 255.0f)),
+                                            static_cast<uint8_t>(grad * 255.0f + 0.5f)});
+        }
+    }
+    auto res = cache.emplace(key, std::move(mask));
+    return res.first->second.px;
+}
+} // namespace
+
+void App::drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, RGBA colB, float intensity,
+                            float spread) const {
+    if (r.w <= 1.0f || r.h <= 1.0f) return;
+    intensity = std::clamp(intensity, 0.0f, 1.0f);
+    if (intensity <= 0.002f) return;
+    const int x = static_cast<int>(std::lround(r.x));
+    const int y = static_cast<int>(std::lround(r.y));
+    const int w = std::max(2, static_cast<int>(std::lround(r.w)));
+    const int h = std::max(2, static_cast<int>(std::lround(r.h)));
+    const float scale = std::max(0.05f, gUiStyle.cornerScale);
+    const float rawR = std::clamp(radius * scale, 0.0f, static_cast<float>(std::min(w, h)) * 0.5f);
+    if (gUiStyle.noShadows) {
+        // Win98 / flat bevel themes keep a crisp thin classic outline (no glow);
+        // still scaled by focusPhase for consistency.
+        const uint8_t a = static_cast<uint8_t>(std::clamp(255.0f * intensity, 0.0f, 255.0f));
+        c.strokeRoundRect(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
+                          static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f, radius, 2.0f,
+                          alphaOf(colA, a));
+        c.strokeRoundRect(static_cast<float>(x) + 2.0f, static_cast<float>(y) + 2.0f,
+                          static_cast<float>(w) - 4.0f, static_cast<float>(h) - 4.0f, std::max(0.0f, radius - 1.5f),
+                          1.0f, rgba255(255, 255, 255, static_cast<uint8_t>(90.0f * intensity)));
+        return;
+    }
+    const auto &mask = selectionGlowMask(w, h, rawR, spread);
+    const float maxA = 232.0f * intensity;
+    for (const GlowMaskPixel &p : mask) {
+        const int px = x + p.dx;
+        const int py = y + p.dy;
+        if (px < 0 || py < 0 || px >= c.w || py >= c.h) continue;
+        const float t = static_cast<float>(p.grad) * (1.0f / 255.0f);
+        RGBA col = mixc(colA, colB, t);
+        col.a = static_cast<uint8_t>(std::clamp((static_cast<float>(p.cov) * maxA) / 255.0f + 0.5f, 0.0f, 255.0f));
+        if (col.a == 0) continue;
+        if (col.a == 255) {
+            c.px[static_cast<size_t>(py) * static_cast<size_t>(c.w) + static_cast<size_t>(px)] = col;
+        } else {
+            c.blendPixel(px, py, col);
+        }
+    }
+}
+
 void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color) {
     Icon ic = Icon::Sparkles;
     switch (kind) {
@@ -293,19 +407,43 @@ void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float 
 void App::drawBackground(Canvas &c) {
     const RGBA topScrim = pal_.dark ? rgba255(3, 5, 12, 118) : rgba255(255, 255, 255, 0);
     const RGBA bottomScrim = pal_.dark ? rgba255(3, 5, 12, 158) : rgba255(0, 0, 0, 58);
-    const std::string cacheKey = wpTo_ + "|" + config_.theme;
+    const int pad = ui_layout::kBgPad;
+    const int cachedW = static_cast<int>(kW) + pad * 2;
+    const int cachedH = static_cast<int>(kH) + pad * 2;
+    const std::string cacheKey = wpTo_ + "|" + config_.theme + (config_.wallpaperEffects ? "|fx" : "|plain");
     if (wpFade_ >= 1.0f) {
-        if (!bgCacheValid_ || bgCache_.w != c.w || bgCache_.h != c.h || bgCacheKey_ != cacheKey) {
-            bgCache_.resize(c.w, c.h);
-            drawWallpaper(bgCache_, wpTo_, 0, 0, kW, kH, 1.0f);
-            // Legibility scrims for the top bar and the dock area.
-            bgCache_.fillVGradient(0, 0, kW, 118, topScrim, withAlpha(topScrim, 0));
-            bgCache_.fillVGradient(0, 548, kW, 172, withAlpha(bottomScrim, 0), bottomScrim);
+        if (!bgCacheValid_ || bgCache_.w != cachedW || bgCache_.h != cachedH || bgCacheKey_ != cacheKey) {
+            bgCache_.resize(cachedW, cachedH);
+            drawWallpaper(bgCache_, wpTo_, 0, 0, static_cast<float>(cachedW), static_cast<float>(cachedH), 1.0f);
+            // Legibility scrims for the top bar and the dock area, extended
+            // into the overscan margin so shifting never reveals raw wallpaper.
+            const float fullW = static_cast<float>(cachedW);
+            if (topScrim.a > 0) {
+                bgCache_.fillRect(0, 0, fullW, static_cast<float>(pad), topScrim);
+                bgCache_.fillVGradient(0, static_cast<float>(pad), fullW, 118, topScrim,
+                                       withAlpha(topScrim, 0));
+            }
+            bgCache_.fillVGradient(0, static_cast<float>(pad) + 548.0f, fullW, 172.0f,
+                                   withAlpha(bottomScrim, 0), bottomScrim);
+            bgCache_.fillRect(0, static_cast<float>(pad) + 720.0f, fullW, static_cast<float>(pad), bottomScrim);
             bgCacheKey_ = cacheKey;
             bgCacheValid_ = true;
         }
-        if (c.w == bgCache_.w && c.h == bgCache_.h) {
-            std::memcpy(c.px.data(), bgCache_.px.data(), c.px.size() * sizeof(RGBA));
+        if (c.w == static_cast<int>(kW) && c.h == static_cast<int>(kH)) {
+            const int dx = std::clamp(static_cast<int>(std::lround(parallaxX_)),
+                                      -static_cast<int>(ui_layout::kParallaxMaxX),
+                                      static_cast<int>(ui_layout::kParallaxMaxX));
+            const int dy = std::clamp(static_cast<int>(std::lround(parallaxY_)),
+                                      -static_cast<int>(ui_layout::kParallaxMaxY),
+                                      static_cast<int>(ui_layout::kParallaxMaxY));
+            const int srcX = pad - dx;
+            const int srcY = pad - dy;
+            for (int y = 0; y < c.h; ++y) {
+                const RGBA *srcRow = bgCache_.px.data() + static_cast<size_t>(srcY + y) * static_cast<size_t>(bgCache_.w) +
+                                     static_cast<size_t>(srcX);
+                RGBA *dstRow = c.px.data() + static_cast<size_t>(y) * static_cast<size_t>(c.w);
+                std::memcpy(dstRow, srcRow, static_cast<size_t>(c.w) * sizeof(RGBA));
+            }
             return;
         }
     }
@@ -342,6 +480,10 @@ void App::drawTopBar(Canvas &c) {
     const bool vitaBar = (chrome == ThemeChrome::Vita);
     const bool lightStrip = macBar || vitaBar;
     const bool bareBar = switchBar || lightStrip;
+    // Layout surfaces sit at y=15..59 (visual centre 37), while the light
+    // strips are 62px tall (centre 31). Shift the drawn lane up so controls and
+    // read-outs are centred on the plate; hit rectangles keep their full size.
+    const float dy = lightStrip ? -6.0f : 0.0f;
 
     // Light themes get a full-width frosted status strip so bare text stays
     // readable; dark themes rely on the wallpaper's top scrim instead.
@@ -350,16 +492,16 @@ void App::drawTopBar(Canvas &c) {
         c.fillRect(0.0f, 62.0f, kW, 1.0f, rgba255(0, 0, 0, 28));
         c.fillVGradient(0.0f, 63.0f, kW, 8.0f, rgba255(0, 0, 0, 22), rgba255(0, 0, 0, 0));
     } else if (vitaBar) {
-        c.fillRect(0.0f, 0.0f, kW, 60.0f, rgba255(250, 252, 255, 228));
-        c.fillRect(0.0f, 60.0f, kW, 1.0f, rgba255(10, 30, 80, 26));
-        c.fillVGradient(0.0f, 61.0f, kW, 8.0f, rgba255(0, 24, 64, 20), rgba255(0, 24, 64, 0));
+        c.fillRect(0.0f, 0.0f, kW, 62.0f, rgba255(250, 252, 255, 228));
+        c.fillRect(0.0f, 62.0f, kW, 1.0f, rgba255(10, 30, 80, 26));
+        c.fillVGradient(0.0f, 63.0f, kW, 8.0f, rgba255(0, 24, 64, 20), rgba255(0, 24, 64, 0));
     }
 
     // Profile control on the left.
     const RectF profR = ui_layout::topProfileSurface();
     if (!bareBar) drawGlass(c, profR.x, profR.y, profR.w, profR.h, 22.0f, false, false);
     const ConsoleProfile *sp = selectedProfile();
-    const float ax = profR.x + 23.0f, ay = profR.cy();
+    const float ax = profR.x + 23.0f, ay = profR.cy() + dy;
     if (sp) {
         if (sp->avatarValid && sp->avatar.valid()) {
             c.drawImageCover(sp->avatar, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, 1.0f);
@@ -382,19 +524,20 @@ void App::drawTopBar(Canvas &c) {
         ps.weight = FontWeight::SemiBold;
         ps.size = 14.0f;
         ps.color = pal_.text;
-        textVL(c, profR.x + 46.0f, profR.y, profR.h, ps, text_.ellipsize(profR.w - 74.0f, ps, sp->nickname));
+        textVL(c, profR.x + 46.0f, profR.y + dy, profR.h, ps, text_.ellipsize(profR.w - 74.0f, ps, sp->nickname));
     } else {
         c.fillCircle(ax, ay, 14.0f, alphaOf(pal_.textDim, 52));
         drawIcon(c, Icon::Sparkles, ax, ay, 15.0f, pal_.textDim);
         TextStyle ps{FontWeight::Medium, 13.5f, pal_.textDim};
-        textVL(c, profR.x + 46.0f, profR.y, profR.h, ps, tr("Профиль", "Profile"));
+        textVL(c, profR.x + 46.0f, profR.y + dy, profR.h, ps, tr("Профиль", "Profile"));
     }
     drawIcon(c, Icon::ChevronDown, profR.right() - 14.0f, ay, 12.0f, alphaOf(pal_.textDim, 190));
 
     // Quick shortcuts: gallery, controllers, settings.
     const Icon toolIcons[3] = {Icon::Folder, Icon::Gamepad, Icon::Settings};
     for (int i = 0; i < 3; ++i) {
-        const RectF qr = ui_layout::topQuickSurface(i);
+        const RectF qs = ui_layout::topQuickSurface(i);
+        const RectF qr{qs.x, qs.y + dy, qs.w, qs.h};
         const bool active = (i == 2 && screen_ == Screen::Settings && overlay_ == Overlay::None);
         if (active) {
             if (pal_.chrome == ThemeChrome::Win98) {
@@ -438,9 +581,9 @@ void App::drawTopBar(Canvas &c) {
         const int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
         const bool can = n > 1;
         const RectF prevR = ui_layout::topPrevSurface(), nextR = ui_layout::topNextSurface();
-        drawIcon(c, Icon::ChevronLeft, prevR.cx(), prevR.cy(), 17.0f,
+        drawIcon(c, Icon::ChevronLeft, prevR.cx(), prevR.cy() + dy, 17.0f,
                  can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
-        drawIcon(c, Icon::ChevronRight, nextR.cx(), nextR.cy(), 17.0f,
+        drawIcon(c, Icon::ChevronRight, nextR.cx(), nextR.cy() + dy, 17.0f,
                  can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
         const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
@@ -466,13 +609,13 @@ void App::drawTopBar(Canvas &c) {
         }
     } else {
         const Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
-        drawIcon(c, ic, cr.x + 26.0f, cr.cy(), 19.0f, pal_.accent);
+        drawIcon(c, ic, cr.x + 26.0f, cr.cy() + dy, 19.0f, pal_.accent);
         TextStyle ts;
         ts.weight = FontWeight::SemiBold;
         ts.size = 15.5f;
         ts.color = pal_.text;
         const std::string title = screen_ == Screen::Library ? tr("Библиотека", "Library") : tr("Настройки", "Settings");
-        textVL(c, cr.x + 46.0f, cr.y, cr.h, ts, text_.ellipsize(cr.w - 158.0f, ts, title));
+        textVL(c, cr.x + 46.0f, cr.y + dy, cr.h, ts, text_.ellipsize(cr.w - 158.0f, ts, title));
         TextStyle ss;
         ss.weight = FontWeight::Medium;
         ss.size = 12.0f;
@@ -480,7 +623,7 @@ void App::drawTopBar(Canvas &c) {
         std::string sub;
         if (screen_ == Screen::Library) sub = objectCountText(static_cast<int>(items_.size()), ru());
         else sub = settingSectionName(settingsSection_, ru());
-        textVR(c, cr.right() - 15.0f, cr.y, cr.h, ss, text_.ellipsize(94.0f, ss, sub));
+        textVR(c, cr.right() - 15.0f, cr.y + dy, cr.h, ss, text_.ellipsize(94.0f, ss, sub));
     }
 
     // Time + date: passive readout (no fake button affordance).
@@ -489,16 +632,16 @@ void App::drawTopBar(Canvas &c) {
     ts.weight = FontWeight::SemiBold;
     ts.size = 15.5f;
     ts.color = pal_.text;
-    textVL(c, 986.0f, 14.0f, 48.0f, ts, formatTime(now_, false));
+    textVL(c, 986.0f, 14.0f + dy, 48.0f, ts, formatTime(now_, false));
     TextStyle dt;
     dt.weight = FontWeight::Regular;
     dt.size = 11.5f;
     dt.color = pal_.textDim;
-    textVR(c, 1102.0f, 14.0f, 48.0f, dt, formatDateShort(now_));
+    textVR(c, 1102.0f, 14.0f + dy, 48.0f, dt, formatDateShort(now_));
 
     // System status: passive readout.
     if (pal_.chrome == ThemeChrome::Win98) drawGlass(c, 1124.0f, 16.0f, 132.0f, 44.0f, 0.0f, false, false);
-    const float sy = 38.0f;
+    const float sy = 38.0f + dy;
     const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
     drawIcon(c, Icon::Wifi, 1151.0f, sy, 20.0f, wifiCol);
     if (sysInfo_.netKnown && !sysInfo_.netConnected)
@@ -511,7 +654,7 @@ void App::drawTopBar(Canvas &c) {
     const std::string pct = sysInfo_.batteryKnown
                                 ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%"
                                 : "—";
-    textVL(c, 1209.0f, 14.0f, 48.0f, ps, pct);
+    textVL(c, 1209.0f, 14.0f + dy, 48.0f, ps, pct);
 }
 
 void App::addTopBarHits() {
@@ -596,9 +739,7 @@ void App::drawTopBarCached(Canvas &c) {
             float rad = 20.0f;
             if (act == "top:deskpill" || act == "top:profile") rad = 22.0f;
             else if (act == "top:prevdesk" || act == "top:nextdesk") rad = 17.0f;
-            c.softShadow(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 12.0f, 2.0f,
-                         alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(130.0f * fp, 0.0f, 255.0f))));
-            c.strokeRoundRect(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 2.2f, pal_.accent);
+            drawSelectionGlow(c, r, rad, pal_.accent, pal_.accent2, std::max(0.30f, fp), 11.0f);
         }
     }
     addTopBarHits();

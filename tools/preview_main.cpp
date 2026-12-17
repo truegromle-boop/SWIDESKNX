@@ -1296,7 +1296,8 @@ static void scnDndSpec() {
         RawInput d;
         d.touchDown = true; d.touchHeld = true; d.touchX = 200.0f; d.touchY = 180.0f;
         s.frame(d, 0.03f);
-        for (int i = 0; i < 10; ++i) {
+        // Hold for >2s (2.23s total) before drag starts: a short tap/swipe must not pick up.
+        for (int i = 0; i < 55; ++i) {
             RawInput mv; mv.touchHeld = true; mv.touchX = 200.0f; mv.touchY = 180.0f;
             s.frame(mv, 0.04f);
         }
@@ -1315,6 +1316,25 @@ static void scnDndSpec() {
         const bool dndLong = saved.find("\"col\": 4") != std::string::npos;
         std::printf("[dnd] longpress_moved=%d\n", static_cast<int>(dndLong));
         check(dndLong, "dnd.longpress_touch_move");
+    }
+    {
+        // 1b. A short swipe (well under 2 s) must neither pick up/move the tile nor tap it.
+        Session s("dnd_short", cfg);
+        s.boot();
+        RawInput d; d.touchDown = true; d.touchHeld = true; d.touchX = 200.0f; d.touchY = 180.0f;
+        s.frame(d, 0.02f);
+        for (int i = 1; i <= 4; ++i) {
+            RawInput mv; mv.touchHeld = true; mv.touchX = 200.0f + static_cast<float>(i) * 30.0f; mv.touchY = 180.0f;
+            s.frame(mv, 0.05f);
+        }
+        RawInput u; u.touchUp = true; u.touchX = 320.0f; u.touchY = 180.0f;
+        s.frame(u, 0.02f);
+        s.settle(12, 0.02f);
+        const std::string saved = readCfg(s.cfgDir);
+        const bool stillCol0 = saved.find("\"col\": 0") != std::string::npos;
+        const bool noLaunch = s.plat.launchLog.empty();
+        std::printf("[dnd] short_swipe noLaunch=%d stillCol0=%d\n", static_cast<int>(noLaunch), static_cast<int>(stillCol0));
+        check(noLaunch && stillCol0, "dnd.short_swipe_ignored");
     }
     {
         // 2. Touch drag to right edge switches desktop; drop lands on Desk B.
@@ -1623,6 +1643,37 @@ static void scnCorruptConfig() {
     }
 }
 
+static void scnParallax() {
+    const char *cfg = R"JSON({
+      "version":1,"theme":"aurora","accent":"auto","language":"ru","animations":true,"reduceMotion":false,
+      "wallpaperEffects":true,"clock24":true,"activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
+      "desktops":[{"name":"Desk A","wallpaper":"aurora","cards":[
+        {"item":"game:0100a1b2c3d4e501","col":4,"row":1,"w":2,"h":1,"title":"Zelda","type":"game"}
+      ]}]
+    })JSON";
+    Session s("parallax", cfg);
+    s.boot(100);
+    auto px = [&](int x, int y) { return s.canvas.px[static_cast<size_t>(y) * 1280 + static_cast<size_t>(x)]; };
+    auto diff = [](RGBA a, RGBA b) {
+        return std::abs(int(a.r) - int(b.r)) + std::abs(int(a.g) - int(b.g)) + std::abs(int(a.b) - int(b.b));
+    };
+    const RGBA bg0 = px(20, 300);
+    const RGBA card0 = px(1000, 350);
+    // Establish the neutral posture, then tilt horizontally.
+    s.plat.motionValid = true;
+    s.plat.motionAx = 0.0f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
+    s.settle(15, 0.03f);
+    s.plat.motionAx = 0.35f; s.plat.motionAy = -1.0f; s.plat.motionAz = 0.0f;
+    s.settle(40, 0.03f);
+    const RGBA bgTilt = px(20, 300);
+    const RGBA cardTilt = px(1000, 350);
+    const int bgDelta = diff(bg0, bgTilt);
+    const int cardDelta = diff(card0, cardTilt);
+    std::printf("[parallax] bg_delta=%d card_delta=%d bg_a=%d\n", bgDelta, cardDelta, static_cast<int>(bgTilt.a));
+    check(bgDelta >= 3 && bgTilt.a == 255, "parallax.gyro_shifts_background");
+    check(cardDelta == 0, "parallax.cards_stay_static");
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) {
         std::printf("usage: desknx_host <romfsDir> <outDir> <cfgRootDir> [scenario...]\n");
@@ -1659,6 +1710,7 @@ int main(int argc, char **argv) {
     if (want("touchspec")) scnTouchSpec();
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
+    if (want("parallax")) scnParallax();
     if (want("wallpapers")) scnWallpapers();
     if (want("fontspec")) scnFontSpec();
     if (want("honest")) scnHonestUnknown();

@@ -18,6 +18,13 @@ struct RectF {
 
 namespace ui_layout {
 
+// ----- Background / gyroscope parallax -----
+// The wallpaper cache is rendered with an overscan margin so a small tilt-driven
+// shift never exposes empty edges.
+constexpr int kBgPad = 28;
+constexpr float kParallaxMaxX = 14.0f;
+constexpr float kParallaxMaxY = 8.0f;
+
 inline RectF inset(RectF r, float dx, float dy) { return RectF{r.x + dx, r.y + dy, r.w - dx * 2.0f, r.h - dy * 2.0f}; }
 inline RectF inset(RectF r, float d) { return inset(r, d, d); }
 inline RectF centered(RectF outer, float w, float h) {

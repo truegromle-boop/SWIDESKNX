@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
 
     logInit("DeskNX", DESKNX_VERSION);
     logInstallCrashHandlers();
-    LOG_INFO("main: start");
+    LOG_INFO("main: start version=%s build=%s", DESKNX_VERSION, DESKNX_BUILD_ID);
 
     Framebuffer fb {};
     NWindow *win = nwindowGetDefault();

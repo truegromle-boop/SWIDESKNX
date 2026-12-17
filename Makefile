@@ -29,7 +29,8 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	DeskNX
 APP_AUTHOR	:=	truegromle-boop
-APP_VERSION	:=	1.6.0
+APP_VERSION	:=	1.7.0
+BUILD_ID	:=	$(shell git rev-parse --short HEAD 2>/dev/null || echo local)
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -39,7 +40,7 @@ ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CFLAGS	:=	-g -Wall -O2 -DNDEBUG -ffunction-sections \
 			$(ARCH) $(DEFINES)
 
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DDESKNX_VERSION=\"$(APP_VERSION)\"
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DDESKNX_VERSION=\"$(APP_VERSION)\" -DDESKNX_BUILD_ID=\"$(BUILD_ID)\"
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++20
 

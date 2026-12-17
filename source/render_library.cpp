@@ -8,10 +8,11 @@
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kGridX = 65.0f, kGridY = 152.0f, kGridW = 730.0f, kGridH = 460.0f;
-constexpr float kDetX = 811.0f, kDetY = 152.0f, kDetW = 404.0f, kDetH = 460.0f;
-constexpr float kCardW = 234.0f, kCardH = 144.0f;
-constexpr float kPitchX = 248.0f, kPitchY = 158.0f;
+constexpr int kLibCols = ui_layout::kLibCols;
+constexpr float kCardW = ui_layout::kLibCardW;
+constexpr float kCardH = ui_layout::kLibCardH;
+constexpr float kPitchX = ui_layout::kLibPitchX;
+constexpr float kPitchY = ui_layout::kLibPitchY;
 
 uint32_t hashId(const std::string &s) {
     uint32_t h = 2166136261u;
@@ -200,7 +201,7 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, 16.0f, 1.4f, rgba255(255, 255, 255, 244));
             tmp.strokeRoundRect(x + 1.5f, y + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 15.5f, 1.0f, rgba255(10, 30, 80, 24));
 
-            const float R = 38.0f;
+            const float R = 39.0f;
             const float bcx = x + kCardW * 0.5f, bcy = y + 52.0f;
             tmp.softShadow(bcx - R, bcy - R + 4.0f, R * 2.0f, R * 2.0f, R, 10.0f, 1.0f, rgba255(0, 30, 84, 86));
             auto st = config_.items.find(id);
@@ -256,7 +257,7 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             TextStyle ts{FontWeight::SemiBold, 14.5f, unavailable ? rgba255(20, 24, 44, 150) : rgb(18, 24, 46)};
             const std::string titleShown = text_.ellipsize(kCardW - 30.0f, ts, displayTitle(it));
             const float titleW = text_.width(ts, titleShown);
-            text_.draw(tmp, x + (kCardW - titleW) * 0.5f, y + 96.0f, ts, titleShown);
+            text_.draw(tmp, x + (kCardW - titleW) * 0.5f, y + 97.0f, ts, titleShown);
             std::string sub;
             if (unavailable) sub = tr("Недоступно", "Unavailable");
             else if (pending) sub = tr("Проверка…", "Checking…");
@@ -267,7 +268,7 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             TextStyle ss{FontWeight::Regular, 11.5f, unavailable ? rgb(190, 92, 0) : rgba255(20, 26, 48, 158)};
             const std::string subShown = text_.ellipsize(kCardW - 28.0f, ss, sub);
             const float subW = text_.width(ss, subShown);
-            text_.draw(tmp, x + (kCardW - subW) * 0.5f, y + 117.0f, ss, subShown);
+            text_.draw(tmp, x + (kCardW - subW) * 0.5f, y + 120.0f, ss, subShown);
 
             // Favorite and more glass buttons in the top-right corner.
             const bool fav = st != config_.items.end() && st->second.favorite;
@@ -286,8 +287,9 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
 
         tmp.softShadow(x, y + 4.0f, kCardW, kCardH, radius, 10.0f, 1.0f, pal_.shadow);
 
-        // Card base (theme-aware; Win98 uses classic gray, SOCOMA flat dark).
+        // Card base (theme-aware; Win98 classic gray, SOCOMA/Switch flat dark, macOS frosted light).
         const bool win98Card = pal_.chrome == ThemeChrome::Win98;
+        const bool lightCard = pal_.chrome == ThemeChrome::MacOS;
         RGBA top, bot;
         if (win98Card) {
             top = bot = rgb(192, 192, 192);
@@ -295,24 +297,32 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             top = bot = rgb(28, 28, 30);
         } else if (pal_.chrome == ThemeChrome::SwitchHome) {
             top = bot = rgb(52, 52, 54);
+        } else if (lightCard) {
+            top = rgb(252, 253, 255);
+            bot = rgb(232, 240, 251);
         } else {
             top = rgba255(23, 28, 52, 244);
             bot = rgba255(11, 14, 28, 248);
         }
         tmp.fillRoundRect(x, y, kCardW, kCardH, radius, rgba255(bot.r, bot.g, bot.b, 255));
         ui::roundVGrad(tmp, x, y, kCardW, kCardH, radius, top, bot);
-        tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, radius - 0.5f, 1.0f,
+        tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, radius - 0.5f, lightCard ? 1.4f : 1.0f,
                             win98Card ? rgb(128, 128, 128)
-                                      : (pal_.chrome == ThemeChrome::SwitchHome ? rgba255(255, 255, 255, 62) : pal_.stroke));
+                                      : (lightCard ? rgba255(255, 255, 255, 236)
+                                                   : (pal_.chrome == ThemeChrome::SwitchHome ? rgba255(255, 255, 255, 62)
+                                                                                            : pal_.stroke)));
 
         // Cover strip.
-        const float cx0 = x + 6.0f, cy0 = y + 6.0f, cw = kCardW - 12.0f, ch = 74.0f, cr = 13.0f;
+        const float cx0 = x + 6.0f, cy0 = y + 6.0f, cw = kCardW - 12.0f, ch = 78.0f, cr = 13.0f;
         if (it.type == ObjType::Widget) {
             RGBA wt, wb;
             if (win98Card) {
                 wt = wb = rgb(0, 0, 128);
             } else if (pal_.chrome == ThemeChrome::Socoma) {
                 wt = wb = rgb(44, 44, 46);
+            } else if (lightCard) {
+                wt = mixc(rgb(246, 249, 255), pal_.accent, 0.22f);
+                wb = mixc(rgb(220, 233, 252), pal_.accent2, 0.24f);
             } else {
                 wt = mixc(rgb(22, 29, 60), pal_.accent, 0.26f);
                 wb = mixc(rgb(8, 11, 24), pal_.accent2, 0.22f);
@@ -321,9 +331,12 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(wb.r, wb.g, wb.b, 255));
             ui::roundVGrad(tmp, cx0, cy0, cw, ch, cr, wt, wb);
             ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.80f, cy0 + ch * 0.15f, cw * 0.5f, alphaMul(pal_.accent, 0.34f));
-            tmp.fillCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f, rgba255(255, 255, 255, 28));
-            tmp.strokeCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f, 1.2f, rgba255(255, 255, 255, 60));
-            drawWidgetGlyph(tmp, it.widget, cx0 + cw * 0.5f, cy0 + ch * 0.5f, 24.0f, rgb(255, 255, 255, 240));
+            tmp.fillCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f,
+                           lightCard ? rgba255(255, 255, 255, 110) : rgba255(255, 255, 255, 28));
+            tmp.strokeCircle(cx0 + cw * 0.5f, cy0 + ch * 0.5f, 22.0f, 1.2f,
+                             lightCard ? rgba255(20, 26, 50, 40) : rgba255(255, 255, 255, 60));
+            drawWidgetGlyph(tmp, it.widget, cx0 + cw * 0.5f, cy0 + ch * 0.5f, 24.0f,
+                            lightCard ? pal_.accent : rgb(255, 255, 255, 240));
             if (unavailable) tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(6, 8, 15, 150));
         } else {
             bool showIcon = false;
@@ -391,11 +404,15 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         drawIcon(tmp, Icon::More, moreX, moreY, 14.0f, rgb(255, 255, 255, 235));
 
         // Title, subtitle, size.
-        RGBA titleInk = win98Card ? (unavailable ? rgb(96, 96, 96) : rgb(0, 0, 0))
-                                  : (unavailable ? rgba255(255, 255, 255, 175) : rgb(255, 255, 255));
+        RGBA titleInk;
+        if (win98Card) titleInk = unavailable ? rgb(96, 96, 96) : rgb(0, 0, 0);
+        else if (lightCard) titleInk = unavailable ? rgba255(20, 24, 44, 150) : rgb(18, 24, 44);
+        else titleInk = unavailable ? rgba255(255, 255, 255, 175) : rgb(255, 255, 255);
         TextStyle ts{FontWeight::SemiBold, 15.0f, titleInk};
-        text_.drawEllipsized(tmp, x + 14.0f, y + 87.0f, kCardW - 28.0f, ts, displayTitle(it));
-        TextStyle ss{FontWeight::Regular, 12.0f, unavailable ? pal_.warning : pal_.textDim};
+        text_.drawEllipsized(tmp, x + 14.0f, y + 91.0f, kCardW - 28.0f, ts, displayTitle(it));
+        TextStyle ss{FontWeight::Regular, 12.0f,
+                     lightCard ? (unavailable ? rgb(168, 88, 0) : rgba255(18, 24, 44, 158))
+                               : (unavailable ? pal_.warning : pal_.textDim)};
         std::string sub;
         if (unavailable) sub = tr("Недоступно", "Unavailable");
         else if (pending) sub = tr("Проверка…", "Checking…");
@@ -404,10 +421,10 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         else if (!it.version.empty()) sub = versionStr(it.version);
         else sub = typeName(it.type);
         std::string sizeText = (it.sizeKnown && !unavailable) ? formatSize(it.sizeBytes) : "";
-        TextStyle szs{FontWeight::Medium, 12.0f, pal_.textDim};
+        TextStyle szs{FontWeight::Medium, 12.0f, lightCard ? rgba255(18, 24, 44, 150) : pal_.textDim};
         float sizeW = sizeText.empty() ? 0.0f : text_.width(szs, sizeText);
-        if (!sizeText.empty()) text_.drawRight(tmp, x + kCardW - 14.0f, y + 111.0f, szs, sizeText);
-        text_.drawEllipsized(tmp, x + 14.0f, y + 111.0f, kCardW - 28.0f - (sizeText.empty() ? 0.0f : sizeW + 10.0f), ss, sub);
+        if (!sizeText.empty()) text_.drawRight(tmp, x + kCardW - 14.0f, y + 117.0f, szs, sizeText);
+        text_.drawEllipsized(tmp, x + 14.0f, y + 117.0f, kCardW - 28.0f - (sizeText.empty() ? 0.0f : sizeW + 10.0f), ss, sub);
 
         // Unavailable banner.
         if (unavailable && !pending) {
@@ -428,10 +445,10 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
     std::vector<std::string> activeIds;
     activeIds.reserve(16);
     for (int i = 0; i < n; ++i) {
-        const int row = i / 3, col = i % 3;
+        const int row = i / kLibCols, col = i % kLibCols;
         const float lx = static_cast<float>(col) * kPitchX;
         const float ly = static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
-        if (ly + kCardH <= 0.0f || ly >= kGridH) continue;
+        if (ly + kCardH <= 0.0f || ly >= area.h) continue;
         const std::string &id = visible_[static_cast<size_t>(i)];
         LibraryItem *itp = item(id);
         if (!itp) continue;
@@ -496,26 +513,26 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         }
     }
     if (selIdx >= 0) {
-        const float sx = area.x + static_cast<float>(selIdx % 3) * kPitchX;
-        const float sy = area.y + static_cast<float>(selIdx / 3) * kPitchY - scrollRows * kPitchY;
+        const float sx = area.x + static_cast<float>(selIdx % kLibCols) * kPitchX;
+        const float sy = area.y + static_cast<float>(selIdx / kLibCols) * kPitchY - scrollRows * kPitchY;
         const float th = (libFocus_ == LibFocus::Grid) ? 2.6f : 2.0f;
         if (pal_.chrome == ThemeChrome::Vita) {
             // LiveArea selection: accent glow ring around the pebble bubble (clipped to the grid viewport).
             const float bcx = sx + kCardW * 0.5f, bcy = sy + 52.0f;
-            if (bcy - 46.0f >= area.y && bcy + 46.0f <= area.y + area.h) {
-                c.softShadow(bcx - 46.0f, bcy - 46.0f, 92.0f, 92.0f, 46.0f, 16.0f, 3.0f, alphaOf(pal_.accent, 120));
+            if (bcy - 48.0f >= area.y && bcy + 48.0f <= area.y + area.h) {
+                c.softShadow(bcx - 48.0f, bcy - 48.0f, 96.0f, 96.0f, 48.0f, 16.0f, 3.0f, alphaOf(pal_.accent, 120));
             }
-            strokeCircleClipped(c, bcx, bcy, 42.5f, th + 0.4f, pal_.accent, area.x, area.y, area.x + area.w,
+            strokeCircleClipped(c, bcx, bcy, 44.5f, th + 0.4f, pal_.accent, area.x, area.y, area.x + area.w,
                                 area.y + area.h);
         } else {
-            strokeRoundRectClipped(c, sx + 1.5f, sy + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 16.5f, th, pal_.accent,
+            strokeRoundRectClipped(c, sx + 1.5f, sy + 1.5f, kCardW - 3.0f, kCardH - 3.0f, 14.5f, th, pal_.accent,
                                    area.x, area.y, area.x + area.w, area.y + area.h);
         }
     }
 
     // Hit regions (screen coordinates, clamped to the grid area).
     for (int i = 0; i < n; ++i) {
-        int row = i / 3, col = i % 3;
+        int row = i / kLibCols, col = i % kLibCols;
         float x = area.x + static_cast<float>(col) * kPitchX;
         float y = area.y + static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
         float x0 = std::max(x, area.x), y0 = std::max(y, area.y);
@@ -534,26 +551,38 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
 // ---------------------------------------------------------------------------
 
 void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
-    drawGlass(c, panel.x, panel.y, panel.w, panel.h, 20.0f, false, true);
+    // Swallow taps on the drawer background so they never leak to grid cards under it.
+    addHit("lib:details:panel", panel.x, panel.y, panel.w, panel.h);
+    drawGlass(c, panel.x, panel.y, panel.w, panel.h, 22.0f, true, true);
     if (libFocus_ == LibFocus::Details) {
-        c.strokeRoundRect(panel.x + 1.0f, panel.y + 1.0f, panel.w - 2.0f, panel.h - 2.0f, 19.0f, 1.8f,
+        c.strokeRoundRect(panel.x + 1.0f, panel.y + 1.0f, panel.w - 2.0f, panel.h - 2.0f, 21.0f, 1.8f,
                           alphaOf(pal_.accent, 165));
     }
-    const float pad = 16.0f;
-    const float ix = panel.x + pad, iy = panel.y + pad, iw = panel.w - pad * 2.0f;
+    const float pad = 14.0f;
+    const float ix = panel.x + pad, iw = panel.w - pad * 2.0f;
 
+    // Drawer header + close control.
+    TextStyle hts{FontWeight::SemiBold, 15.0f, pal_.text};
+    textVL(c, ix, panel.y + 10.0f, 26.0f, hts, tr("Сведения", "Details"));
+    const float closeCx = panel.right() - 26.0f, closeCy = panel.y + 23.0f;
+    c.fillCircle(closeCx, closeCy, 12.0f, alphaOf(pal_.text, pal_.dark ? 20 : 16));
+    c.strokeCircle(closeCx, closeCy, 12.0f, 1.0f, pal_.stroke);
+    drawIcon(c, Icon::Close, closeCx, closeCy, 11.0f, pal_.textDim);
+    addHit("lib:details-close", closeCx - 18.0f, closeCy - 18.0f, 36.0f, 36.0f);
+
+    const float contentY = panel.y + 42.0f;
     const LibraryItem *sel = selectedLibraryItem();
     if (!sel) {
-        float cx = panel.x + panel.w * 0.5f, cy = panel.y + panel.h * 0.5f;
-        c.fillCircle(cx, cy - 34.0f, 33.0f, rgba255(255, 255, 255, 16));
-        c.strokeCircle(cx, cy - 34.0f, 33.0f, 1.4f, rgba255(255, 255, 255, 42));
-        drawIcon(c, Icon::Library, cx, cy - 34.0f, 28.0f, pal_.textFaint);
-        TextStyle ts{FontWeight::SemiBold, 17.0f, pal_.textDim};
-        textVC(c, cx, cy + 12.0f, 26.0f, ts, tr("Ничего не выбрано", "Nothing selected"));
-        TextStyle sub{FontWeight::Regular, 13.0f, pal_.textFaint};
-        auto lines = text_.wrap(iw - 60.0f, sub,
-                                tr("Выберите объект в списке слева, чтобы увидеть подробности.", "Select an item on the left to see details."), 2);
-        float ly = cy + 42.0f;
+        const float cx = panel.cx(), cy = panel.y + panel.h * 0.5f;
+        c.fillCircle(cx, cy - 30.0f, 30.0f, alphaOf(pal_.text, 16));
+        c.strokeCircle(cx, cy - 30.0f, 30.0f, 1.4f, pal_.stroke);
+        drawIcon(c, Icon::Library, cx, cy - 30.0f, 26.0f, pal_.textFaint);
+        TextStyle ts{FontWeight::SemiBold, 16.0f, pal_.textDim};
+        textVC(c, cx, cy + 10.0f, 24.0f, ts, tr("Ничего не выбрано", "Nothing selected"));
+        TextStyle sub{FontWeight::Regular, 12.8f, pal_.textFaint};
+        auto lines = text_.wrap(iw - 40.0f, sub,
+                                tr("Выберите объект в сетке, чтобы открыть его действие.", "Select an item in the grid to see details."), 2);
+        float ly = cy + 38.0f;
         for (const auto &l : lines) {
             textVC(c, cx, ly, 20.0f, sub, l);
             ly += 20.0f;
@@ -568,18 +597,18 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
     const bool isWidget = sel->type == ObjType::Widget;
 
     // Preview.
-    RectF prev{ix, iy, iw, 160.0f};
+    RectF prev{ix, contentY, iw, 132.0f};
     if (isWidget) {
         Card tmpCard;
         tmpCard.itemId = sel->id;
         tmpCard.snapshotType = ObjType::Widget;
         drawWidget(c, sel, tmpCard, prev, 1.0f);
-        c.strokeRoundRect(prev.x + 0.5f, prev.y + 0.5f, prev.w - 1.0f, prev.h - 1.0f, 19.5f, 1.0f, rgba255(255, 255, 255, 50));
+        c.strokeRoundRect(prev.x + 0.5f, prev.y + 0.5f, prev.w - 1.0f, prev.h - 1.0f, 19.5f, 1.0f, alphaOf(pal_.text, 50));
         if (fav) {
-            float fx = prev.x + prev.w - 28.0f, fy = prev.y + prev.h - 28.0f;
-            c.fillCircle(fx, fy, 13.0f, rgba255(8, 11, 22, 170));
-            c.strokeCircle(fx, fy, 13.0f, 1.0f, rgba255(255, 255, 255, 60));
-            drawIcon(c, Icon::StarFilled, fx, fy, 14.0f, pal_.warning);
+            float fx = prev.x + prev.w - 26.0f, fy = prev.y + 24.0f;
+            c.fillCircle(fx, fy, 12.0f, rgba255(8, 11, 22, 170));
+            c.strokeCircle(fx, fy, 12.0f, 1.0f, rgba255(255, 255, 255, 60));
+            drawIcon(c, Icon::StarFilled, fx, fy, 13.0f, pal_.warning);
         }
     } else {
         Card tmpCard;
@@ -590,46 +619,46 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
         c.strokeRoundRect(prev.x + 0.5f, prev.y + 0.5f, prev.w - 1.0f, prev.h - 1.0f, 13.5f, 1.0f, rgba255(255, 255, 255, 54));
         // Type chip bottom-left.
         std::string tl = typeName(sel->type);
-        TextStyle cts{FontWeight::SemiBold, 11.5f, rgb(255, 255, 255)};
+        TextStyle cts{FontWeight::SemiBold, 11.2f, rgb(255, 255, 255)};
         float tw = text_.width(cts, tl);
-        float bw = 12.0f + 6.0f + 5.0f + tw + 12.0f, bh = 24.0f;
-        float bx = prev.x + 12.0f, by = prev.y + prev.h - 12.0f - bh;
-        c.fillRoundRect(bx, by, bw, bh, 12.0f, rgba255(6, 9, 18, 190));
-        c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 54));
+        float bw = 10.0f + 6.0f + 5.0f + tw + 10.0f, bh = 22.0f;
+        float bx = prev.x + 10.0f, by = prev.y + prev.h - 10.0f - bh;
+        c.fillRoundRect(bx, by, bw, bh, 11.0f, rgba255(6, 9, 18, 190));
+        c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 10.5f, 1.0f, rgba255(255, 255, 255, 54));
         RGBA dot = sel->type == ObjType::Homebrew ? pal_.warning : pal_.accent;
-        c.fillCircle(bx + 14.0f, by + bh * 0.5f, 3.0f, dot);
-        textVL(c, bx + 23.0f, by, bh, cts, tl);
+        c.fillCircle(bx + 12.0f, by + bh * 0.5f, 2.8f, dot);
+        textVL(c, bx + 20.0f, by, bh, cts, tl);
         if (fav) {
-            float fx = prev.x + prev.w - 26.0f, fy = prev.y + 26.0f;
-            c.fillCircle(fx, fy, 13.0f, rgba255(6, 9, 18, 190));
-            c.strokeCircle(fx, fy, 13.0f, 1.0f, rgba255(255, 255, 255, 54));
-            drawIcon(c, Icon::StarFilled, fx, fy, 14.0f, pal_.warning);
+            float fx = prev.x + prev.w - 24.0f, fy = prev.y + 22.0f;
+            c.fillCircle(fx, fy, 12.0f, rgba255(6, 9, 18, 190));
+            c.strokeCircle(fx, fy, 12.0f, 1.0f, rgba255(255, 255, 255, 54));
+            drawIcon(c, Icon::StarFilled, fx, fy, 13.0f, pal_.warning);
         }
         if (unavailable || pending) {
             c.fillRoundRect(prev.x, prev.y, prev.w, prev.h, 14.0f, rgba255(6, 8, 15, pending ? 110 : 130));
             std::string lbl = pending ? tr("Проверка…", "Checking…") : tr("Недоступно", "Unavailable");
-            TextStyle wts{FontWeight::SemiBold, 13.0f, rgb(255, 255, 255)};
+            TextStyle wts{FontWeight::SemiBold, 12.4f, rgb(255, 255, 255)};
             float twL = text_.width(wts, lbl);
-            float cw = 42.0f + twL + 16.0f, ch = 34.0f;
+            float cw = 38.0f + twL + 14.0f, ch = 30.0f;
             float cx0 = prev.x + (prev.w - cw) * 0.5f, cy0 = prev.y + (prev.h - ch) * 0.5f;
-            c.fillRoundRect(cx0, cy0, cw, ch, 17.0f, rgba255(10, 13, 24, 228));
-            c.strokeRoundRect(cx0 + 0.5f, cy0 + 0.5f, cw - 1.0f, ch - 1.0f, 16.5f, 1.2f, alphaOf(pal_.warning, 140));
-            if (pending) drawSpinner(c, cx0 + 19.0f, cy0 + ch * 0.5f, 6.0f, 3.2f, animTime_ * 5.0f, pal_.textDim);
-            else drawIcon(c, Icon::Warning, cx0 + 19.0f, cy0 + ch * 0.5f, 16.0f, pal_.warning);
-            textVL(c, cx0 + 34.0f, cy0, ch, wts, lbl);
+            c.fillRoundRect(cx0, cy0, cw, ch, 15.0f, rgba255(10, 13, 24, 228));
+            c.strokeRoundRect(cx0 + 0.5f, cy0 + 0.5f, cw - 1.0f, ch - 1.0f, 14.5f, 1.2f, alphaOf(pal_.warning, 140));
+            if (pending) drawSpinner(c, cx0 + 17.0f, cy0 + ch * 0.5f, 5.5f, 3.0f, animTime_ * 5.0f, pal_.textDim);
+            else drawIcon(c, Icon::Warning, cx0 + 17.0f, cy0 + ch * 0.5f, 15.0f, pal_.warning);
+            textVL(c, cx0 + 31.0f, cy0, ch, wts, lbl);
         }
     }
 
     // Title + meta.
-    const float titleY = iy + 160.0f + 12.0f; // local ~188
-    TextStyle ts{FontWeight::SemiBold, 19.0f, pal_.text};
+    const float titleY = prev.bottom() + 8.0f;
+    TextStyle ts{FontWeight::SemiBold, 17.0f, pal_.text};
     float tlh = text_.lineHeight(ts.weight, ts.size);
     auto titleLines = text_.wrap(iw, ts, displayTitle(*sel), 2);
     if (titleLines.empty()) titleLines.push_back("");
     for (size_t i = 0; i < titleLines.size(); ++i)
         text_.draw(c, ix, titleY + static_cast<float>(i) * tlh, ts, titleLines[i]);
-    float metaY = titleY + static_cast<float>(titleLines.size()) * tlh + 2.0f;
-    TextStyle ms{FontWeight::Medium, 13.0f, pal_.textDim};
+    float metaY = titleY + static_cast<float>(titleLines.size()) * tlh + 1.0f;
+    TextStyle ms{FontWeight::Medium, 12.6f, pal_.textDim};
     std::string meta;
     if (isWidget) {
         meta = typeName(ObjType::Widget) + tr(" · всегда доступен", " · always available");
@@ -644,22 +673,24 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
     text_.drawEllipsized(c, ix, metaY, iw, ms, meta);
 
     // Info rows.
-    float ry = std::max(metaY + 22.0f, titleY + 74.0f);
-    TextStyle ls{FontWeight::Regular, 12.5f, pal_.textFaint};
-    TextStyle vs{FontWeight::Medium, 13.0f, pal_.text};
-    const float lx = ix, vx = ix + 88.0f, vw = iw - 88.0f;
+    float ry = std::max(metaY + 21.0f, titleY + 62.0f);
+    TextStyle ls{FontWeight::Regular, 12.2f, pal_.textFaint};
+    TextStyle vs{FontWeight::Medium, 12.7f, pal_.text};
+    const float lx = ix, vx = ix + 82.0f, vw = iw - 82.0f;
+    const float actionsTop = panel.bottom() - pad - (2.0f * 40.0f + 6.0f);
     auto infoRow = [&](float y, const std::string &label, const std::string &value, RGBA valueCol) {
-        textVL(c, lx, y, 21.0f, ls, label);
+        if (y + 19.0f > actionsTop - 4.0f) return;
+        textVL(c, lx, y, 20.0f, ls, label);
         TextStyle s = vs;
         s.color = valueCol;
-        text_.drawEllipsized(c, vx, y + 1.5f, vw, s, value);
+        text_.drawEllipsized(c, vx, y + 1.0f, vw, s, value);
     };
     infoRow(ry, tr("Тип", "Type"), typeName(sel->type), pal_.text);
-    ry += 21.0f;
+    ry += 20.0f;
     if (!isWidget) {
         std::string sizeStr = sel->sizeKnown ? formatSize(sel->sizeBytes) : tr("Нет данных", "No data");
         infoRow(ry, tr("Размер", "Size"), sizeStr, sel->sizeKnown ? pal_.text : pal_.textDim);
-        ry += 21.0f;
+        ry += 20.0f;
     }
     {
         std::string stateStr;
@@ -675,43 +706,42 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
             stateCol = pal_.success;
         }
         infoRow(ry, tr("Состояние", "State"), stateStr, stateCol);
-        ry += 21.0f;
+        ry += 20.0f;
     }
     if (isWidget) {
-        textVL(c, lx, ry, 21.0f, ls, tr("Описание", "About"));
-        TextStyle ds{FontWeight::Regular, 12.5f, pal_.textDim};
-        auto dlines = text_.wrap(vw, ds, widgetDescription(sel->widget), 2);
-        float dy = ry + 18.0f;
+        TextStyle ds{FontWeight::Regular, 12.2f, pal_.textDim};
+        auto dlines = text_.wrap(iw, ds, widgetDescription(sel->widget), 2);
+        float dy = ry;
         for (const auto &l : dlines) {
+            if (dy + 17.0f > actionsTop - 4.0f) break;
             text_.draw(c, ix, dy, ds, l);
             dy += 17.0f;
         }
     } else if (sel->type == ObjType::Homebrew) {
         infoRow(ry, tr("Путь", "Path"), sel->path.empty() ? "—" : sel->path, pal_.text);
-        ry += 21.0f;
+        ry += 20.0f;
     }
 
-    // Actions (2-column grid, pinned to the bottom of the panel).
+    // Actions (2-column grid, pinned to the bottom of the drawer).
     struct Action {
         Icon icon;
         bool enabled;
         std::string label;
     };
     std::vector<Action> acts;
-    const std::string favLabel = fav ? tr("Убрать из избранного", "Remove favorite") : tr("В избранное", "Add to favorites");
+    const std::string favLabel = fav ? tr("Из избранного", "Unfavorite") : tr("В избранное", "Favorite");
     if (!isWidget) {
         acts.push_back({Icon::Play, sel->available && !sel->pending, tr("Запустить", "Launch")});
         acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
-        acts.push_back({Icon::Home, true, tr("На рабочий стол…", "Add to desktop…")});
+        acts.push_back({Icon::Home, true, tr("На стол…", "Add to desktop…")});
         acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
     } else {
-        acts.push_back({Icon::Home, true, tr("На рабочий стол…", "Add to desktop…")});
+        acts.push_back({Icon::Home, true, tr("На стол…", "Add to desktop…")});
         acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
         acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
     }
-    const float btnW = (iw - 8.0f) * 0.5f, btnH = 42.0f, gap = 8.0f;
-    const int actionRows = 2;
-    const float actionsTop = panel.y + panel.h - pad - (actionRows * btnH + (actionRows - 1) * gap);
+    const float gap = 6.0f;
+    const float btnW = (iw - gap) * 0.5f, btnH = 40.0f;
     for (int i = 0; i < static_cast<int>(acts.size()); ++i) {
         const Action &act = acts[static_cast<size_t>(i)];
         float bx = ix + static_cast<float>(i % 2) * (btnW + gap);
@@ -719,20 +749,20 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
         const bool focused = (libFocus_ == LibFocus::Details && libDetailAction_ == i);
         const bool en = act.enabled;
         if (focused && en) {
-            c.softShadow(bx, by, btnW, btnH, 13.0f, 10.0f, 1.0f, alphaOf(pal_.accent, 95));
-            ui::roundVGrad(c, bx, by, btnW, btnH, 13.0f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, 84));
+            ui::roundVGrad(c, bx, by, btnW, btnH, 12.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 78));
         } else if (focused) {
-            c.fillRoundRect(bx, by, btnW, btnH, 13.0f, rgba255(255, 255, 255, 30));
-            c.strokeRoundRect(bx + 1.0f, by + 1.0f, btnW - 2.0f, btnH - 2.0f, 12.0f, 1.8f, pal_.warning);
+            c.fillRoundRect(bx, by, btnW, btnH, 12.0f, alphaOf(pal_.warning, 30));
+            c.strokeRoundRect(bx + 1.0f, by + 1.0f, btnW - 2.0f, btnH - 2.0f, 11.0f, 1.8f, pal_.warning);
         } else {
-            c.fillRoundRect(bx, by, btnW, btnH, 13.0f, rgba255(255, 255, 255, en ? 20 : 10));
-            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, en ? 40 : 22));
+            c.fillRoundRect(bx, by, btnW, btnH, 12.0f, alphaOf(pal_.text, pal_.dark ? (en ? 20 : 10) : (en ? 18 : 8)));
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 11.5f, 1.0f,
+                              alphaOf(pal_.text, en ? 46 : 24));
         }
         RGBA ink = (focused && en) ? pal_.onAccent : (en ? pal_.text : pal_.textFaint);
-        drawIcon(c, act.icon, bx + 20.0f, by + btnH * 0.5f, 15.0f, ink);
-        TextStyle bts{FontWeight::SemiBold, 13.0f, ink};
-        text_.drawEllipsized(c, bx + 35.0f, by + (btnH - text_.lineHeight(bts.weight, bts.size)) * 0.5f, btnW - 46.0f, bts,
+        drawIcon(c, act.icon, bx + 18.0f, by + btnH * 0.5f, 14.0f, ink);
+        TextStyle bts{FontWeight::SemiBold, 12.4f, ink};
+        text_.drawEllipsized(c, bx + 32.0f, by + (btnH - text_.lineHeight(bts.weight, bts.size)) * 0.5f, btnW - 40.0f, bts,
                              act.label);
         addHit("lib:detail:" + std::to_string(i), bx, by, btnW, btnH);
     }
@@ -743,30 +773,33 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
 // ---------------------------------------------------------------------------
 
 void App::renderLibrary(Canvas &c) {
-    // ----- toolbar -----
-    const float tbY = 96.0f, tbH = 46.0f, tbMid = tbY + tbH * 0.5f;
-    // Search.
-    const float sx = 65.0f, sw = 300.0f;
-    bool searchFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 0);
-    if (searchFocused) c.softShadow(sx - 1.0f, tbY - 1.0f, sw + 2.0f, tbH + 2.0f, 24.0f, 12.0f, 2.0f, alphaOf(pal_.accent, 90));
-    drawGlass(c, sx, tbY, sw, tbH, 23.0f, searchFocused, true);
-    if (searchFocused) c.strokeRoundRect(sx + 0.5f, tbY + 0.5f, sw - 1.0f, tbH - 1.0f, 22.5f, 2.0f, pal_.accent);
-    drawIcon(c, Icon::Search, sx + 24.0f, tbMid, 18.0f, searchFocused ? pal_.accent : pal_.textDim);
-    TextStyle ps{FontWeight::Regular, 14.0f, libSearch_.empty() ? pal_.textFaint : pal_.text};
-    std::string searchShown = libSearch_.empty() ? tr("Поиск по названию…", "Search by name…") : libSearch_;
-    searchShown = text_.ellipsize(sw - 44.0f - (libSearch_.empty() ? 16.0f : 44.0f), ps, searchShown);
-    textVL(c, sx + 44.0f, tbY, tbH, ps, searchShown);
-    addHit("lib:search", sx, tbY, sw, tbH);
+    // ----- compact single-row toolbar -----
+    const RectF searchR = ui_layout::libSearchRect();
+    const float tbMid = searchR.cy();
+    const bool searchFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 0);
+    if (searchFocused && !gUiStyle.noShadows)
+        c.softShadow(searchR.x, searchR.y + 1.0f, searchR.w, searchR.h, 21.0f, 10.0f, 1.5f, alphaOf(pal_.accent, 70));
+    drawGlass(c, searchR.x, searchR.y, searchR.w, searchR.h, 21.0f, searchFocused, false);
+    if (searchFocused) c.strokeRoundRect(searchR.x + 0.5f, searchR.y + 0.5f, searchR.w - 1.0f, searchR.h - 1.0f, 20.5f, 1.8f, pal_.accent);
+    drawIcon(c, Icon::Search, searchR.x + 20.0f, tbMid, 17.0f, searchFocused ? pal_.accent : pal_.textDim);
+    TextStyle ps{FontWeight::Regular, 13.4f, libSearch_.empty() ? pal_.textFaint : pal_.text};
+    std::string searchShown = libSearch_.empty() ? tr("Поиск…", "Search…") : libSearch_;
+    searchShown = text_.ellipsize(searchR.w - 40.0f - (libSearch_.empty() ? 12.0f : 40.0f), ps, searchShown);
+    textVL(c, searchR.x + 39.0f, searchR.y, searchR.h, ps, searchShown);
+    addHit("lib:search", searchR.x, searchR.y, searchR.w, searchR.h);
     if (!libSearch_.empty()) {
-        c.fillCircle(sx + sw - 24.0f, tbMid, 11.0f, rgba255(255, 255, 255, 34));
-        drawIcon(c, Icon::Close, sx + sw - 24.0f, tbMid, 10.0f, pal_.textDim);
-        addHit("lib:search:clear", sx + sw - 42.0f, tbY + 4.0f, 36.0f, tbH - 8.0f);
+        const float clrX = searchR.right() - 22.0f;
+        c.fillCircle(clrX, tbMid, 10.0f, alphaOf(pal_.text, 26));
+        drawIcon(c, Icon::Close, clrX, tbMid, 9.5f, pal_.textDim);
+        addHit("lib:search:clear", searchR.right() - 40.0f, searchR.y + 4.0f, 34.0f, searchR.h - 8.0f);
     }
 
-    // Filter chips with counts (compact so all six filters fit beside the toolbar).
+    // Filter chips with counts; the compact row leaves room for sort/refresh/details.
     const char *fkeys[6] = {"all", "game", "homebrew", "widget", "favorites", "recent"};
-    float fx = sx + sw + 10.0f;
-    const float chipH = 38.0f, chipY = tbMid - chipH * 0.5f;
+    float fx = searchR.right() + 8.0f;
+    const RectF sortR = ui_layout::libSortRect();
+    const float chipH = 32.0f, chipY = tbMid - chipH * 0.5f;
+    const float chipLimit = sortR.x - 8.0f;
     int favCount = 0, recentCount = 0;
     for (const auto &kv : config_.items) {
         if (kv.second.favorite) ++favCount;
@@ -783,92 +816,118 @@ void App::renderLibrary(Canvas &c) {
         else if (i == 4) cnt = favCount;
         else cnt = recentCount;
         std::string cs = std::to_string(cnt);
-        TextStyle ls{active ? FontWeight::SemiBold : FontWeight::Medium, 13.0f, active ? pal_.onAccent : pal_.textDim};
-        TextStyle cst{FontWeight::Medium, 11.2f, active ? alphaOf(pal_.onAccent, 180) : pal_.textFaint};
+        TextStyle ls{active ? FontWeight::SemiBold : FontWeight::Medium, 12.2f, active ? pal_.onAccent : pal_.textDim};
+        TextStyle cst{FontWeight::Medium, 10.6f, active ? alphaOf(pal_.onAccent, 178) : pal_.textFaint};
         float tw = text_.width(ls, lbl), cw = text_.width(cst, cs);
-        float w = 9.0f + tw + 5.0f + cw + 9.0f;
+        float w = 8.0f + tw + 4.0f + cw + 8.0f;
+        if (fx + w > chipLimit) break;
         if (active) {
-            ui::roundVGrad(c, fx, chipY, w, chipH, 19.0f, pal_.accent, pal_.accent2);
-            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
-                pal_.chrome == ThemeChrome::Socoma)
-                c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, rgba255(255, 255, 255, 80));
+            ui::roundVGrad(c, fx, chipY, w, chipH, chipH * 0.5f, pal_.accent, pal_.accent2);
+            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::PSP)
+                c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, chipH * 0.5f - 0.5f, 1.0f,
+                                  alphaOf(rgb(255, 255, 255), 70));
         } else if (pal_.chrome == ThemeChrome::Win98) {
             drawGlass(c, fx, chipY, w, chipH, 0.0f, false, false);
         } else if (pal_.chrome == ThemeChrome::Socoma) {
-            c.fillRoundRect(fx, chipY, w, chipH, 19.0f, pal_.chip);
-            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, pal_.stroke);
+            c.fillRoundRect(fx, chipY, w, chipH, chipH * 0.5f, pal_.chip);
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, chipH * 0.5f - 0.5f, 1.0f, pal_.stroke);
         } else {
-            c.fillRoundRect(fx, chipY, w, chipH, 19.0f, alphaOf(pal_.text, pal_.dark ? 20 : 24));
-            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, pal_.stroke);
+            c.fillRoundRect(fx, chipY, w, chipH, chipH * 0.5f, alphaOf(pal_.text, pal_.dark ? 18 : 20));
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, chipH * 0.5f - 0.5f, 1.0f, pal_.stroke);
         }
-        textVL(c, fx + 9.0f, chipY, chipH, ls, lbl);
-        textVR(c, fx + w - 9.0f, chipY, chipH, cst, cs);
+        textVL(c, fx + 8.0f, chipY, chipH, ls, lbl);
+        textVR(c, fx + w - 8.0f, chipY, chipH, cst, cs);
         addHit(std::string("lib:filter:") + fkeys[i], fx, chipY, w, chipH);
-        fx += w + 5.0f;
+        fx += w + 4.0f;
     }
 
-    // Sort pill.
-    const float rescanW = 152.0f, rescanX = kW - 24.0f - rescanW;
-    const float sortW = 190.0f, sortX = rescanX - 10.0f - sortW;
-    const float ctrlH = 40.0f, ctrlY = tbMid - ctrlH * 0.5f;
+    // Sort control.
     {
-        bool sortFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 1);
-        if (sortFocused) c.softShadow(sortX - 1.0f, ctrlY - 1.0f, sortW + 2.0f, ctrlH + 2.0f, 21.0f, 10.0f, 2.0f, alphaOf(pal_.accent, 85));
-        drawGlass(c, sortX, ctrlY, sortW, ctrlH, 20.0f, sortFocused, true);
-        if (sortFocused) c.strokeRoundRect(sortX + 0.5f, ctrlY + 0.5f, sortW - 1.0f, ctrlH - 1.0f, 19.5f, 2.0f, pal_.accent);
-        drawIcon(c, Icon::ChevronDown, sortX + 22.0f, tbMid, 13.0f, sortFocused ? pal_.accent : pal_.textDim);
-        TextStyle sts{FontWeight::Medium, 14.0f, pal_.text};
+        const bool sortFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 1);
+        if (sortFocused && !gUiStyle.noShadows)
+            c.softShadow(sortR.x, sortR.y + 1.0f, sortR.w, sortR.h, 21.0f, 10.0f, 1.5f, alphaOf(pal_.accent, 70));
+        drawGlass(c, sortR.x, sortR.y, sortR.w, sortR.h, 21.0f, sortFocused, false);
+        if (sortFocused) c.strokeRoundRect(sortR.x + 0.5f, sortR.y + 0.5f, sortR.w - 1.0f, sortR.h - 1.0f, 20.5f, 1.8f, pal_.accent);
+        drawIcon(c, Icon::ChevronDown, sortR.x + 19.0f, tbMid, 12.0f, sortFocused ? pal_.accent : pal_.textDim);
+        TextStyle sts{FontWeight::Medium, 13.2f, pal_.text};
         std::string sl = sortName(config_.filter == "recent" ? "recent" : config_.sort);
-        text_.drawEllipsized(c, sortX + 38.0f, ctrlY + (ctrlH - text_.lineHeight(sts.weight, sts.size)) * 0.5f, sortW - 54.0f, sts,
-                             sl);
-        addHit("lib:sort", sortX, ctrlY, sortW, ctrlH);
+        text_.drawEllipsized(c, sortR.x + 32.0f, sortR.y + (sortR.h - text_.lineHeight(sts.weight, sts.size)) * 0.5f, sortR.w - 42.0f, sts, sl);
+        addHit("lib:sort", sortR.x, sortR.y, sortR.w, sortR.h);
     }
+
+    // Refresh control.
+    const RectF resR = ui_layout::libRescanRect();
     {
-        bool rescanFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 2);
-        if (rescanFocused) c.softShadow(rescanX - 1.0f, ctrlY - 1.0f, rescanW + 2.0f, ctrlH + 2.0f, 21.0f, 10.0f, 2.0f, alphaOf(pal_.accent, 85));
-        drawGlass(c, rescanX, ctrlY, rescanW, ctrlH, 20.0f, rescanFocused, true);
-        if (rescanFocused) c.strokeRoundRect(rescanX + 0.5f, ctrlY + 0.5f, rescanW - 1.0f, ctrlH - 1.0f, 19.5f, 2.0f, pal_.accent);
+        const bool rescanFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 2);
+        if (rescanFocused && !gUiStyle.noShadows)
+            c.softShadow(resR.x, resR.y + 1.0f, resR.w, resR.h, 21.0f, 10.0f, 1.5f, alphaOf(pal_.accent, 70));
+        drawGlass(c, resR.x, resR.y, resR.w, resR.h, 21.0f, rescanFocused, false);
+        if (rescanFocused) c.strokeRoundRect(resR.x + 0.5f, resR.y + 0.5f, resR.w - 1.0f, resR.h - 1.0f, 20.5f, 1.8f, pal_.accent);
         if (scan_.active) {
-            drawSpinner(c, rescanX + 24.0f, tbMid, 7.0f, 3.2f, animTime_ * 5.4f, pal_.accent);
+            drawSpinner(c, resR.x + 20.0f, tbMid, 6.5f, 3.0f, animTime_ * 5.4f, pal_.accent);
         } else {
-            drawIcon(c, Icon::Refresh, rescanX + 24.0f, tbMid, 16.0f, rescanFocused ? pal_.accent : pal_.text);
+            drawIcon(c, Icon::Refresh, resR.x + 20.0f, tbMid, 15.0f, rescanFocused ? pal_.accent : pal_.text);
         }
-        TextStyle rts{FontWeight::Medium, 14.0f, pal_.text};
-        textVL(c, rescanX + 40.0f, ctrlY, ctrlH, rts, scan_.active ? tr("Сканирование", "Scanning") : tr("Обновить", "Refresh"));
-        addHit("lib:rescan", rescanX, ctrlY, rescanW, ctrlH);
+        TextStyle rts{FontWeight::Medium, 13.0f, pal_.text};
+        const std::string rl = scan_.active ? tr("Сканирование", "Scanning") : tr("Обновить", "Refresh");
+        text_.drawEllipsized(c, resR.x + 34.0f, resR.y + (resR.h - text_.lineHeight(rts.weight, rts.size)) * 0.5f, resR.w - 42.0f, rts, rl);
+        addHit("lib:rescan", resR.x, resR.y, resR.w, resR.h);
+    }
+
+    // Details drawer toggle.
+    const RectF detR = ui_layout::libDetailsToggleRect();
+    {
+        const bool detOpen = config_.libraryDetails;
+        const bool detFocused = (libFocus_ == LibFocus::Toolbar && libToolbarIndex_ == 3);
+        if (detOpen) {
+            ui::roundVGrad(c, detR.x, detR.y, detR.w, detR.h, 21.0f, pal_.accent, pal_.accent2);
+            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::PSP)
+                c.strokeRoundRect(detR.x + 0.5f, detR.y + 0.5f, detR.w - 1.0f, detR.h - 1.0f, 20.5f, 1.0f, alphaOf(rgb(255, 255, 255), 72));
+            drawIcon(c, Icon::Info, detR.cx(), tbMid, 18.0f, pal_.onAccent);
+        } else {
+            drawGlass(c, detR.x, detR.y, detR.w, detR.h, 21.0f, detFocused, false);
+            drawIcon(c, Icon::Info, detR.cx(), tbMid, 18.0f, detFocused ? pal_.accent : pal_.textDim);
+        }
+        if (detFocused) {
+            c.strokeRoundRect(detR.x + 0.5f, detR.y + 0.5f, detR.w - 1.0f, detR.h - 1.0f, 20.5f, 1.8f,
+                              detOpen ? rgba255(255, 255, 255, 150) : pal_.accent);
+        }
+        addHit("lib:details-toggle", detR.x, detR.y, detR.w, detR.h);
     }
 
     // Scan progress bar under the toolbar.
     if (scan_.active) {
-        float barX = 65.0f, barY = 146.0f, barW = kGridW;
-        c.fillRoundRect(barX, barY, barW, 3.5f, 1.75f, rgba255(255, 255, 255, 30));
+        const float barX = ui_layout::kLibMarginX, barY = ui_layout::kLibToolbarY + ui_layout::kLibToolbarH + 3.0f,
+                    barW = ui_layout::kLibContentW;
+        c.fillRoundRect(barX, barY, barW, 3.0f, 1.5f, alphaOf(pal_.text, 24));
         float t = scan_.total > 0 ? static_cast<float>(scan_.done) / static_cast<float>(scan_.total)
                                   : (0.25f + 0.15f * std::sin(animTime_ * 3.0f));
         t = std::clamp(t, 0.02f, 1.0f);
-        ui::roundVGrad(c, barX, barY, std::max(6.0f, barW * t), 3.5f, 1.75f, pal_.accent, pal_.accent2);
+        ui::roundVGrad(c, barX, barY, std::max(6.0f, barW * t), 3.0f, 1.5f, pal_.accent, pal_.accent2);
     }
 
     // ----- grid / empty state -----
-    RectF gridArea{kGridX, kGridY, kGridW, kGridH};
+    const RectF gridArea = ui_layout::libGridArea();
     if (visible_.empty()) {
         drawEmptyState(c, gridArea);
     } else {
         drawLibraryGrid(c, gridArea);
-        // Scrollbar.
-        int rows = (static_cast<int>(visible_.size()) + 2) / 3;
-        if (rows > 3) {
-            float trackX = kGridX + kGridW - 6.0f, trackY = kGridY, trackH = kGridH;
-            c.fillRoundRect(trackX, trackY, 4.0f, trackH, 2.0f, rgba255(255, 255, 255, 26));
-            float thumbH = std::max(40.0f, trackH * 3.0f / static_cast<float>(rows));
-            float maxScroll = static_cast<float>(rows - 3);
-            float t = maxScroll > 0.0f ? std::clamp(libScrollRow_ / maxScroll, 0.0f, 1.0f) : 0.0f;
-            float thumbY = trackY + (trackH - thumbH) * t;
+        // Scrollbar (uses semantic text colour so it stays visible in light themes).
+        const int rows = (static_cast<int>(visible_.size()) + kLibCols - 1) / kLibCols;
+        if (rows > ui_layout::kLibVisibleRows) {
+            const float trackX = ui_layout::kLibMarginX + ui_layout::kLibContentW + 12.0f;
+            const float trackY = gridArea.y, trackH = gridArea.h;
+            c.fillRoundRect(trackX, trackY, 4.0f, trackH, 2.0f, alphaOf(pal_.text, 26));
+            const float thumbH = std::max(40.0f, trackH * static_cast<float>(ui_layout::kLibVisibleRows) / static_cast<float>(rows));
+            const float maxScroll = static_cast<float>(rows - ui_layout::kLibVisibleRows);
+            const float t = maxScroll > 0.0f ? std::clamp(libScrollRow_ / maxScroll, 0.0f, 1.0f) : 0.0f;
+            const float thumbY = trackY + (trackH - thumbH) * t;
             ui::roundVGrad(c, trackX, thumbY, 4.0f, thumbH, 2.0f, pal_.accent, pal_.accent2);
         }
     }
 
-    // ----- details pane -----
-    drawLibraryDetails(c, RectF{kDetX, kDetY, kDetW, kDetH});
+    // ----- collapsible details drawer (overlays the right side of the grid) -----
+    if (config_.libraryDetails) drawLibraryDetails(c, ui_layout::libDetailsDrawer());
 
     // ----- hints -----
     std::vector<HintItem> left, right;
@@ -880,8 +939,8 @@ void App::renderLibrary(Canvas &c) {
     } else if (libFocus_ == LibFocus::Details) {
         left.push_back({"A", tr("Действие", "Action")});
         left.push_back({"↑↓", tr("Выбор", "Choose")});
-        right.push_back({"L/R", tr("Фильтр", "Filter")});
-        right.push_back({"B", tr("К списку", "To items")});
+        right.push_back({"←", tr("К сетке", "To grid")});
+        right.push_back({"B", tr("Закрыть", "Close")});
     } else {
         const LibraryItem *sel = selectedLibraryItem();
         bool widgetSel = sel && sel->type == ObjType::Widget;

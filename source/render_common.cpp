@@ -46,6 +46,9 @@ void App::addHit(const std::string &action, float x, float y, float w, float h) 
 
 void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool strong, bool shadow) {
     RGBA base = strong ? pal_.glassStrong : pal_.glass;
+    // Overlay sheets are opaque: translucent sheets let underlying grid text
+    // bleed through ("ghost text"), which reads as a rendering bug.
+    if (strong) base.a = 255;
     if (pal_.retroBevel) {
         // Classic Win98-style 3D bevel: light top/left edge, dark bottom/right edge.
         c.fillRect(x, y, w, h, base);
@@ -156,41 +159,42 @@ float App::drawChipAuto(Canvas &c, float x, float y, float h, const std::string 
 }
 
 RGBA App::keyColor(const std::string &key) const {
-    if (key == "A") return pal_.accent;
-    if (key == "B") return pal_.danger;
-    if (key == "X") return rgb(98, 184, 255);
-    if (key == "Y") return pal_.warning;
-    return rgba255(255, 255, 255, 36);
+    (void)key;
+    // Neutral keycap tone: hints use the theme's own text colour instead of
+    // hard-coded Xbox-style button colours.
+    return alphaOf(pal_.text, pal_.dark ? 26 : 22);
 }
 
 float App::keyHintWidth(const std::string &key, const std::string &label) const {
     TextStyle ks;
-    ks.weight = FontWeight::Bold;
-    ks.size = 11.0f;
-    float kw = std::max(22.0f, text_.width(ks, key) + 12.0f);
+    ks.weight = FontWeight::SemiBold;
+    ks.size = 10.6f;
+    const float kw = std::max(21.0f, text_.width(ks, key) + 12.0f);
     TextStyle ls;
-    ls.size = 13.0f;
+    ls.weight = FontWeight::Medium;
+    ls.size = 12.5f;
     return kw + 6.0f + text_.width(ls, label);
 }
 
 void App::drawKeyHint(Canvas &c, float x, float y, const std::string &key, const std::string &label) {
     TextStyle ks;
-    ks.weight = FontWeight::Bold;
-    ks.size = 11.0f;
-    float kw = std::max(22.0f, text_.width(ks, key) + 12.0f);
-    float kh = 22.0f;
-    RGBA bg = keyColor(key);
-    bool colored = key == "A" || key == "B" || key == "X" || key == "Y";
-    c.fillRoundRect(x, y, kw, kh, 6.0f, bg);
-    c.strokeRoundRect(x + 0.5f, y + 0.5f, kw - 1.0f, kh - 1.0f, 5.5f, 1.1f,
-                      colored ? alphaOf(rgb(255, 255, 255), 70) : alphaOf(rgb(255, 255, 255), 70));
-    RGBA ink = colored ? (key == "B" ? rgb(34, 8, 12) : pal_.onAccent) : pal_.text;
-    ks.color = ink;
-    textVC(c, x + kw * 0.5f, y, kh, ks, key);
+    ks.weight = FontWeight::SemiBold;
+    ks.size = 10.6f;
+    const float kw = std::max(21.0f, text_.width(ks, key) + 12.0f);
+    const float kh = 21.0f;
+    if (pal_.retroBevel) {
+        drawGlass(c, x, y + 0.5f, kw, kh, 0.0f, false, false);
+    } else {
+        c.fillRoundRect(x, y + 0.5f, kw, kh, 6.0f, keyColor(key));
+        c.strokeRoundRect(x + 0.5f, y + 1.0f, kw - 1.0f, kh - 1.0f, 5.5f, 1.0f, alphaOf(pal_.text, pal_.dark ? 70 : 64));
+    }
+    ks.color = pal_.text;
+    textVC(c, x + kw * 0.5f, y + 0.5f, kh, ks, key);
     TextStyle ls;
-    ls.size = 13.0f;
+    ls.weight = FontWeight::Medium;
+    ls.size = 12.5f;
     ls.color = pal_.textDim;
-    textVL(c, x + kw + 6.0f, y, kh, ls, label);
+    textVL(c, x + kw + 6.0f, y + 0.5f, kh, ls, label);
 }
 
 void App::textVC(Canvas &c, float cx, float y, float h, const TextStyle &st, const std::string &t) const {
@@ -335,25 +339,34 @@ void App::drawTopBar(Canvas &c) {
     const ThemeChrome chrome = pal_.chrome;
     const bool switchBar = (chrome == ThemeChrome::SwitchHome);
     const bool macBar = (chrome == ThemeChrome::MacOS);
-    const bool bareBar = switchBar || macBar;
+    const bool vitaBar = (chrome == ThemeChrome::Vita);
+    const bool lightStrip = macBar || vitaBar;
+    const bool bareBar = switchBar || lightStrip;
+
+    // Light themes get a full-width frosted status strip so bare text stays
+    // readable; dark themes rely on the wallpaper's top scrim instead.
     if (macBar) {
-        // Full-width macOS menu bar: translucent light strip with a hairline and soft edge shadow.
-        c.fillRect(0.0f, 0.0f, kW, 62.0f, rgba255(248, 249, 252, 216));
-        c.fillRect(0.0f, 62.0f, kW, 1.0f, rgba255(0, 0, 0, 30));
-        c.fillVGradient(0.0f, 63.0f, kW, 8.0f, rgba255(0, 0, 0, 24), rgba255(0, 0, 0, 0));
+        c.fillRect(0.0f, 0.0f, kW, 62.0f, rgba255(248, 249, 252, 222));
+        c.fillRect(0.0f, 62.0f, kW, 1.0f, rgba255(0, 0, 0, 28));
+        c.fillVGradient(0.0f, 63.0f, kW, 8.0f, rgba255(0, 0, 0, 22), rgba255(0, 0, 0, 0));
+    } else if (vitaBar) {
+        c.fillRect(0.0f, 0.0f, kW, 60.0f, rgba255(250, 252, 255, 228));
+        c.fillRect(0.0f, 60.0f, kW, 1.0f, rgba255(10, 30, 80, 26));
+        c.fillVGradient(0.0f, 61.0f, kW, 8.0f, rgba255(0, 24, 64, 20), rgba255(0, 24, 64, 0));
     }
-    // Profile chip on the left (replaces the old DeskNX brand pill).
-    if (!bareBar) drawGlass(c, 24.0f, 14.0f, 214.0f, 48.0f, 24.0f, false, true);
+
+    // Profile control on the left.
+    const RectF profR = ui_layout::topProfileSurface();
+    if (!bareBar) drawGlass(c, profR.x, profR.y, profR.w, profR.h, 22.0f, false, false);
     const ConsoleProfile *sp = selectedProfile();
-    const float ax = 50.0f, ay = 38.0f;
+    const float ax = profR.x + 23.0f, ay = profR.cy();
     if (sp) {
         if (sp->avatarValid && sp->avatar.valid()) {
-            c.drawImageCover(sp->avatar, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, 1.0f);
-            c.strokeCircle(ax, ay, 17.0f, 1.8f, alphaOf(pal_.accent, 185));
-            c.strokeCircle(ax, ay, 18.3f, 1.0f, alphaOf(pal_.text, 42));
+            c.drawImageCover(sp->avatar, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, 1.0f);
+            c.strokeCircle(ax, ay, 16.0f, 1.6f, alphaOf(pal_.accent, 180));
         } else {
-            ui::roundVGrad(c, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, pal_.accent, pal_.accent2);
-            c.strokeCircle(ax, ay, 17.0f, 1.5f, alphaOf(rgb(255, 255, 255), 96));
+            ui::roundVGrad(c, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, pal_.accent, pal_.accent2);
+            c.strokeCircle(ax, ay, 15.8f, 1.2f, alphaOf(rgb(255, 255, 255), 80));
             std::string initial = "?";
             auto cps = utf8Decode(sp->nickname);
             if (!cps.empty()) {
@@ -362,116 +375,104 @@ void App::drawTopBar(Canvas &c) {
                 else if (cp >= 0x0430 && cp <= 0x044F) cp = cp - 0x0430 + 0x0410;
                 initial = utf8Encode(cp);
             }
-            TextStyle its{FontWeight::Bold, 14.5f, pal_.onAccent};
-            textVC(c, ax, ay - 10.5f, 21.0f, its, initial);
+            TextStyle its{FontWeight::Bold, 13.8f, pal_.onAccent};
+            textVC(c, ax, ay - 10.0f, 20.0f, its, initial);
         }
         TextStyle ps;
         ps.weight = FontWeight::SemiBold;
-        ps.size = 14.5f;
+        ps.size = 14.0f;
         ps.color = pal_.text;
-        textVL(c, 74.0f, 14.0f, 48.0f, ps, text_.ellipsize(124.0f, ps, sp->nickname));
+        textVL(c, profR.x + 46.0f, profR.y, profR.h, ps, text_.ellipsize(profR.w - 74.0f, ps, sp->nickname));
     } else {
-        c.fillCircle(ax, ay, 16.0f, alphaOf(pal_.textDim, 60));
-        drawIcon(c, Icon::Sparkles, ax, ay, 17.0f, pal_.textDim);
-        TextStyle ps{FontWeight::Medium, 14.0f, pal_.textDim};
-        textVL(c, 74.0f, 14.0f, 48.0f, ps, tr("Профиль", "Profile"));
+        c.fillCircle(ax, ay, 14.0f, alphaOf(pal_.textDim, 52));
+        drawIcon(c, Icon::Sparkles, ax, ay, 15.0f, pal_.textDim);
+        TextStyle ps{FontWeight::Medium, 13.5f, pal_.textDim};
+        textVL(c, profR.x + 46.0f, profR.y, profR.h, ps, tr("Профиль", "Profile"));
     }
-    drawIcon(c, Icon::ChevronDown, 218.0f, 38.0f, 13.0f, alphaOf(pal_.textDim, 190));
+    drawIcon(c, Icon::ChevronDown, profR.right() - 14.0f, ay, 12.0f, alphaOf(pal_.textDim, 190));
 
-    // Quick shortcuts on the right: system gallery, controllers, DeskNX settings.
-    // Round glass buttons with a tinted icon disc; the active one becomes a solid accent pill.
+    // Quick shortcuts: gallery, controllers, settings.
     const Icon toolIcons[3] = {Icon::Folder, Icon::Gamepad, Icon::Settings};
     for (int i = 0; i < 3; ++i) {
-        const float bx = 800.0f + static_cast<float>(i) * 52.0f;
-        const float cxq = bx + 22.0f, cyq = 38.0f;
+        const RectF qr = ui_layout::topQuickSurface(i);
         const bool active = (i == 2 && screen_ == Screen::Settings && overlay_ == Overlay::None);
         if (active) {
-            if (bareBar) {
-                // Switch: flat accent circle; macOS: accent-filled menu-bar item.
-                c.fillCircle(cxq, cyq, switchBar ? 21.0f : 19.0f, pal_.accent);
-                if (switchBar) c.strokeCircle(cxq, cyq, 21.0f, 1.2f, alphaOf(rgb(255, 255, 255), 110));
+            if (pal_.chrome == ThemeChrome::Win98) {
+                c.fillRect(qr.x, qr.y, qr.w, qr.h, pal_.accent);
+                c.fillRect(qr.x, qr.y, qr.w, 1.0f, rgba255(255, 255, 255, 140));
+                c.fillRect(qr.x, qr.y, 1.0f, qr.h, rgba255(255, 255, 255, 140));
+                c.fillRect(qr.x, qr.bottom() - 1.0f, qr.w, 1.0f, rgba255(0, 0, 0, 150));
+                c.fillRect(qr.right() - 1.0f, qr.y, 1.0f, qr.h, rgba255(0, 0, 0, 150));
             } else {
-                if (!gUiStyle.noShadows)
-                    c.softShadow(bx, 17.0f, 44.0f, 44.0f, 22.0f, 14.0f, 2.0f, alphaOf(pal_.accent, 92));
-                ui::roundVGrad(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, pal_.accent, pal_.accent2);
-                if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::PSP) {
-                    c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 92));
-                    ui::roundVGrad(c, bx + 2.0f, 18.0f, 40.0f, 19.0f, 19.0f, alphaOf(rgb(255, 255, 255), 48),
-                                   alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
+                if (!gUiStyle.noShadows && !switchBar)
+                    c.softShadow(qr.x, qr.y + 2.0f, qr.w, qr.h, qr.w * 0.5f, 12.0f, 2.0f, alphaOf(pal_.accent, 78));
+                ui::roundVGrad(c, qr.x, qr.y, qr.w, qr.h, qr.w * 0.5f, pal_.accent, pal_.accent2);
+                if (switchBar) {
+                    // Flat dark theme: solid circle with a crisp light rim.
+                    c.fillCircle(qr.cx(), qr.cy(), 20.0f, pal_.accent);
+                    c.strokeCircle(qr.cx(), qr.cy(), 20.0f, 1.2f, alphaOf(rgb(255, 255, 255), 100));
+                } else if (pal_.chrome != ThemeChrome::PSP) {
+                    c.strokeRoundRect(qr.x + 0.5f, qr.y + 0.5f, qr.w - 1.0f, qr.h - 1.0f, qr.w * 0.5f - 0.5f, 1.0f,
+                                      alphaOf(rgb(255, 255, 255), 76));
                 }
             }
-            drawIcon(c, toolIcons[i], cxq, cyq, 21.0f, pal_.onAccent);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 19.5f, pal_.onAccent);
         } else if (macBar) {
-            // Bare monochrome menu-bar glyph.
-            drawIcon(c, toolIcons[i], cxq, cyq, 19.0f, pal_.text);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 18.5f, pal_.text);
         } else if (switchBar) {
-            // Flat dark circular button, no pill or shadow.
-            c.fillCircle(cxq, cyq, 20.0f, rgba255(54, 54, 56, 232));
-            c.strokeCircle(cxq, cyq, 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 46));
-            drawIcon(c, toolIcons[i], cxq, cyq, 19.0f, pal_.text);
+            c.fillCircle(qr.cx(), qr.cy(), 20.0f, rgba255(52, 52, 54, 232));
+            c.strokeCircle(qr.cx(), qr.cy(), 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 44));
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 18.5f, pal_.text);
         } else {
-            drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, false, true);
-            if (!pal_.retroBevel) {
-                c.fillCircle(cxq, cyq, 15.0f, alphaOf(pal_.text, pal_.dark ? 18 : 24));
-                c.strokeCircle(cxq, cyq, 15.0f, 1.0f, alphaOf(pal_.text, 38));
-            }
-            drawIcon(c, toolIcons[i], cxq, cyq, 20.0f, pal_.text);
+            drawGlass(c, qr.x, qr.y, qr.w, qr.h, qr.w * 0.5f, false, false);
+            drawIcon(c, toolIcons[i], qr.cx(), qr.cy(), 19.0f, pal_.text);
         }
     }
 
-    // Center pill: desktop switcher on the desktop, section title elsewhere.
-    const float cx = kW * 0.5f, pillW = 280.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
-    if (!bareBar) drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
+    // Center: workspace switcher on the desktop, section title elsewhere.
+    const RectF cr = ui_layout::topCenterSurface();
+    const bool centerSurface = !bareBar;
+    if (centerSurface) drawGlass(c, cr.x, cr.y, cr.w, cr.h, 22.0f, false, false);
     if (screen_ == Screen::Desktop) {
         const int n = static_cast<int>(config_.desktops.size());
         const int di = std::clamp(config_.activeDesktop, 0, std::max(0, n - 1));
-        for (int side = 0; side < 2; ++side) {
-            const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
-            const float by = pillY + pillH * 0.5f;
-            const bool can = n > 1;
-            if (switchBar) {
-                c.fillCircle(bx, by, 15.0f, rgba255(54, 54, 56, 220));
-                c.strokeCircle(bx, by, 15.0f, 1.0f, alphaOf(rgb(255, 255, 255), 46));
-            } else if (!macBar) {
-                c.fillCircle(bx, by, 15.0f, alphaOf(pal_.accent, can ? 34 : 14));
-                c.strokeCircle(bx, by, 15.0f, 1.2f, alphaOf(pal_.accent, can ? 130 : 44));
-            }
-            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, macBar ? 18.0f : 16.0f,
-                     can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
-        }
+        const bool can = n > 1;
+        const RectF prevR = ui_layout::topPrevSurface(), nextR = ui_layout::topNextSurface();
+        drawIcon(c, Icon::ChevronLeft, prevR.cx(), prevR.cy(), 17.0f,
+                 can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
+        drawIcon(c, Icon::ChevronRight, nextR.cx(), nextR.cy(), 17.0f,
+                 can ? (switchBar ? pal_.accent : pal_.text) : pal_.textFaint);
         const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
         TextStyle ns;
         ns.weight = FontWeight::SemiBold;
         ns.size = 15.0f;
         ns.color = pal_.text;
-        const float maxNameW = pillW - 104.0f;
-        textVC(c, cx, pillY + 3.0f, 26.0f, ns, text_.ellipsize(maxNameW, ns, name));
+        textVC(c, cr.cx(), cr.y + 1.0f, 24.0f, ns, text_.ellipsize(cr.w - 110.0f, ns, name));
         if (n > 0) {
             const float dotW = 4.0f, activeW = 14.0f, gap = 5.0f;
             float total = 0.0f;
             for (int i = 0; i < n; ++i) total += (i == di ? activeW : dotW) + (i > 0 ? gap : 0.0f);
-            float px = cx - total * 0.5f;
-            const float py = pillY + 38.0f;
+            float px = cr.cx() - total * 0.5f;
+            const float py = cr.bottom() - 15.0f;
             for (int i = 0; i < n; ++i) {
                 if (i == di) {
-                    if (bareBar) c.fillRoundRect(px, py, activeW, dotW, 2.0f, pal_.accent);
-                    else ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
+                    ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
                     px += activeW + gap;
                 } else {
-                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, alphaOf(pal_.text, macBar ? 140 : 110));
+                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, alphaOf(pal_.text, 120));
                     px += dotW + gap;
                 }
             }
         }
     } else {
         const Icon ic = screen_ == Screen::Library ? Icon::Library : Icon::Settings;
-        drawIcon(c, ic, pillX + 30.0f, pillY + pillH * 0.5f, 20.0f, pal_.accent);
+        drawIcon(c, ic, cr.x + 26.0f, cr.cy(), 19.0f, pal_.accent);
         TextStyle ts;
         ts.weight = FontWeight::SemiBold;
-        ts.size = 16.0f;
+        ts.size = 15.5f;
         ts.color = pal_.text;
-        textVL(c, pillX + 50.0f, pillY, pillH, ts,
-               screen_ == Screen::Library ? tr("Библиотека", "Library") : tr("Настройки", "Settings"));
+        const std::string title = screen_ == Screen::Library ? tr("Библиотека", "Library") : tr("Настройки", "Settings");
+        textVL(c, cr.x + 46.0f, cr.y, cr.h, ts, text_.ellipsize(cr.w - 158.0f, ts, title));
         TextStyle ss;
         ss.weight = FontWeight::Medium;
         ss.size = 12.0f;
@@ -479,11 +480,11 @@ void App::drawTopBar(Canvas &c) {
         std::string sub;
         if (screen_ == Screen::Library) sub = objectCountText(static_cast<int>(items_.size()), ru());
         else sub = settingSectionName(settingsSection_, ru());
-        textVR(c, pillX + pillW - 16.0f, pillY, pillH, ss, text_.ellipsize(84.0f, ss, sub));
+        textVR(c, cr.right() - 15.0f, cr.y, cr.h, ss, text_.ellipsize(94.0f, ss, sub));
     }
 
-    // Time + date pill.
-    if (!bareBar) drawGlass(c, 970.0f, 14.0f, 148.0f, 48.0f, 24.0f, false, true);
+    // Time + date: passive readout (no fake button affordance).
+    if (pal_.chrome == ThemeChrome::Win98) drawGlass(c, 972.0f, 16.0f, 144.0f, 44.4f, 0.0f, false, false);
     TextStyle ts;
     ts.weight = FontWeight::SemiBold;
     ts.size = 15.5f;
@@ -495,37 +496,38 @@ void App::drawTopBar(Canvas &c) {
     dt.color = pal_.textDim;
     textVR(c, 1102.0f, 14.0f, 48.0f, dt, formatDateShort(now_));
 
-    // System status pill.
-    if (!bareBar) drawGlass(c, 1130.0f, 14.0f, 126.0f, 48.0f, 24.0f, false, true);
+    // System status: passive readout.
+    if (pal_.chrome == ThemeChrome::Win98) drawGlass(c, 1124.0f, 16.0f, 132.0f, 44.0f, 0.0f, false, false);
     const float sy = 38.0f;
     const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
-    drawIcon(c, Icon::Wifi, 1152.0f, sy, 21.0f, wifiCol);
-    if (sysInfo_.netKnown && !sysInfo_.netConnected) c.line(1144.0f, sy + 10.0f, 1160.0f, sy - 10.0f, 1.8f, pal_.danger);
+    drawIcon(c, Icon::Wifi, 1151.0f, sy, 20.0f, wifiCol);
+    if (sysInfo_.netKnown && !sysInfo_.netConnected)
+        c.line(1144.0f, sy + 9.0f, 1158.0f, sy - 9.0f, 1.7f, pal_.danger);
     drawBatteryGlyph(c, 1170.0f, sy, 1.0f, sysInfo_.batteryKnown, sysInfo_.batteryPercent, sysInfo_.charging);
     TextStyle ps;
     ps.weight = FontWeight::SemiBold;
-    ps.size = 13.5f;
+    ps.size = 13.4f;
     ps.color = sysInfo_.batteryKnown ? pal_.text : pal_.textFaint;
     const std::string pct = sysInfo_.batteryKnown
                                 ? std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%"
                                 : "—";
-    textVL(c, 1210.0f, 14.0f, 48.0f, ps, pct);
+    textVL(c, 1209.0f, 14.0f, 48.0f, ps, pct);
 }
 
 void App::addTopBarHits() {
-    addHit("top:profile", 24.0f, 14.0f, 214.0f, 48.0f);
-    addHit("top:gallery", 800.0f, 16.0f, 44.0f, 44.0f);
-    addHit("top:pads", 852.0f, 16.0f, 44.0f, 44.0f);
-    addHit("top:settings", 904.0f, 16.0f, 44.0f, 44.0f);
+    const RectF prof = ui_layout::topProfileHit();
+    addHit("top:profile", prof.x, prof.y, prof.w, prof.h);
+    for (int i = 0; i < 3; ++i) {
+        const RectF qr = ui_layout::topQuickHit(i);
+        static const char *acts[3] = {"top:gallery", "top:pads", "top:settings"};
+        addHit(acts[i], qr.x, qr.y, qr.w, qr.h);
+    }
     if (screen_ == Screen::Desktop) {
-        const float pillW = 280.0f, pillH = 50.0f, pillY = 13.0f;
-        const float pillX = kW * 0.5f - pillW * 0.5f;
-        addHit("top:deskpill", pillX + 44.0f, pillY, pillW - 88.0f, pillH);
-        for (int side = 0; side < 2; ++side) {
-            const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
-            const float by = pillY + pillH * 0.5f;
-            addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 20.0f, by - 20.0f, 40.0f, 40.0f);
-        }
+        const RectF center = ui_layout::topCenterHit();
+        addHit("top:deskpill", center.x + 44.0f, center.y, center.w - 88.0f, center.h);
+        const RectF prev = ui_layout::topPrevHit(), next = ui_layout::topNextHit();
+        addHit("top:prevdesk", prev.x, prev.y, prev.w, prev.h);
+        addHit("top:nextdesk", next.x, next.y, next.w, next.h);
     }
 }
 
@@ -591,9 +593,9 @@ void App::drawTopBarCached(Canvas &c) {
             const std::string &act = items[static_cast<size_t>(idx)];
             const RectF r = topBarItemRect(act);
             const float fp = focusPhase();
-            float rad = 16.0f;
-            if (act == "top:deskpill" || act == "top:profile") rad = 25.0f;
-            else if (act == "top:prevdesk" || act == "top:nextdesk") rad = 20.0f;
+            float rad = 20.0f;
+            if (act == "top:deskpill" || act == "top:profile") rad = 22.0f;
+            else if (act == "top:prevdesk" || act == "top:nextdesk") rad = 17.0f;
             c.softShadow(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 12.0f, 2.0f,
                          alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(130.0f * fp, 0.0f, 255.0f))));
             c.strokeRoundRect(r.x - 1.0f, r.y - 1.0f, r.w + 2.0f, r.h + 2.0f, rad, 2.2f, pal_.accent);
@@ -619,11 +621,9 @@ void App::drawDock(Canvas &c) {
         {"Столы", "Desktops", Icon::Layers, "dock:desktops"},
         {"Инструменты", "Tools", Icon::More, "dock:tools"},
     };
-    const float tabW = 124.0f, gap = 4.0f, padX = 10.0f, h = 50.0f;
-    const float w = 4.0f * tabW + 3.0f * gap + 2.0f * padX;
-    const float x = (kW - w) * 0.5f, y = 634.0f;
+    const RectF panel = ui_layout::dockPanel();
     const bool switchDock = pal_.chrome == ThemeChrome::SwitchHome;
-    if (!switchDock) drawGlass(c, x, y, w, h, 25, false, true);
+    if (!switchDock) drawGlass(c, panel.x, panel.y, panel.w, panel.h, 23.0f, false, true);
     const bool toolsOverlay = overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
                               overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
                               overlay_ == Overlay::Diagnostics;
@@ -633,72 +633,76 @@ void App::drawDock(Canvas &c) {
         else if (i == 1) active = (screen_ == Screen::Library && overlay_ == Overlay::None);
         else if (i == 2) active = (overlay_ == Overlay::DesktopManager);
         else if (i == 3) active = toolsOverlay;
-        float tx = x + padX + static_cast<float>(i) * (tabW + gap);
-        float ty = y + 5.0f, th = h - 10.0f;
+        const RectF tab = ui_layout::dockTab(i);
+        const RectF hit = ui_layout::dockTabHit(i);
+        const float gcy = tab.cy();
         const std::string label = ru() ? tabs[i].ru : tabs[i].en;
         TextStyle ts;
         ts.weight = active ? FontWeight::SemiBold : FontWeight::Medium;
-        ts.size = 14.0f;
-        float tw = text_.width(ts, label);
-        float gcy = ty + th * 0.5f;
+        ts.size = 13.6f;
+        const float tw = text_.width(ts, label);
         if (switchDock) {
-            // Nintendo Switch HOME bottom row: flat circular icons with a cyan ring on the active one.
-            const float groupW = 40.0f + 9.0f + tw;
-            const float gx = tx + (tabW - groupW) * 0.5f;
-            const float bcx = gx + 20.0f;
+            // Flat circular icons with an accent ring on the active one (no panel).
+            const float groupW = 38.0f + 9.0f + tw;
+            const float gx = tab.x + (tab.w - groupW) * 0.5f;
+            const float bcx = gx + 19.0f;
             if (active) {
-                c.fillCircle(bcx, gcy, 20.0f, rgba255(54, 54, 56, 238));
-                c.strokeCircle(bcx, gcy, 20.0f, 2.4f, pal_.accent);
-                drawIcon(c, tabs[i].icon, bcx, gcy, 18.0f, rgb(255, 255, 255));
+                c.fillCircle(bcx, gcy, 19.0f, rgba255(54, 54, 56, 238));
+                c.strokeCircle(bcx, gcy, 19.0f, 2.2f, pal_.accent);
+                drawIcon(c, tabs[i].icon, bcx, gcy, 17.5f, rgb(255, 255, 255));
                 ts.color = rgb(255, 255, 255);
             } else {
-                c.fillCircle(bcx, gcy, 20.0f, rgba255(50, 50, 52, 214));
-                c.strokeCircle(bcx, gcy, 20.0f, 1.0f, alphaOf(rgb(255, 255, 255), 42));
-                drawIcon(c, tabs[i].icon, bcx, gcy, 18.0f, pal_.textDim);
+                c.fillCircle(bcx, gcy, 19.0f, rgba255(50, 50, 52, 210));
+                c.strokeCircle(bcx, gcy, 19.0f, 1.0f, alphaOf(rgb(255, 255, 255), 40));
+                drawIcon(c, tabs[i].icon, bcx, gcy, 17.5f, pal_.textDim);
                 ts.color = pal_.textDim;
             }
-            textVL(c, gx + 49.0f, ty, th, ts, label);
+            textVL(c, gx + 47.0f, tab.y, tab.h, ts, label);
             if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
-                if (!active) c.fillRoundRect(tx + 2.0f, ty, tabW - 4.0f, th, 18.0f, alphaOf(pal_.text, 18));
-                c.strokeRoundRect(tx + 1.5f, ty + 1.0f, tabW - 3.0f, th - 2.0f, 21.0f, 2.2f, pal_.accent);
+                if (!active) c.fillRoundRect(tab.x + 2.0f, tab.y, tab.w - 4.0f, tab.h, 18.0f, alphaOf(pal_.text, 16));
+                c.strokeRoundRect(tab.x + 1.0f, tab.y, tab.w - 2.0f, tab.h, 21.0f, 2.2f, pal_.accent);
             }
-            addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
+            addHit(tabs[i].action, hit.x, hit.y, hit.w, hit.h);
             continue;
         }
-        float groupW = 18.0f + 8.0f + tw;
-        float gx = tx + (tabW - groupW) * 0.5f;
+        const float groupW = 18.0f + 8.0f + tw;
+        const float gx = tab.x + (tab.w - groupW) * 0.5f;
         if (active) {
-            if (!gUiStyle.noShadows)
-                c.softShadow(tx, ty + 2.0f, tabW, th, th * 0.5f, 14.0f, 2.0f, alphaOf(pal_.accent, 82));
-            ui::roundVGrad(c, tx, ty, tabW, th, th * 0.5f, pal_.accent, pal_.accent2);
-            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::SwitchHome &&
-                pal_.chrome != ThemeChrome::PSP) {
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
-                                  alphaOf(rgb(255, 255, 255), 86));
-                ui::roundVGrad(c, tx + 2.0f, ty + 1.5f, tabW - 4.0f, th * 0.46f, th * 0.5f - 1.5f,
-                               alphaOf(rgb(255, 255, 255), 48), alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
-            } else if (pal_.chrome == ThemeChrome::SwitchHome) {
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
-                                  alphaOf(rgb(255, 255, 255), 86));
+            if (!gUiStyle.noShadows) {
+                c.softShadow(tab.x, tab.y + 2.0f, tab.w, tab.h, tab.h * 0.5f, 12.0f, 2.0f, alphaOf(pal_.accent, 68));
             }
-            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.5f, pal_.onAccent);
+            if (pal_.chrome == ThemeChrome::Win98) {
+                // Classic beveled selected button: accent face with light/dark edges.
+                c.fillRect(tab.x, tab.y, tab.w, tab.h, pal_.accent);
+                c.fillRect(tab.x, tab.y, tab.w, 1.5f, rgba255(255, 255, 255, 130));
+                c.fillRect(tab.x, tab.y, 1.5f, tab.h, rgba255(255, 255, 255, 130));
+                c.fillRect(tab.x, tab.bottom() - 1.5f, tab.w, 1.5f, rgba255(0, 0, 0, 150));
+                c.fillRect(tab.right() - 1.5f, tab.y, 1.5f, tab.h, rgba255(0, 0, 0, 150));
+            } else {
+                ui::roundVGrad(c, tab.x, tab.y, tab.w, tab.h, tab.h * 0.5f, pal_.accent, pal_.accent2);
+                if (pal_.chrome != ThemeChrome::PSP) {
+                    c.strokeRoundRect(tab.x + 0.5f, tab.y + 0.5f, tab.w - 1.0f, tab.h - 1.0f, tab.h * 0.5f - 0.5f,
+                                      1.0f, alphaOf(rgb(255, 255, 255), 68));
+                }
+            }
+            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 17.5f, pal_.onAccent);
             ts.color = pal_.onAccent;
-            textVL(c, gx + 26.0f, ty, th, ts, label);
+            textVL(c, gx + 26.0f, tab.y, tab.h, ts, label);
         } else {
-            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.0f, pal_.textDim);
+            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 17.5f, pal_.textDim);
             ts.color = pal_.textDim;
-            textVL(c, gx + 26.0f, ty, th, ts, label);
+            textVL(c, gx + 26.0f, tab.y, tab.h, ts, label);
         }
         if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
-            if (!active) {
-                c.fillRoundRect(tx, ty, tabW, th, th * 0.5f, alphaOf(pal_.text, pal_.dark ? 20 : 24));
-            }
+            if (!active) c.fillRoundRect(tab.x, tab.y, tab.w, tab.h, tab.h * 0.5f, alphaOf(pal_.text, pal_.dark ? 18 : 22));
             if (!gUiStyle.noShadows)
-                c.softShadow(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 12.0f, 2.0f,
-                             alphaOf(pal_.accent, 110));
-            c.strokeRoundRect(tx - 1.5f, ty - 1.5f, tabW + 3.0f, th + 3.0f, th * 0.5f + 1.5f, 2.2f, pal_.accent);
+                c.strokeRoundRect(tab.x - 1.0f, tab.y - 1.0f, tab.w + 2.0f, tab.h + 2.0f, tab.h * 0.5f + 1.0f, 2.2f,
+                                  pal_.accent);
+            else
+                c.strokeRoundRect(tab.x - 1.0f, tab.y - 1.0f, tab.w + 2.0f, tab.h + 2.0f, tab.h * 0.5f + 1.0f, 2.2f,
+                                  pal_.accent);
         }
-        addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
+        addHit(tabs[i].action, hit.x, hit.y, hit.w, hit.h);
     }
 }
 
@@ -709,8 +713,8 @@ void App::drawDock(Canvas &c) {
 void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vector<HintItem> &right) {
     // Modal overlays cover the screen and carry their own cues; page hints would be stale there.
     if (launching_ || overlay_ != Overlay::None || !config_.showKeyHints) return;
-    const float y = 692.0f;
-    const float h = 28.0f;
+    const float y = 691.0f;
+    const float h = 25.0f;
     // Left group.
     std::vector<std::pair<const HintItem *, float>> leftVisible;
     float leftTotal = 0.0f;
@@ -722,7 +726,7 @@ void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vec
     }
     if (!leftVisible.empty()) {
         const float groupW = leftTotal - 16.0f;
-        drawGlass(c, 16.0f, y - 5.0f, groupW + 16.0f, h + 2.0f, 15.0f, false, true);
+        drawGlass(c, 16.0f, y - 4.0f, groupW + 16.0f, h + 2.0f, 13.5f, false, true);
         float x = 24.0f;
         for (const auto &entry : leftVisible) {
             drawKeyHint(c, x, y, entry.first->key, entry.first->label);
@@ -734,7 +738,7 @@ void App::drawHints(Canvas &c, const std::vector<HintItem> &left, const std::vec
     for (size_t i = 0; i < right.size(); ++i) total += keyHintWidth(right[i].key, right[i].label) + (i ? 16.0f : 0.0f);
     if (total > 0.0f) {
         const float rx0 = kW - 24.0f - total;
-        drawGlass(c, rx0 - 8.0f, y - 5.0f, total + 16.0f, h + 2.0f, 15.0f, false, true);
+        drawGlass(c, rx0 - 8.0f, y - 4.0f, total + 16.0f, h + 2.0f, 13.5f, false, true);
         float rx = rx0;
         for (const HintItem &hint : right) {
             drawKeyHint(c, rx, y, hint.key, hint.label);

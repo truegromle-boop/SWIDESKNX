@@ -6,6 +6,7 @@
 #include "platform.h"
 #include "text.h"
 #include "theme.h"
+#include "ui_layout.h"
 
 #include <map>
 #include <set>
@@ -13,16 +14,9 @@
 #include <unordered_map>
 #include <vector>
 
-struct RectF {
-    float x = 0, y = 0, w = 0, h = 0;
-    bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
-    float cx() const { return x + w * 0.5f; }
-    float cy() const { return y + h * 0.5f; }
-};
-
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
-                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers };
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding };
 enum class FocusArea { Content, TopBar, Dock };
 enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
@@ -252,6 +246,17 @@ private:
     float configSaveTimer_ = 0.0f;
     float fps_ = 0.0f;
     float frameMs_ = 0.0f;
+    std::vector<float> frameSamples_;
+    size_t frameSampleCursor_ = 0;
+    float frameWorkAvgMs_ = 0.0f;
+    float frameWorkP95Ms_ = 0.0f;
+    float frameWorkMaxMs_ = 0.0f;
+    uint32_t slowFrames_ = 0;
+    uint32_t totalFrames_ = 0;
+    int bootAttempts_ = 0;
+    float bootHealthyTimer_ = 0.0f;
+    bool bootHealthyMarked_ = false;
+    bool safeModeActive_ = false;
     // Touch gesture state.
     bool touchTapPending_ = false;
     bool touchDragging_ = false;
@@ -305,6 +310,9 @@ private:
     int quickSettingsFocus_ = 0;
     int addWidgetsFocus_ = 0;
     int powerFocus_ = 0;
+    int diagFocus_ = 2; // 0 clear cache, 1 save report, 2 close
+    std::vector<CacheCategory> cacheStats_;
+    int onboardingFocus_ = 0; // 0 language, 1 theme, 2 UI scale, 3 start
 
     // settings
     int settingsSection_ = 0;
@@ -396,6 +404,7 @@ private:
     void performDetailAction(int index);
     void moveGridCursor(int delta);
     void moveGridVertical(int dir);
+    void setLibraryDetails(bool open);
     void ensureGridVisible();
     void toggleFavorite(const std::string &id);
 
@@ -419,6 +428,7 @@ private:
     std::string fontName(const std::string &id) const;
     bool loadTextFont(const std::string &fontId);
     void changeLanguage(int delta);
+    void toggleUiScale();
     void toggleAnimations();
     void toggleReduceMotion();
     void toggleWallpaperEffects();
@@ -472,7 +482,10 @@ private:
     void activatePowerItem(int index);
     void drawPowerOverlay(Canvas &c);
     void openDiagnostics();
+    void navigateDiagnostics(uint32_t p);
+    void activateDiagAction(int index);
     void drawDiagnosticsOverlay(Canvas &c);
+    std::string buildDiagnosticsReport() const;
 
     // ----- overlays: menus & actions -----
     template <class F> void buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool anchored, float ax, float ay);
@@ -584,6 +597,10 @@ private:
     void drawErrorOverlay(Canvas &c);
     void drawLaunchingOverlay(Canvas &c);
     void drawSteamGridOverlay(Canvas &c);
+    void drawOnboardingOverlay(Canvas &c);
+    void navigateOnboarding(uint32_t p);
+    void onboardingChange(int row, int delta);
+    void closeOnboarding();
 
     // shared drawing helpers
     void drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color);

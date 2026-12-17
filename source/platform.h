@@ -175,9 +175,20 @@ struct SgdbSnapshot {
     int previewToken = 0;
     uint64_t revision = 0;
     std::string error;
+    // Stable machine-readable error code for UI localization. Empty on success.
+    // Examples: cancelled, key_rejected, response_too_large, timeout, http_500,
+    // network, parse, image_too_large, image_invalid, save_failed.
+    std::string errorCode;
     std::string previewPath;
     std::vector<SgdbMatch> matches;
     std::vector<SgdbAsset> assets;
+};
+
+struct CacheCategory {
+    std::string id;   // icons, thumbs, previews, metadata, covers
+    std::string label;
+    uint64_t bytes = 0;
+    size_t files = 0;
 };
 
 class Platform {
@@ -228,7 +239,21 @@ public:
         (void)itemId;
         (void)assetIndex;
     }
+    // Request cooperative cancellation of the current network job (non-blocking;
+    // the backend joins the worker before shutdown or starting a superseding job).
+    virtual void sgdbCancel() {}
     virtual SgdbSnapshot sgdbPoll() { return SgdbSnapshot{}; }
+    // Cache inventory / cleanup (harness and Switch backends).
+    virtual std::vector<CacheCategory> queryCacheStats() { return {}; }
+    virtual bool clearCache(const std::string &category) {
+        (void)category;
+        return false;
+    }
+    virtual int loadBootAttempt() { return 0; }
+    virtual void saveBootAttempt(int) {}
+    virtual void markBootHealthy() {}
+    virtual void quarantineConfigAsCrash() {}
+    virtual bool saveDiagnosticsReport(const std::string &) { return false; }
     virtual bool loadImageFile(const std::string &path, Image &out) {
         (void)path;
         (void)out;

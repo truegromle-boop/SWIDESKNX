@@ -11,6 +11,22 @@ inline float smooth(float t) {
     t = clamp01(t);
     return t * t * (3.0f - 2.0f * t);
 }
+inline float srgbToLinear(uint8_t c) {
+    const float v = static_cast<float>(c) / 255.0f;
+    return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+inline float relativeLuminance(RGBA c) {
+    return 0.2126f * srgbToLinear(c.r) + 0.7152f * srgbToLinear(c.g) + 0.0722f * srgbToLinear(c.b);
+}
+inline float contrastRatio(RGBA a, RGBA b) {
+    const float la = relativeLuminance(a), lb = relativeLuminance(b);
+    const float hi = std::max(la, lb), lo = std::min(la, lb);
+    return (hi + 0.05f) / (lo + 0.05f);
+}
+inline uint8_t chooseOnAccent(RGBA accent) {
+    return contrastRatio(rgb(255, 255, 255), accent) >= contrastRatio(rgb(4, 10, 18), accent) ? 255 : 18;
+}
+
 inline float hash2(int x, int y) {
     uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
     h = (h ^ (h >> 13)) * 1274126177u;
@@ -503,7 +519,7 @@ const std::vector<ThemeDef> &themeDefs() {
         {"socoma", "SOCOMA"},
         {"win98", "Windows 98"},
         {"macos", "macOS"},
-        {"psp", "PSP XMB"},
+        {"psp", "PSP Wave"},
         {"switch", "Switch"},
         {"vita", "PS Vita"},
     };
@@ -521,7 +537,7 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"socoma", "SOCOMA", "SOCOMA", rgb(64, 140, 255), rgb(255, 100, 160)},
         {"win98", "Поля", "Fields", rgb(80, 170, 230), rgb(86, 170, 60)},
         {"macos", "macOS", "macOS", rgb(96, 150, 255), rgb(244, 170, 200)},
-        {"psp", "PSP XMB", "PSP XMB", rgb(20, 70, 190), rgb(90, 180, 255)},
+        {"psp", "PSP Wave", "PSP Wave", rgb(20, 70, 190), rgb(90, 180, 255)},
         {"winclouds", "Облака", "Clouds", rgb(60, 140, 230), rgb(220, 236, 250)},
         {"winteal", "Классика", "Classic", rgb(0, 128, 128), rgb(0, 96, 108)},
         {"switch", "Switch", "Switch", rgb(44, 44, 46), rgb(28, 28, 30)},
@@ -814,19 +830,12 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.widgetTop = mixc(rgb(20, 27, 56), p.accent, 0.16f);
         p.widgetBot = mixc(rgb(8, 11, 24), p.accent2, 0.13f);
     }
-    // Pick a readable foreground for accent-filled controls.
-    const float lum = (0.299f * p.accent.r + 0.587f * p.accent.g + 0.114f * p.accent.b) / 255.0f;
-    if (p.chrome == ThemeChrome::Win98 || p.chrome == ThemeChrome::PSP) {
-        p.onAccent = lum > 0.60f ? rgb(4, 10, 18) : rgb(255, 255, 255);
-    } else if (p.chrome == ThemeChrome::SwitchHome) {
-        // Neon cyan and yellow/green take dark glyphs; red/blue/purple take white.
-        p.onAccent = lum > 0.55f ? rgb(4, 10, 18) : rgb(255, 255, 255);
-    } else if (p.chrome == ThemeChrome::Socoma || p.chrome == ThemeChrome::MacOS || p.chrome == ThemeChrome::Vita) {
-        // System colours: yellow/green/orange take dark glyphs, blue/purple/pink/red white.
-        p.onAccent = lum > 0.58f ? rgb(0, 0, 0) : rgb(255, 255, 255);
-    } else {
-        p.onAccent = lum > 0.66f ? rgb(7, 16, 24) : rgb(255, 255, 255);
-    }
+    // Pick the foreground with the higher WCAG contrast against the accent.
+    // This guarantees readable glyphs for every theme/accent combination,
+    // including neon cyan, yellow and pastel accents.
+    const uint8_t onAccentV = chooseOnAccent(p.accent);
+    p.onAccent = rgba255(onAccentV, onAccentV == 255 ? 255 : static_cast<uint8_t>(onAccentV + 8),
+                         onAccentV == 255 ? 255 : static_cast<uint8_t>(onAccentV + 24));
     p.accentSoft = alphaOf(p.accent, 46);
     return p;
 }
@@ -889,4 +898,18 @@ void drawWallpaperPreview(Canvas &c, const std::string &id, float x, float y, fl
                           float alpha) {
     const Image &img = wallpaperImage(id);
     c.drawImageCover(img, x, y, w, h, radius, alpha);
+    if (alpha < 0.999f) return;
+    if (id == "switch") {
+        // Flat Basic Black needs a recognisable preview cue in the picker.
+        c.fillRoundRect(x, y, w, h, radius, rgb(42, 42, 45));
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, radius, 1.0f, rgba255(255, 255, 255, 28));
+        c.fillRoundRect(x + w * 0.12f, y + h * 0.42f, w * 0.52f, h * 0.16f, h * 0.08f, rgba255(255, 255, 255, 42));
+        c.fillRoundRect(x + w * 0.70f, y + h * 0.42f, w * 0.18f, h * 0.16f, h * 0.08f, rgba255(0, 195, 227, 220));
+        c.fillRoundRect(x + w * 0.12f, y + h * 0.66f, w * 0.36f, h * 0.10f, h * 0.05f, rgba255(255, 255, 255, 26));
+    } else if (id == "winteal") {
+        c.fillRect(x, y, w, h * 0.12f, rgba255(0, 0, 82, 60));
+        c.fillRoundRect(x + w * 0.08f, y + h * 0.26f, w * 0.42f, h * 0.46f, 3.0f, rgba255(255, 255, 255, 22));
+        c.strokeRoundRect(x + w * 0.08f + 0.5f, y + h * 0.26f + 0.5f, w * 0.42f - 1.0f, h * 0.46f - 1.0f, 3.0f, 1.0f,
+                          rgba255(255, 255, 255, 70));
+    }
 }

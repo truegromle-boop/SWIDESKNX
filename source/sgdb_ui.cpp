@@ -63,8 +63,10 @@ void App::openSteamGridPicker(const std::string &itemId) {
 }
 
 void App::pollSteamGrid() {
-    if (!sgdb_.active) return;
+    // Poll even when the picker is closed so a cancelled worker is joined and
+    // its resources are released promptly (no lingering libnx thread handle).
     const SgdbSnapshot snap = platform_.sgdbPoll();
+    if (!sgdb_.active) return;
     if (snap.revision == 0 || snap.revision == sgdb_.lastRevision) return;
     // Transient phases are published before the worker finishes; wait until a
     // terminal phase arrives so the final result with the same revision is not lost.
@@ -208,9 +210,39 @@ void App::sgdbClearCover() {
 }
 
 void App::navigateSteamGrid(uint32_t p) {
+    if (p & Btn::Back) {
+        if (sgdb_.busy) {
+            // Closing while a request is in flight cancels the worker; the next
+            // poll reaps it without blocking the UI.
+            platform_.sgdbCancel();
+            overlay_ = Overlay::None;
+            sgdb_.active = false;
+            sgdb_.busy = false;
+            dirty_ = true;
+            return;
+        }
+        if (sgdb_.stage == 2) {
+            sgdb_.stage = 1;
+            sgdb_.error.clear();
+            dirty_ = true;
+            return;
+        }
+        overlay_ = Overlay::None;
+        sgdb_.active = false;
+        dirty_ = true;
+        return;
+    }
     if (sgdb_.busy) return;
     if (sgdb_.stage == 5) {
-        if (p & (Btn::Confirm | Btn::Back | Btn::Context)) {
+        if (p & Btn::Confirm) {
+            if (!config_.steamGridDbKey.empty() && !sgdb_.itemId.empty()) {
+                openSteamGridPicker(sgdb_.itemId);
+            } else {
+                overlay_ = Overlay::None;
+                sgdb_.active = false;
+                dirty_ = true;
+            }
+        } else if (p & Btn::Context) {
             overlay_ = Overlay::None;
             sgdb_.active = false;
             dirty_ = true;
@@ -218,12 +250,6 @@ void App::navigateSteamGrid(uint32_t p) {
         return;
     }
     if (sgdb_.stage == 1) {
-        if (p & Btn::Back) {
-            overlay_ = Overlay::None;
-            sgdb_.active = false;
-            dirty_ = true;
-            return;
-        }
         if (p & Btn::Context) {
             sgdbToggleKind();
             return;
@@ -241,12 +267,6 @@ void App::navigateSteamGrid(uint32_t p) {
         return;
     }
     if (sgdb_.stage == 2) {
-        if (p & Btn::Back) {
-            sgdb_.stage = 1;
-            sgdb_.error.clear();
-            dirty_ = true;
-            return;
-        }
         if (p & Btn::Context) {
             sgdbToggleKind();
             return;
@@ -282,7 +302,13 @@ void App::drawSteamGridOverlay(Canvas &c) {
     TextStyle titleTs{FontWeight::SemiBold, 21.0f, pal_.text};
     textVL(c, px + 30.0f, py + 18.0f, 32.0f, titleTs, tr("Обложка SteamGridDB", "SteamGridDB cover"));
     TextStyle subTs{FontWeight::Regular, 13.0f, pal_.textDim};
-    textVR(c, px + pw - 30.0f, py + 18.0f, 32.0f, subTs, sgdb_.title);
+    textVR(c, px + pw - 64.0f, py + 18.0f, 32.0f, subTs,
+           text_.ellipsize(pw - 380.0f, subTs, sgdb_.title));
+    // Always-available close control (touch).
+    c.fillCircle(px + pw - 30.0f, py + 34.0f, 14.0f, alphaOf(pal_.text, pal_.dark ? 22 : 16));
+    c.strokeCircle(px + pw - 30.0f, py + 34.0f, 14.0f, 1.0f, pal_.stroke);
+    drawIcon(c, Icon::Close, px + pw - 30.0f, py + 34.0f, 12.0f, pal_.textDim);
+    addHit("sgdb:close", px + pw - 48.0f, py + 14.0f, 40.0f, 40.0f);
     c.fillRect(px + 26.0f, py + 58.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
     const float cx = px + pw * 0.5f;
@@ -309,9 +335,18 @@ void App::drawSteamGridOverlay(Canvas &c) {
             textVC(c, cx, ly, 24.0f, es, l);
             ly += 24.0f;
         }
-        drawKeyHint(c, cx - keyHintWidth("A", tr("Закрыть", "Close")) * 0.5f, py + ph - 54.0f, "A",
-                    tr("Закрыть", "Close"));
-        addHit("sgdb:close", cx - 120.0f, py + ph - 68.0f, 240.0f, 48.0f);
+        if (!config_.steamGridDbKey.empty()) {
+            const float totalW = keyHintWidth("A", tr("Повторить", "Retry")) + 18.0f +
+                                 keyHintWidth("B", tr("Закрыть", "Close"));
+            float hx = cx - totalW * 0.5f;
+            drawKeyHint(c, hx, py + ph - 54.0f, "A", tr("Повторить", "Retry"));
+            hx += keyHintWidth("A", tr("Повторить", "Retry")) + 18.0f;
+            drawKeyHint(c, hx, py + ph - 54.0f, "B", tr("Закрыть", "Close"));
+            addHit("sgdb:retry", cx - 160.0f, py + ph - 68.0f, 320.0f, 48.0f);
+        } else {
+            drawKeyHint(c, cx - keyHintWidth("B", tr("Закрыть", "Close")) * 0.5f, py + ph - 54.0f, "B",
+                        tr("Закрыть", "Close"));
+        }
         return;
     }
 
@@ -329,15 +364,17 @@ void App::drawSteamGridOverlay(Canvas &c) {
             const bool sel = (i == sgdb_.matchIndex);
             const bool w98 = pal_.chrome == ThemeChrome::Win98;
             const bool soc = pal_.chrome == ThemeChrome::Socoma;
+            const bool lightSel = sel && !pal_.dark && !w98 && !soc;
             RGBA rowFill;
-            if (sel) rowFill = w98 ? rgb(0, 0, 128) : (soc ? rgba255(58, 58, 60, 255) : rgba255(48, 58, 100, 210));
-            else rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : rgba255(255, 255, 255, 16));
+            if (sel) rowFill = w98 ? rgb(0, 0, 128) : (soc ? rgba255(58, 58, 60, 255)
+                                                         : (lightSel ? pal_.accent : rgba255(48, 58, 100, 210)));
+            else rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : rgba255(255, 255, 255, 18));
             c.fillRoundRect(px + 32.0f, ry, pw - 64.0f, 50.0f, 14.0f, rowFill);
             if (sel) c.strokeRoundRect(px + 32.5f, ry + 0.5f, pw - 65.0f, 49.0f, 13.5f, 1.6f, pal_.accent);
-            const bool selW98 = sel && w98;
-            TextStyle nameTs{FontWeight::SemiBold, 16.0f, selW98 ? rgb(255, 255, 255) : pal_.text};
+            const bool selLightText = (sel && w98) || lightSel;
+            TextStyle nameTs{FontWeight::SemiBold, 16.0f, selLightText ? rgb(255, 255, 255) : pal_.text};
             textVL(c, px + 52.0f, ry, 50.0f, nameTs, text_.ellipsize(pw - 260.0f, nameTs, sgdb_.matches[static_cast<size_t>(i)].name));
-            TextStyle scoreTs{FontWeight::Regular, 13.0f, selW98 ? rgba255(224, 224, 224, 224) : pal_.textDim};
+            TextStyle scoreTs{FontWeight::Regular, 13.0f, selLightText ? rgba255(236, 243, 255, 224) : pal_.textDim};
             int pct = static_cast<int>(std::lround(sgdb_.matches[static_cast<size_t>(i)].matchScore * 100.0f));
             textVR(c, px + pw - 52.0f, ry, 50.0f, scoreTs, std::to_string(pct) + "%");
             addHit("sgdb:match:" + std::to_string(i), px + 32.0f, ry, pw - 64.0f, 50.0f);

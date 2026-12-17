@@ -5,8 +5,12 @@
 #include "../source/app.h"
 #include "host_platform.h"
 #include "album_fixtures.h"
+#include "../source/album_util.h"
+#include "../include/desknx/SteamGridDbParse.hpp"
+#include "../source/version.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -82,6 +86,8 @@ static std::string makeCfg(const std::string &theme, const std::string &accent, 
     s = replaceOnce(s, "\"activeDesktop\": 0", "\"activeDesktop\": " + std::to_string(active));
     return s;
 }
+
+static std::string readCfgText(const std::string &dir);
 
 // ---------------------------------------------------------------------------
 // Session wrapper
@@ -164,11 +170,278 @@ static void logLaunches(const Session &s, const char *label) {
 // Scenarios
 // ---------------------------------------------------------------------------
 
+static int gFailures = 0;
+
+static void check(bool ok, const std::string &name) {
+    std::printf("[check] %s: %s\n", name.c_str(), ok ? "ok" : "FAIL");
+    if (!ok) ++gFailures;
+}
+
+static float testChannel(uint8_t c) {
+    const float v = static_cast<float>(c) / 255.0f;
+    return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+static float testLum(RGBA c) {
+    return 0.2126f * testChannel(c.r) + 0.7152f * testChannel(c.g) + 0.0722f * testChannel(c.b);
+}
+static float testContrast(RGBA a, RGBA b) {
+    const float la = testLum(a), lb = testLum(b);
+    const float hi = std::max(la, lb), lo = std::min(la, lb);
+    return (hi + 0.05f) / (lo + 0.05f);
+}
+
+static void scnSelfTest() {
+    std::printf("=== selftest begin ===\n");
+    // --- Config: v1 migration, roundtrip, rejection, sanitisation -------------------------------
+    {
+        Config c;
+        std::string err;
+        const bool parsed = parseConfig(kRichRu, c, err);
+        check(parsed, "config.parse_v1_fixture");
+        check(parsed && c.version == 2, "config.migrates_to_schema_v2");
+        check(parsed && c.uiScale == 0 && !c.libraryDetails, "config.new_fields_default");
+        const std::string serialized = serializeConfig(c);
+        Config c2;
+        check(parseConfig(serialized, c2, err) && c2.theme == c.theme && c2.desktops.size() == c.desktops.size() &&
+                  c2.version == 2,
+              "config.serialize_roundtrip");
+        check(serialized.find("\"uiScale\"") != std::string::npos &&
+                  serialized.find("\"libraryDetails\"") != std::string::npos,
+              "config.serializes_new_fields");
+        Config bad;
+        check(!parseConfig("{not valid", bad, err), "config.rejects_corrupt_json");
+        const std::string oversized(4u * 1024u * 1024u + 16u, ' ');
+        check(!parseConfig(oversized, bad, err), "config.rejects_oversized");
+        Config sc;
+        sc.theme = "nope";
+        sc.accent = "nope";
+        sc.language = "xx";
+        sc.uiScale = 99;
+        sc.font = std::string(200, 'a');
+        sc.steamGridDbKey = "bad key\nwith spaces";
+        sc.desktops.push_back({"D", "nope", {}});
+        sanitizeConfig(sc);
+        check(sc.theme == "aurora" && sc.accent == "auto" && sc.language == "ru" && sc.uiScale == 1 &&
+                  sc.steamGridDbKey.find(' ') == std::string::npos && sc.desktops[0].wallpaper == "aurora",
+              "config.sanitizes_bad_values");
+        check(isValidHomebrewPath("sdmc:/switch/app.nro") && !isValidHomebrewPath("sdmc:/switch/../evil.nro") &&
+                  !isValidHomebrewPath("sdmc:/switch/app.bin") && !isValidHomebrewPath("sdmc:/other/app.nro"),
+              "config.homebrew_path_validation");
+        Config custom;
+        const bool customOk = parseConfig(
+            R"({"version":1,"theme":"switch","uiScale":1,"libraryDetails":true,"font":"F.ttf"})", custom, err);
+        check(customOk && custom.theme == "switch" && custom.uiScale == 1 && custom.libraryDetails &&
+                  custom.font == "F.ttf",
+              "config.parses_new_fields");
+    }
+
+    // --- Theme contrast across every theme and accent --------------------------------------------
+    {
+        bool contrastOk = true;
+        std::string firstFail;
+        for (const ThemeDef &t : themeDefs()) {
+            const std::string tid = t.id;
+            const std::vector<AccentDef> accents = accentDefsForTheme(tid);
+            for (const AccentDef &a : accents) {
+                const std::string aid = a.id;
+                const Palette p = makePalette(tid, aid);
+                RGBA bg = rgb(16, 18, 28);
+                if (tid == "win98") bg = rgb(192, 192, 192);
+                else if (!p.dark) bg = rgb(246, 248, 253);
+                const float cOn = testContrast(p.onAccent, p.accent);
+                const float cText = testContrast(p.text, bg);
+                if (cOn < 3.0f || cText < 4.5f) {
+                    contrastOk = false;
+                    if (firstFail.empty()) {
+                        char buf[160];
+                        std::snprintf(buf, sizeof(buf), "%s/%s onAccent=%.2f text=%.2f", tid.c_str(), aid.c_str(), cOn,
+                                      cText);
+                        firstFail = buf;
+                    }
+                }
+            }
+        }
+        check(contrastOk, "palette.contrast_all_themes_accents");
+        if (!contrastOk) std::printf("  contrast fail: %s\n", firstFail.c_str());
+    }
+
+    // --- Image dimension guard ------------------------------------------------------------------
+    check(desknx::img::dimensionsAllowed(3840, 2160) && desknx::img::dimensionsAllowed(1280, 720) &&
+              !desknx::img::dimensionsAllowed(8192, 16) && !desknx::img::dimensionsAllowed(4096, 4096) &&
+              !desknx::img::dimensionsAllowed(0, 10),
+          "image.dimension_limits");
+
+    // --- SteamGridDB JSON parser fixtures -------------------------------------------------------
+    {
+        std::vector<desknx::steamgriddb::GameResult> games;
+        std::string err;
+        const std::string good =
+            R"({"success":true,"data":[{"id":42,"name":"Celeste \u2014 Deluxe \uD83D\uDE00"},{"id":7,"name":"Quote \"Test\""},{"id":0,"name":"bad"}]})";
+        check(desknx::steamgriddb::parseSearchResponse(good, games, err) && games.size() == 2 &&
+                  games[0].id == 42 && games[0].name.find("\xF0\x9F\x98\x80") != std::string::npos &&
+                  games[1].name == "Quote \"Test\"",
+              "sgdb.json_search_unicode_escapes");
+        check(!desknx::steamgriddb::parseSearchResponse(R"({"success":false,"data":[]})", games, err),
+              "sgdb.json_error_flag");
+        check(!desknx::steamgriddb::parseSearchResponse("{broken", games, err), "sgdb.json_corrupt");
+        check(!desknx::steamgriddb::parseSearchResponse("", games, err), "sgdb.json_empty");
+        const std::string oversized(2u * 1024u * 1024u + 16u, ' ');
+        check(!desknx::steamgriddb::parseSearchResponse(oversized, games, err), "sgdb.json_too_large");
+        std::string many = "{\"success\":true,\"data\":[";
+        for (int i = 0; i < 30; ++i) {
+            if (i) many += ',';
+            many += "{\"id\":" + std::to_string(i + 1) + ",\"name\":\"Game " + std::to_string(i + 1) + "\"}";
+        }
+        many += "]}";
+        check(desknx::steamgriddb::parseSearchResponse(many, games, err) && games.size() == 24,
+              "sgdb.json_caps_matches_24");
+        std::vector<desknx::steamgriddb::ArtworkAsset> assets;
+        const std::string assetJson =
+            R"({"success":true,"data":[{"id":9,"url":"https://cdn2.steamgriddb.com/grid/a.png","thumb":"https://cdn2.steamgriddb.com/grid/a_t.png","mime":"image/png","width":920,"height":430,"score":12},{"id":10,"url":"https://cdn2.steamgriddb.com/grid/b.jpg","mime":"image/jpeg","width":"bad"}]})";
+        check(desknx::steamgriddb::parseAssetsResponse(assetJson, assets, err) && assets.size() == 2 &&
+                  assets[0].id == 9 && assets[0].width == 920 && assets[0].height == 430 && assets[1].width == 0 &&
+                  assets[1].thumb.empty(),
+              "sgdb.json_assets_fields");
+    }
+
+    // --- Layout invariants ----------------------------------------------------------------------
+    {
+        const RectF grid = ui_layout::libGridArea();
+        const RectF c0 = ui_layout::libCardRect(grid, 0, 0.0f);
+        const RectF c1 = ui_layout::libCardRect(grid, 1, 0.0f);
+        const RectF cLast = ui_layout::libCardRect(grid, ui_layout::kLibCols * ui_layout::kLibVisibleRows - 1, 0.0f);
+        check(ui_layout::kLibCols == 4 && c0.x >= grid.x && c1.x >= c0.right() && cLast.right() <= grid.right() + 0.5f &&
+                  cLast.bottom() <= grid.bottom() + 0.5f,
+              "layout.library_grid_4col_inside");
+        const RectF drawer = ui_layout::libDetailsDrawer();
+        check(drawer.right() <= 1280.0f && drawer.bottom() <= 720.0f && drawer.x > grid.x,
+              "layout.details_drawer_inside");
+        const RectF side = ui_layout::setSidebarRect();
+        bool sideOk = true;
+        for (int i = 0; i < 5; ++i) {
+            const RectF item = ui_layout::setSidebarItemRect(i);
+            sideOk = sideOk && item.x >= side.x && item.right() <= side.right() && item.bottom() <= side.bottom();
+        }
+        check(sideOk, "layout.settings_sidebar_items_inside");
+        const RectF main = ui_layout::setMainRect();
+        check(main.right() <= 1280.0f && main.y >= ui_layout::kTopBarH && main.x >= side.right(), "layout.settings_main_inside");
+        const RectF dp = ui_layout::dockPanel();
+        bool dockOk = true;
+        for (int i = 0; i < 4; ++i) {
+            const RectF tab = ui_layout::dockTab(i);
+            dockOk = dockOk && tab.x >= dp.x && tab.right() <= dp.right() && tab.y >= dp.y && tab.bottom() <= dp.bottom();
+        }
+        check(dockOk, "layout.dock_tabs_inside");
+        const RectF prof = ui_layout::topProfileSurface();
+        const RectF profHit = ui_layout::topProfileHit();
+        check(prof.x >= profHit.x && prof.right() <= profHit.right() && prof.y >= profHit.y &&
+                  prof.bottom() <= profHit.bottom(),
+              "layout.top_profile_surface_in_hit");
+    }
+
+    // --- Host config IO + cache manager + report ------------------------------------------------
+    {
+        const std::string dir = gCfgRoot + "/selftest_io";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        HostPlatform plat(gRomfs, dir);
+        check(plat.saveConfigFile("one", false) && plat.saveConfigFile("two", true), "host.config_saves");
+        std::string mainText, bakText;
+        plat.loadConfigFile(mainText, false);
+        plat.loadConfigFile(bakText, true);
+        check(mainText == "two" && bakText == "one", "host.config_atomic_and_backup");
+
+        fs::create_directories(dir + "/cache/icons", ec);
+        fs::create_directories(dir + "/cache/wallpapers", ec);
+        fs::create_directories(dir + "/covers", ec);
+        auto writeFile = [&](const std::string &p, size_t n, char ch) {
+            std::ofstream f(p, std::ios::binary | std::ios::trunc);
+            f << std::string(n, ch);
+        };
+        writeFile(dir + "/cache/icons/a.jpg", 100, 'a');
+        writeFile(dir + "/cache/wallpapers/t.rgba", 200, 'b');
+        writeFile(dir + "/covers/_preview_1.img", 300, 'c');
+        writeFile(dir + "/covers/_preview_2.tmp", 50, 't');
+        writeFile(dir + "/covers/0100a1b2c3d4e501.img", 400, 'd');
+        const auto stats = plat.queryCacheStats();
+        uint64_t iconsBytes = 0, coversBytes = 0, previewsBytes = 0;
+        size_t coversFiles = 0;
+        for (const auto &cat : stats) {
+            if (cat.id == "icons") iconsBytes = cat.bytes;
+            if (cat.id == "covers") {
+                coversBytes = cat.bytes;
+                coversFiles = cat.files;
+            }
+            if (cat.id == "previews") previewsBytes = cat.bytes;
+        }
+        check(iconsBytes == 100 && previewsBytes == 300 && coversBytes == 400 && coversFiles == 1,
+              "cache.stats_categories");
+        check(plat.clearCache(""), "cache.clear_all");
+        check(!fs::exists(dir + "/cache/icons/a.jpg") && !fs::exists(dir + "/cache/wallpapers/t.rgba") &&
+                  !fs::exists(dir + "/covers/_preview_1.img") && fs::exists(dir + "/covers/0100a1b2c3d4e501.img"),
+              "cache.clear_keeps_custom_covers");
+        check(plat.saveDiagnosticsReport("report\n"), "host.report_write");
+        std::ifstream report(dir + "/diagnostics.txt");
+        const std::string reportText((std::istreambuf_iterator<char>(report)), std::istreambuf_iterator<char>());
+        check(reportText == "report\n", "host.report_content");
+    }
+
+    // --- Boot guard / safe mode -----------------------------------------------------------------
+    {
+        const std::string dir = gCfgRoot + "/selftest_safe";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        {
+            std::ofstream f(dir + "/config.json", std::ios::binary | std::ios::trunc);
+            f << makeCfg("sunset", "rose", "ru", 1);
+        }
+        {
+            std::ofstream f(dir + "/boot.state", std::ios::binary | std::ios::trunc);
+            f << "3";
+        }
+        HostPlatform plat(gRomfs, dir);
+        App app(plat);
+        Canvas canvas(1280, 720);
+        const bool initOk = app.init();
+        for (int i = 0; i < 120; ++i) app.frame(canvas, RawInput{}, 0.03f);
+        check(initOk && fs::exists(dir + "/config.json.crash"), "bootguard.quarantines_crash_config");
+        check(!fs::exists(dir + "/boot.state"), "bootguard.healthy_marker_cleared");
+        const std::string saved = readCfgText(dir);
+        check(saved.find("\"theme\": \"aurora\"") != std::string::npos, "bootguard.loads_safe_defaults");
+    }
+
+    check(gFailures == 0, "selftest.all");
+    std::printf("=== selftest end failures=%d ===\n", gFailures);
+}
+
+
 static void scnFirstRun() {
     Session s("first", "");
     s.app.init();
     s.settle(10, 0.03f);
-    s.shot("first_01_welcome_toast");
+    s.shot("first_01_onboarding_ru");
+    // Cycle language (ru -> en -> ru) and theme/scale controls, then start setup.
+    s.press(Btn::Right);
+    s.settle(4, 0.02f);
+    s.shot("first_01b_onboarding_en");
+    s.press(Btn::Left);
+    s.settle(4, 0.02f);
+    s.press(Btn::Down);
+    s.press(Btn::Right); // theme aurora -> sunset
+    s.settle(4, 0.02f);
+    s.press(Btn::Left); // back to aurora
+    s.settle(4, 0.02f);
+    s.press(Btn::Down);
+    s.press(Btn::Right); // UI scale large
+    s.settle(4, 0.02f);
+    s.press(Btn::Left); // back to standard
+    s.settle(4, 0.02f);
+    s.press(Btn::Down);
+    s.settle(4, 0.02f);
+    s.shot("first_01c_onboarding_start_focus");
+    s.press(Btn::Confirm); // Get started
     s.settle(130, 0.03f);
     s.shot("first_02_desktop");
     // Tap the focused card (first auto-placed game) to launch it.
@@ -178,6 +451,23 @@ static void scnFirstRun() {
     for (int i = 0; i < 12; ++i) s.frame({}, 0.02f);
     s.shot("first_04_after_launch");
     logLaunches(s, "first");
+    check(!s.plat.launchLog.empty() && s.plat.launchLog.front().find("game:") != std::string::npos,
+          "first.run_autoplaced_game_launches");
+    check(s.plat.launchLog.size() >= 1, "first.launch_logged");
+    // Verify first-run home screen has no auto-added dashboard widgets, only games/homebrew.
+    {
+        Config fc;
+        std::string ferr;
+        const bool parsed = parseConfig(readCfgText(s.cfgDir), fc, ferr);
+        bool hasWidget = false;
+        if (parsed && !fc.desktops.empty()) {
+            for (const Card &card : fc.desktops[0].cards)
+                if (card.snapshotType == ObjType::Widget || startsWith(card.itemId, "widget:")) hasWidget = true;
+        }
+        check(parsed && fc.version == 2 && !fc.firstRun && fc.theme == "aurora" && fc.language == "ru" &&
+                  fc.uiScale == 0 && !hasWidget && !fc.desktops.empty() && !fc.desktops[0].cards.empty(),
+              "first.onboarding_then_game_first_desktop");
+    }
 }
 
 static void scnRichRu() {
@@ -272,8 +562,9 @@ static void scnEditMove() {
     s.press(Btn::Edit);
     s.settle(10, 0.03f);
     s.shot("edit_06_after_exit");
-    std::printf("[edit_move] saved config after move exists=%d\n",
-                static_cast<int>(fs::exists(s.cfgDir + "/config.json")));
+    const bool editSaved = fs::exists(s.cfgDir + "/config.json");
+    std::printf("[edit_move] saved config after move exists=%d\n", static_cast<int>(editSaved));
+    check(editSaved, "edit_move.config_saved");
 }
 
 static void scnLaunch() {
@@ -288,6 +579,9 @@ static void scnLaunch() {
         logLaunches(s, "launch_game-before");
         for (int i = 0; i < 10; ++i) s.frame({}, 0.02f);
         logLaunches(s, "launch_game-after");
+        check(!s.plat.launchLog.empty() &&
+                  s.plat.launchLog.back().find("game:0100a1b2c3d4e501") != std::string::npos,
+              "launch.game_logged");
     }
     {
         Session s("launch_hb", kRichRu);
@@ -299,6 +593,9 @@ static void scnLaunch() {
         s.shot("launch_02_homebrew_overlay");
         for (int i = 0; i < 10; ++i) s.frame({}, 0.02f);
         logLaunches(s, "launch_hb-after");
+        const bool hbLaunched = !s.plat.launchLog.empty() &&
+                                s.plat.launchLog.back().find("launchHomebrew sdmc:/switch/daybreak.nro") != std::string::npos;
+        check(hbLaunched && s.app.quitRequested(), "launch.homebrew_chains_and_quits");
         std::printf("[launch_hb] quitRequested=%d\n", static_cast<int>(s.app.quitRequested()));
     }
 }
@@ -307,85 +604,119 @@ static void scnLibrary() {
     Session s("library", kRichRu);
     s.boot();
     s.tap(576.0f, 659.0f);
+    s.settle(16, 0.02f);
     s.shot("lib_01_all");
 
     s.press(Btn::Up);
+    s.settle(4, 0.02f);
     s.shot("lib_02_toolbar_focus");
+    s.press(Btn::Down);
+    s.settle(4, 0.02f);
 
-    s.tap(542.0f, 119.0f); // Homebrew chip
+    // Filters via controller L/R (grid focus, filter cycles all -> game -> homebrew -> widget -> ...).
+    s.press(Btn::Next);
+    s.press(Btn::Next);
+    s.settle(5, 0.03f);
     s.shot("lib_03_filter_homebrew");
-
-    s.tap(637.0f, 119.0f); // Widgets chip
+    s.press(Btn::Next);
+    s.settle(5, 0.03f);
     s.shot("lib_04_filter_widgets");
-
-    s.tap(461.0f, 119.0f); // Games chip
+    s.press(Btn::Prev);
+    s.press(Btn::Prev);
     s.settle(5, 0.03f);
     s.shot("lib_05_filter_games");
-    // Tap 5th game (row1 col1) = "Lost Quest" (unavailable, placeholder from config).
-    s.tap(430.0f, 382.0f);
+
+    // Touch: select 5th game (Lost Quest, row 1 col 0, unavailable), open details drawer.
+    s.tap(184.0f, 367.0f);
+    s.settle(4, 0.02f);
     s.shot("lib_06_unavailable_selected");
-    // Tap Launch action -> error overlay.
-    s.tap(918.0f, 525.0f);
+    s.tap(1219.0f, 99.0f); // details drawer toggle
+    s.settle(5, 0.02f);
+    s.shot("lib_06b_details_drawer");
+    // Launch action inside drawer -> error overlay.
+    s.tap(966.0f, 522.0f);
+    s.settle(4, 0.02f);
     s.shot("lib_07_error_launch_unavailable");
     s.press(Btn::Back);
-    // Tap Details action (row1 col1 = x 1017..1199, y 554..596).
-    s.tap(1108.0f, 575.0f);
+    s.settle(4, 0.02f);
+    // Details action inside drawer.
+    s.tap(1141.0f, 568.0f);
+    s.settle(4, 0.02f);
     s.shot("lib_08_details_unavailable");
     s.press(Btn::Back);
+    s.settle(4, 0.02f);
+    // Close the drawer.
+    s.tap(1219.0f, 99.0f);
+    s.settle(4, 0.02f);
 
-    // Widget selection & widget details overlay.
-    s.tap(637.0f, 119.0f);
-    s.tap(678.0f, 382.0f); // 6th widget = Часы (row1 col2)
+    // Widgets filter + widget details.
+    s.press(Btn::Next); // game -> homebrew
+    s.press(Btn::Next); // homebrew -> widget
+    s.settle(5, 0.03f);
+    s.tap(488.0f, 367.0f); // 6th widget = Clock (row 1 col 1)
+    s.settle(4, 0.02f);
     s.shot("lib_09_widget_clock_selected");
-    s.tap(918.0f, 575.0f); // widget Details (row1 col0)
+    s.tap(1219.0f, 99.0f);
+    s.settle(4, 0.02f);
+    s.tap(966.0f, 568.0f); // widget details action (row 2 col 0)
+    s.settle(4, 0.02f);
     s.shot("lib_10_details_widget");
     s.press(Btn::Back);
+    s.settle(4, 0.02f);
+    s.tap(1219.0f, 99.0f); // close drawer
+    s.settle(4, 0.02f);
+
+    // Back to All filter via controller (widget -> favorites -> recent -> all with Prev).
+    s.press(Btn::Prev);
+    s.press(Btn::Prev);
+    s.press(Btn::Prev);
+    s.settle(4, 0.02f);
 
     // Search: RU query "часы".
-    s.tap(397.0f, 119.0f); // All filter
     s.plat.queueKeyboard("часы");
-    s.tap(215.0f, 119.0f);
+    s.tap(150.0f, 99.0f);
     s.settle(5, 0.03f);
     s.shot("lib_11_search_clock_ru");
     // Search: EN query "homebrew" (should match all homebrew, including missing).
     s.plat.queueKeyboard("homebrew");
-    s.tap(215.0f, 119.0f);
+    s.tap(150.0f, 99.0f);
     s.settle(5, 0.03f);
     s.shot("lib_12_search_homebrew_en");
     // Search: no results.
     s.plat.queueKeyboard("нечто-несуществующее");
-    s.tap(215.0f, 119.0f);
+    s.tap(150.0f, 99.0f);
     s.settle(5, 0.03f);
     s.shot("lib_13_search_empty");
     // Trigger rescan while search is empty.
-    s.tap(1180.0f, 119.0f);
+    s.tap(1124.0f, 99.0f);
     s.frame({}, 0.03f);
     s.shot("lib_14_search_empty_scanning");
-    // Wait for scan to finish, then reset via empty-state button (430, 496).
+    // Wait for scan to finish, then reset via empty-state button (grid center).
     s.settle(80, 0.03f);
-    s.tap(430.0f, 496.0f);
+    s.tap(640.0f, 481.0f);
     s.settle(5, 0.03f);
     s.shot("lib_15_after_reset");
 
     // Manual rescan visual (toast + progress bar + Scanning).
-    s.tap(1180.0f, 119.0f);
+    s.tap(1124.0f, 99.0f);
     s.frame({}, 0.03f);
     s.shot("lib_16_rescanning");
     s.settle(80, 0.03f);
     s.shot("lib_17_rescan_done_toast");
 
     // Sort cycles: name -> recent -> size -> name.
-    s.tap(999.0f, 119.0f);
+    s.tap(984.0f, 99.0f);
     s.settle(5, 0.03f);
     s.shot("lib_18_sort_recent");
-    s.tap(999.0f, 119.0f);
+    s.tap(984.0f, 99.0f);
     s.settle(5, 0.03f);
     s.shot("lib_19_sort_size");
-    s.tap(999.0f, 119.0f);
+    s.tap(984.0f, 99.0f);
     s.settle(5, 0.03f);
 
     // Keyboard navigation in grid + scrolling to the bottom.
-    s.tap(182.0f, 224.0f); // select first item (focus grid)
+    s.tap(184.0f, 206.0f); // select first item (focus grid)
+    s.settle(4, 0.02f);
     s.press(Btn::Down);
     s.shot("lib_20_grid_moved_down");
     for (int i = 0; i < 4; ++i) s.press(Btn::Down);
@@ -405,6 +736,10 @@ static void scnLibrary() {
     s.press(Btn::Back);
     s.press(Btn::Back);
     logLaunches(s, "library");
+
+    std::string saved = readCfgText(s.cfgDir);
+    check(saved.find("\"filter\": \"all\"") != std::string::npos, "library.filter_reset_all");
+    check(saved.find("\"sort\": \"name\"") != std::string::npos, "library.sort_cycled_back");
 }
 
 static void scnSettings() {
@@ -413,45 +748,45 @@ static void scnSettings() {
     s.tap(926.0f, 38.0f); // top-bar settings gear
     s.shot("set_01_appearance");
 
-    s.tap(212.0f, 259.0f); // Desktops section
+    s.tap(164.0f, 227.0f); // Desktops section
     s.shot("set_02_desktops");
-    s.tap(212.0f, 337.0f); // System section
+    s.tap(164.0f, 293.0f); // System section
     s.shot("set_03_system");
-    s.tap(212.0f, 415.0f); // Controls section
+    s.tap(164.0f, 359.0f); // Controls section
     s.shot("set_04_controls");
-    s.tap(212.0f, 493.0f); // About section
+    s.tap(164.0f, 425.0f); // About section
     s.shot("set_05_about");
 
     // Back to appearance, change theme/accent/wallpaper.
-    s.tap(212.0f, 181.0f);
-    s.tap(1155.0f, 219.0f); // theme +1 -> sunset
+    s.tap(164.0f, 161.0f);
+    s.tap(1184.0f, 178.0f); // theme +1 -> sunset
     s.settle(8, 0.03f);
     s.shot("set_06_theme_sunset");
-    s.tap(1155.0f, 271.0f); // accent +1 -> mint
+    s.tap(1184.0f, 223.0f); // accent +1 -> mint
     s.settle(8, 0.03f);
     s.shot("set_07_accent_mint");
-    s.tap(1155.0f, 323.0f); // wallpaper +1 -> dusk
+    s.tap(1184.0f, 268.0f); // wallpaper +1 -> dusk
     s.settle(30, 0.03f);
     s.shot("set_08_wallpaper_dusk");
 
     // Switch language to English.
-    s.tap(1155.0f, 427.0f);
+    s.tap(1184.0f, 358.0f);
     s.settle(8, 0.03f);
     s.shot("set_09_english_toast");
     s.settle(100, 0.03f);
     s.shot("set_10_english_appearance");
-    s.tap(212.0f, 415.0f);
+    s.tap(164.0f, 359.0f);
     s.shot("set_11_english_controls");
-    s.tap(212.0f, 493.0f);
+    s.tap(164.0f, 425.0f);
     s.shot("set_12_english_about");
-    s.tap(212.0f, 259.0f);
+    s.tap(164.0f, 227.0f);
     s.shot("set_13_english_desktops");
-    s.tap(212.0f, 337.0f);
+    s.tap(164.0f, 293.0f);
     s.shot("set_14_english_system");
 
     // Back to appearance, switch theme to mint.
-    s.tap(212.0f, 181.0f);
-    s.tap(1155.0f, 219.0f); // sunset -> mint
+    s.tap(164.0f, 161.0f);
+    s.tap(1184.0f, 178.0f); // sunset -> mint
     s.settle(8, 0.03f);
     s.shot("set_15_english_theme_mint");
 
@@ -471,15 +806,20 @@ static void scnSettings() {
                 static_cast<int>(cfg.find("\"sunset\"") != std::string::npos),
                 static_cast<int>(cfg.find("\"language\": \"en\"") != std::string::npos),
                 static_cast<int>(cfg.find("\"mint\"") != std::string::npos));
-    std::printf("[settings] bak exists=%d\n", static_cast<int>(fs::exists(s.cfgDir + "/config.json.bak")));
+    check(cfg.find("\"theme\": \"mint\"") != std::string::npos && cfg.find("\"language\": \"en\"") != std::string::npos,
+          "settings.theme_and_language_saved");
+    check(cfg.find("\"accent\": \"mint\"") != std::string::npos, "settings.accent_saved");
+    const bool bakExists = fs::exists(s.cfgDir + "/config.json.bak");
+    std::printf("[settings] bak exists=%d\n", static_cast<int>(bakExists));
+    check(bakExists, "settings.backup_rotated");
 }
 
 static void scnConfirmReset() {
     Session s("confirm_reset", kRichRu);
     s.boot();
     s.tap(926.0f, 38.0f); // top-bar settings gear
-    s.tap(212.0f, 493.0f); // About
-    s.tap(1105.0f, 375.0f); // row 3 "Сбросить"
+    s.tap(164.0f, 425.0f); // About
+    s.tap(1156.0f, 313.0f); // row 3 "Сбросить"
     s.shot("confirm_01_reset_appearance");
     s.press(Btn::Left);
     s.shot("confirm_02_reset_focus_ok");
@@ -551,6 +891,9 @@ static void scnDesktopManager() {
     std::printf("[dm] saved desktops=%d renamed=%d oldNameGone=%d\n", wallpaperCount,
                 static_cast<int>(cfg.find("Игровой") != std::string::npos),
                 static_cast<int>(cfg.find("Мой стол") == std::string::npos));
+    check(wallpaperCount >= 5 && cfg.find("Игровой") != std::string::npos &&
+              cfg.find("Мой стол") == std::string::npos,
+          "dm.desktop_saved_renamed_deleted");
     logLaunches(s, "dm");
 }
 
@@ -576,7 +919,7 @@ static void scnThemes() {
         s.tap(576.0f, 659.0f);
         s.shot("theme_06_sunset_amber_library");
         s.tap(926.0f, 38.0f); // top-bar settings gear
-        s.tap(212.0f, 415.0f);
+        s.tap(164.0f, 359.0f);
         s.shot("theme_07_sunset_controls");
     }
     {
@@ -627,6 +970,15 @@ static void scnProfiles() {
         for (int i = 0; i < 14; ++i) s.frame({}, 0.02f);
         s.shot("profile_05_after_launch");
         logLaunches(s, "profiles");
+        bool hasGallery = false, hasPads = false, profileLaunch = false;
+        for (const auto &entry : s.plat.launchLog) {
+            if (entry.find("openGallery") != std::string::npos) hasGallery = true;
+            if (entry.find("openControllersMenu") != std::string::npos) hasPads = true;
+            if (entry.find("launchGameAs game:0100a1b2c3d4e501") != std::string::npos &&
+                entry.find("00000000000000020000000000000002") != std::string::npos)
+                profileLaunch = true;
+        }
+        check(hasGallery && hasPads && profileLaunch, "profiles.applets_and_selected_profile_launch");
     }
     {
         Session s("profiles_override", makeCfg("aurora", "auto", "ru", 0));
@@ -713,11 +1065,13 @@ static void scnToolsSpec() {
             std::ifstream f(s.cfgDir + "/config.json", std::ios::binary);
             cfg.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         }
+        const bool toolsReduce = cfg.find("\"reduceMotion\": true") != std::string::npos;
+        const bool toolsFav = cfg.find("\"filter\": \"favorites\"") != std::string::npos;
+        const bool toolsNoRecent = cfg.find("\"filter\": \"recent\"") == std::string::npos;
         std::printf("[toolspec] reduceMotion=%d tools_ok=%d recent_ok=%d fav_ok=%d\n",
-                    static_cast<int>(cfg.find("\"reduceMotion\": true") != std::string::npos),
-                    static_cast<int>(cfg.find("\"filter\": \"favorites\"") != std::string::npos),
-                    static_cast<int>(cfg.find("\"filter\": \"recent\"") == std::string::npos),
-                    static_cast<int>(cfg.find("\"filter\": \"favorites\"") != std::string::npos));
+                    static_cast<int>(toolsReduce), static_cast<int>(toolsFav), static_cast<int>(toolsNoRecent),
+                    static_cast<int>(toolsFav));
+        check(toolsReduce && toolsFav && toolsNoRecent, "toolspec.quick_settings_and_filters");
     }
     {
         Session s("spec_settings", makeCfg("aurora", "auto", "ru", 0));
@@ -725,10 +1079,10 @@ static void scnToolsSpec() {
         s.tap(926.0f, 38.0f); // top-bar settings gear
         s.settle(16, 0.02f);
         s.shot("spec_12_settings_appearance");
-        s.tap(212.0f, 259.0f); // Workspace
+        s.tap(164.0f, 227.0f); // Workspace
         s.settle(14, 0.02f);
         s.shot("spec_13_settings_workspace");
-        s.tap(212.0f, 337.0f); // System
+        s.tap(164.0f, 293.0f); // System
         s.settle(14, 0.02f);
         s.shot("spec_14_settings_system");
         for (int i = 0; i < 8; ++i) {
@@ -785,6 +1139,7 @@ static void scnTouchSpec() {
         // Check the dragged Zelda card is now at col 4 while staying movable.
         const bool moved = saved.find("\"col\": 4") != std::string::npos || saved.find("\"col\":4") != std::string::npos;
         std::printf("[touchspec] desktop_drag_moved=%d\n", static_cast<int>(moved));
+        check(moved, "touchspec.edit_mode_touch_drag");
     }
     {
         Session s("touch_swipe", kRichRu);
@@ -957,7 +1312,9 @@ static void scnDndSpec() {
         s.settle(16, 0.02f);
         s.shot("dnd_01_longpress_dropped");
         const std::string saved = readCfg(s.cfgDir);
-        std::printf("[dnd] longpress_moved=%d\n", static_cast<int>(saved.find("\"col\": 4") != std::string::npos));
+        const bool dndLong = saved.find("\"col\": 4") != std::string::npos;
+        std::printf("[dnd] longpress_moved=%d\n", static_cast<int>(dndLong));
+        check(dndLong, "dnd.longpress_touch_move");
     }
     {
         // 2. Touch drag to right edge switches desktop; drop lands on Desk B.
@@ -992,10 +1349,11 @@ static void scnDndSpec() {
         const size_t db = saved.find("\"name\": \"Desk B\"");
         const size_t zpos = saved.find("game:0100a1b2c3d4e501");
         const size_t z2 = zpos == std::string::npos ? std::string::npos : saved.find("game:0100a1b2c3d4e501", zpos + 1);
-        std::printf("[dnd] edge_active=%d zelda_in_deskB=%d\n",
-                    static_cast<int>(saved.find("\"activeDesktop\": 1") != std::string::npos),
-                    static_cast<int>(da != std::string::npos && db != std::string::npos && da < db && zpos != std::string::npos &&
-                                     zpos > da && zpos < db && z2 == std::string::npos));
+        const bool dndEdgeActive = saved.find("\"activeDesktop\": 1") != std::string::npos;
+        const bool dndEdgeMoved = da != std::string::npos && db != std::string::npos && da < db &&
+                                  zpos != std::string::npos && zpos > da && zpos < db && z2 == std::string::npos;
+        std::printf("[dnd] edge_active=%d zelda_in_deskB=%d\n", static_cast<int>(dndEdgeActive), static_cast<int>(dndEdgeMoved));
+        check(dndEdgeActive && dndEdgeMoved, "dnd.edge_cross_desktop_touch");
     }
     {
         // 3. Controller: pick with A, R switches desktop while holding, A drops there.
@@ -1010,8 +1368,9 @@ static void scnDndSpec() {
         s.settle(10, 0.02f);
         const std::string saved = readCfg(s.cfgDir);
         const size_t zpos = saved.find("game:0100a1b2c3d4e501");
-        std::printf("[dnd] controller_cross_desktop=%d\n",
-                    static_cast<int>(saved.find("\"activeDesktop\": 1") != std::string::npos && zpos != std::string::npos));
+        const bool dndController = saved.find("\"activeDesktop\": 1") != std::string::npos && zpos != std::string::npos;
+        std::printf("[dnd] controller_cross_desktop=%d\n", static_cast<int>(dndController));
+        check(dndController, "dnd.controller_cross_desktop");
     }
     {
         // 4. Mid-transition screenshot of desktop sliding.
@@ -1067,9 +1426,10 @@ static void scnWallpapers() {
         s.settle(24, 0.02f);
         s.shot("wp_04_desktop_album_wallpaper");
         const std::string cfg = readCfgText(s.cfgDir);
-        std::printf("[wallpapers] saved_album=%d has_shot04png=%d\n",
-                    static_cast<int>(cfg.find("\"wallpaper\": \"album:") != std::string::npos),
-                    static_cast<int>(cfg.find("shot_04.png") != std::string::npos));
+        const bool savedAlbum = cfg.find("\"wallpaper\": \"album:") != std::string::npos;
+        const bool hasPng = cfg.find("shot_04.png") != std::string::npos;
+        std::printf("[wallpapers] saved_album=%d has_shot04png=%d\n", static_cast<int>(savedAlbum), static_cast<int>(hasPng));
+        check(savedAlbum && hasPng, "wallpapers.album_wallpaper_saved");
     }
     {
         // Persisted album wallpaper reloads on the next launch and survives sanitize/save.
@@ -1086,7 +1446,9 @@ static void scnWallpapers() {
         s.boot();
         s.shot("wp_05_reloaded_album_wallpaper");
         const std::string saved = readCfgText(s.cfgDir);
-        std::printf("[wallpapers] reload_saved=%d\n", static_cast<int>(saved.find("album:") != std::string::npos));
+        const bool reloadSaved = saved.find("album:") != std::string::npos;
+        std::printf("[wallpapers] reload_saved=%d\n", static_cast<int>(reloadSaved));
+        check(reloadSaved, "wallpapers.album_wallpaper_reloads");
     }
     {
         // Empty gallery message.
@@ -1107,14 +1469,16 @@ static void scnWallpapers() {
         s.boot();
         s.tap(926.0f, 38.0f);
         s.settle(14, 0.02f);
-        s.tap(1120.0f, 375.0f);
+        s.tap(1150.0f, 313.0f);
         s.settle(16, 0.02f);
         s.shot("wp_07_touch_picker_open");
         s.tap(504.0f, 260.0f);
         s.settle(20, 0.02f);
         s.shot("wp_08_touch_picked");
         const std::string cfg = readCfgText(s.cfgDir);
-        std::printf("[wallpapers] touch_dusk=%d\n", static_cast<int>(cfg.find("\"wallpaper\": \"dusk\"") != std::string::npos));
+        const bool touchDusk = cfg.find("\"wallpaper\": \"dusk\"") != std::string::npos;
+        std::printf("[wallpapers] touch_dusk=%d\n", static_cast<int>(touchDusk));
+        check(touchDusk, "wallpapers.touch_pick_builtin");
     }
     {
         // Win98 theme: accent row only shows solid classic colours (Classic -> Teal), no gradients.
@@ -1122,11 +1486,13 @@ static void scnWallpapers() {
         s.boot();
         s.tap(926.0f, 38.0f);
         s.settle(14, 0.02f);
-        s.tap(1155.0f, 271.0f); // accent Classic -> Teal
+        s.tap(1184.0f, 223.0f); // accent Classic -> Teal
         s.settle(10, 0.02f);
         s.shot("wp_09_win98_accent_teal");
         const std::string cfg = readCfgText(s.cfgDir);
-        std::printf("[wallpapers] win98_teal=%d\n", static_cast<int>(cfg.find("\"accent\": \"teal\"") != std::string::npos));
+        const bool win98Teal = cfg.find("\"accent\": \"teal\"") != std::string::npos;
+        std::printf("[wallpapers] win98_teal=%d\n", static_cast<int>(win98Teal));
+        check(win98Teal, "wallpapers.win98_solid_accent");
     }
 }
 
@@ -1147,8 +1513,9 @@ static void scnFontSpec() {
         s.settle(16, 0.02f);
         s.shot("font_02_custom_selected");
         const std::string cfg = readCfgText(s.cfgDir);
-        std::printf("[fontspec] saved_custom=%d\n",
-                    static_cast<int>(cfg.find("\"font\": \"DemoFont.ttf\"") != std::string::npos));
+        const bool fontSaved = cfg.find("\"font\": \"DemoFont.ttf\"") != std::string::npos;
+        std::printf("[fontspec] saved_custom=%d\n", static_cast<int>(fontSaved));
+        check(fontSaved, "fontspec.custom_font_saved");
         s.press(Btn::Back);
         s.settle(20, 0.02f);
         s.shot("font_03_desktop_custom");
@@ -1168,8 +1535,9 @@ static void scnFontSpec() {
         }
         s.boot();
         const std::string saved = readCfgText(s.cfgDir);
-        std::printf("[fontspec] reload_keep=%d\n",
-                    static_cast<int>(saved.find("\"font\": \"Keep.ttf\"") != std::string::npos));
+        const bool fontKeep = saved.find("\"font\": \"Keep.ttf\"") != std::string::npos;
+        std::printf("[fontspec] reload_keep=%d\n", static_cast<int>(fontKeep));
+        check(fontKeep, "fontspec.custom_font_persists");
     }
 }
 
@@ -1234,9 +1602,10 @@ static void scnCorruptConfig() {
         s.shot("corrupt_01_restored_from_backup_toast");
         s.settle(110, 0.03f);
         s.shot("corrupt_02_restored_desktop");
-        std::printf("[corrupt] .corrupt exists=%d, .bak exists=%d\n",
-                    static_cast<int>(fs::exists(s.cfgDir + "/config.json.corrupt")),
-                    static_cast<int>(fs::exists(s.cfgDir + "/config.json.bak")));
+        const bool corruptQ = fs::exists(s.cfgDir + "/config.json.corrupt");
+        const bool bakK = fs::exists(s.cfgDir + "/config.json.bak");
+        std::printf("[corrupt] .corrupt exists=%d, .bak exists=%d\n", static_cast<int>(corruptQ), static_cast<int>(bakK));
+        check(corruptQ && bakK, "corrupt.quarantine_and_backup_restore");
     }
     {
         // Corrupt main, no backup -> defaults + welcome toast + quarantined main.
@@ -1248,8 +1617,9 @@ static void scnCorruptConfig() {
         s.app.init();
         s.settle(12, 0.03f);
         s.shot("corrupt_03_no_backup_defaults");
-        std::printf("[corrupt_only] .corrupt exists=%d\n",
-                    static_cast<int>(fs::exists(s.cfgDir + "/config.json.corrupt")));
+        const bool corruptOnly = fs::exists(s.cfgDir + "/config.json.corrupt");
+        std::printf("[corrupt_only] .corrupt exists=%d\n", static_cast<int>(corruptOnly));
+        check(corruptOnly, "corrupt.no_backup_defaults_quarantine");
     }
 }
 
@@ -1274,6 +1644,7 @@ int main(int argc, char **argv) {
         return false;
     };
 
+    if (want("selftest")) scnSelfTest();
     if (want("first")) scnFirstRun();
     if (want("rich")) scnRichRu();
     if (want("edit")) scnEditMove();
@@ -1293,6 +1664,6 @@ int main(int argc, char **argv) {
     if (want("honest")) scnHonestUnknown();
     if (want("corrupt")) scnCorruptConfig();
 
-    std::printf("done\n");
-    return 0;
+    std::printf("done failures=%d\n", gFailures);
+    return gFailures == 0 ? 0 : 1;
 }

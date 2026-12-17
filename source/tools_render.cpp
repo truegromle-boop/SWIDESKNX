@@ -1,6 +1,7 @@
 #include "app.h"
 #include "icons.h"
 #include "ui_draw.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,23 +50,99 @@ float stateChip(Canvas &c, TextRenderer &text, const Palette &pal, float right, 
 // Tool menu
 // ---------------------------------------------------------------------------
 
+void App::drawOnboardingOverlay(Canvas &c) {
+    modalScrim(c, pal_);
+    addHit("onboarding:panel", 0.0f, 0.0f, kW, kH);
+    const float pw = 760.0f, ph = 374.0f;
+    const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
+    drawGlass(c, px, py, pw, ph, 26.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 32.0f);
+    addHit("swallow", px, py, pw, ph);
+
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
+    TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
+    textVL(c, headX, py + 16.0f, 32.0f, ts, tr("Добро пожаловать в DeskNX", "Welcome to DeskNX"));
+    TextStyle sub{FontWeight::Regular, 12.8f, pal_.textDim};
+    textVL(c, headX, py + 48.0f, 20.0f, sub,
+           tr("Выберите основу — всё можно изменить позже в Настройках.",
+              "Pick a starting point — everything can be changed later in Settings."));
+    c.fillRect(px + 26.0f, py + 80.0f, pw - 52.0f, 1.0f, alphaOf(pal_.text, 24));
+
+    const float rowX = px + 28.0f, rowW = pw - 56.0f, rowH = 54.0f, gap = 10.0f;
+    float ry = py + 94.0f;
+    const char *rowActions[3] = {"onboarding:lang", "onboarding:theme", "onboarding:scale"};
+    for (int i = 0; i < 3; ++i) {
+        const bool focused = (onboardingFocus_ == i);
+        if (focused) {
+            c.fillRoundRect(rowX, ry, rowW, rowH, 14.0f, alphaOf(pal_.accent, 28));
+            c.strokeRoundRect(rowX + 0.5f, ry + 0.5f, rowW - 1.0f, rowH - 1.0f, 13.5f, 1.8f, alphaOf(pal_.accent, 210));
+        } else {
+            c.fillRoundRect(rowX, ry, rowW, rowH, 14.0f, alphaOf(pal_.text, pal_.dark ? 14 : 16));
+            c.strokeRoundRect(rowX + 0.5f, ry + 0.5f, rowW - 1.0f, rowH - 1.0f, 13.5f, 1.0f, alphaOf(pal_.text, 34));
+        }
+        std::string label, value;
+        if (i == 0) {
+            label = tr("Язык интерфейса", "Interface language");
+            value = config_.language == "ru" ? "Русский" : "English";
+        } else if (i == 1) {
+            label = tr("Тема", "Theme");
+            value = themeName(config_.theme);
+        } else {
+            label = tr("Масштаб UI", "UI scale");
+            value = config_.uiScale == 1 ? tr("Крупный", "Large") : tr("Обычный", "Standard");
+        }
+        TextStyle ls{FontWeight::SemiBold, 15.0f, pal_.text};
+        textVL(c, rowX + 20.0f, ry, rowH, ls, label);
+        const float valCenter = rowX + rowW - 150.0f;
+        TextStyle vs{FontWeight::Medium, 14.5f, pal_.text};
+        textVC(c, valCenter, ry, rowH, vs, text_.ellipsize(184.0f, vs, value));
+        drawIcon(c, Icon::ChevronLeft, valCenter - 114.0f, ry + rowH * 0.5f, 12.0f, pal_.textDim);
+        drawIcon(c, Icon::ChevronRight, valCenter + 114.0f, ry + rowH * 0.5f, 12.0f, pal_.textDim);
+        if (i == 1) {
+            // Small accent disc hints at the theme colour.
+            c.fillCircle(rowX + rowW - 304.0f, ry + rowH * 0.5f, 8.0f, pal_.accent);
+            c.strokeCircle(rowX + rowW - 304.0f, ry + rowH * 0.5f, 8.0f, 1.0f, alphaOf(pal_.text, 90));
+        }
+        addHit(rowActions[i], rowX, ry, rowW, rowH);
+        ry += rowH + gap;
+    }
+
+    // Start button + concise controller hint.
+    const float by = py + ph - 64.0f, bh = 44.8f, bw = 216.0f, bx = px + pw - 28.0f - bw;
+    const bool startFocused = (onboardingFocus_ == 3);
+    if (startFocused) {
+        ui::roundVGrad(c, bx, by, bw, bh, 22.0f, pal_.accent, pal_.accent2);
+        if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::PSP)
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 82));
+    } else {
+        c.fillRoundRect(bx, by, bw, bh, 22.0f, alphaOf(pal_.text, pal_.dark ? 16 : 18));
+        c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 21.5f, 1.0f, alphaOf(pal_.text, 48));
+    }
+    TextStyle bts{FontWeight::SemiBold, 15.0f, startFocused ? pal_.onAccent : pal_.text};
+    textVC(c, bx + bw * 0.5f, by, bh, bts, tr("Начать", "Get started"));
+    addHit("onboarding:start", bx, by, bw, bh);
+    TextStyle hint{FontWeight::Regular, 12.0f, pal_.textFaint};
+    textVL(c, px + 30.0f, by, bh, hint,
+           text_.ellipsize(bx - (px + 42.0f), hint, tr("A — выбрать · ←→ — изменить · B — начать", "A select · ←→ change · B start")));
+}
+
 void App::drawToolsOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("tools:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 1136.0f, ph = 440.0f;
+    const float pw = 1100.0f, ph = 256.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
-    drawGlass(c, px, py, pw, ph, 28.0f, true, true);
-    drawTrafficLights(c, px + 36.0f, py + 35.0f);
+    drawGlass(c, px, py, pw, ph, 26.0f, true, true);
+    drawTrafficLights(c, px + 34.0f, py + 30.0f);
     addHit("tools:panel", px, py, pw, ph);
 
-    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 98.0f : 32.0f);
-    TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Инструменты", "Tools"));
-    TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
-    textVL(c, headX, py + 52.0f, 22.0f, sub,
-           tr("Только самое важное: питание, компоновка, виджеты, быстрые настройки и диагностика.",
-              "Only the essentials: power, arrange, widgets, quick settings and diagnostics."));
-    c.fillRect(px + 28.0f, py + 84.0f, pw - 56.0f, 1.0f, pal_.stroke);
+    const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
+    TextStyle ts{FontWeight::SemiBold, 21.0f, pal_.text};
+    textVL(c, headX, py + 12.0f, 30.0f, ts, tr("Инструменты", "Tools"));
+    TextStyle sub{FontWeight::Regular, 12.4f, pal_.textDim};
+    textVL(c, headX, py + 40.0f, 20.0f, sub,
+           tr("Питание, компоновка, виджеты, быстрые настройки и диагностика.",
+              "Power, arrange, widgets, quick settings and diagnostics."));
+    c.fillRect(px + 26.0f, py + 66.0f, pw - 52.0f, 1.0f, alphaOf(pal_.text, 24));
 
     struct ToolDef {
         Icon icon;
@@ -76,68 +153,52 @@ void App::drawToolsOverlay(Canvas &c) {
     };
     static const ToolDef defs[5] = {
         {Icon::Warning, "Питание", "Power",
-         "Перезагрузка, выключение и выход из DeskNX.",
-         "Reboot, shut down or exit DeskNX."},
+         "Перезагрузка, выключение и выход из DeskNX.", "Reboot, shut down or exit DeskNX."},
         {Icon::Move, "Компоновка", "Arrange",
-         "Переместить карточки и изменить их размер.",
-         "Move cards and change their size."},
+         "Переместить карточки и изменить их размер.", "Move cards and change their size."},
         {Icon::Sparkles, "Добавить виджеты", "Add Widgets",
-         "Разместить часы, батарею и другие виджеты на столе.",
-         "Place clock, battery and other widgets on the desktop."},
+         "Разместить часы, батарею и другие виджеты.", "Place clock, battery and other widgets."},
         {Icon::Edit, "Быстрые настройки", "Quick Settings",
-         "Тема, анимации, Reduced Motion и обои без лишних переходов.",
-         "Theme, animations, Reduced Motion and wallpaper without leaving."},
-        {Icon::Info, "Диагностика", "Runtime Diagnostics",
-         "FPS, память, сеть, сканирование и состояние компонентов.",
-         "FPS, memory, network, scan and component status."},
+         "Тема, анимации, Reduced Motion и обои.", "Theme, animations, Reduced Motion and wallpaper."},
+        {Icon::Info, "Диагностика", "Diagnostics",
+         "Кадры, память, сеть, кэш и состояние компонентов.", "Frames, memory, network, cache and components."},
     };
 
-    const float contentY = py + 98.0f;
-    const float gap = 16.0f;
-    const float gridH = ph - 98.0f - 58.0f;
-    const float cw = (pw - 64.0f - gap * 4.0f) / 5.0f;
-    const float ch = gridH;
+    const float contentY = py + 78.0f;
+    const float gap = 12.0f;
+    const float cw = (pw - 48.0f - gap * 4.0f) / 5.0f;
+    const float ch = 128.0f;
     const float fp = focusPhase();
     for (int i = 0; i < 5; ++i) {
-        const float cx = px + 32.0f + static_cast<float>(i) * (cw + gap);
+        const float cx = px + 24.0f + static_cast<float>(i) * (cw + gap);
         const float cy = contentY;
         const bool focused = (i == toolsFocus_);
-        focusCardBackground(c, pal_, cx, cy, cw, ch, 20.0f, focused, fp);
+        focusCardBackground(c, pal_, cx, cy, cw, ch, 16.0f, focused, fp);
         addHit("tools:card:" + std::to_string(i), cx, cy, cw, ch);
 
-        // Icon tile.
-        ui::roundVGrad(c, cx + 18.0f, cy + 16.0f, 46.0f, 46.0f, 14.0f, pal_.accent, pal_.accent2);
-        c.strokeRoundRect(cx + 18.5f, cy + 16.5f, 45.0f, 45.0f, 13.5f, 1.0f, alphaOf(rgb(255, 255, 255), 72));
-        drawIcon(c, defs[i].icon, cx + 41.0f, cy + 39.0f, 22.0f, pal_.onAccent);
+        ui::roundVGrad(c, cx + 14.0f, cy + 12.0f, 34.0f, 34.0f, 10.0f, pal_.accent, pal_.accent2);
+        drawIcon(c, defs[i].icon, cx + 31.0f, cy + 29.0f, 18.0f, pal_.onAccent);
 
-        TextStyle tts{FontWeight::SemiBold, 15.5f, pal_.text};
-        text_.drawEllipsized(c, cx + 18.0f, cy + 76.0f, cw - 36.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn);
-        TextStyle sts{FontWeight::Regular, 11.5f, pal_.textFaint};
-        textVL(c, cx + 18.0f, cy + 100.0f, 18.0f, sts, tr("Инструмент", "Tool"));
-        c.fillRect(cx + 18.0f, cy + 126.0f, cw - 36.0f, 1.0f, alphaOf(pal_.text, 20));
-
-        TextStyle dts{FontWeight::Regular, 12.2f, pal_.textDim};
-        const auto lines = text_.wrap(cw - 36.0f, dts, ru() ? defs[i].descRu : defs[i].descEn, 4);
-        float ly = cy + 138.0f;
+        TextStyle tts{FontWeight::SemiBold, 14.2f, pal_.text};
+        text_.drawEllipsized(c, cx + 14.0f, cy + 54.0f, cw - 28.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn);
+        TextStyle dts{FontWeight::Regular, 11.8f, pal_.textDim};
+        const auto lines = text_.wrap(cw - 28.0f, dts, ru() ? defs[i].descRu : defs[i].descEn, 3);
+        float ly = cy + 78.0f;
         for (const std::string &line : lines) {
-            textVL(c, cx + 18.0f, ly, 18.0f, dts, line);
-            ly += 17.0f;
+            if (ly + 14.0f > cy + ch - 6.0f) break;
+            textVL(c, cx + 14.0f, ly, 15.0f, dts, line);
+            ly += 15.0f;
         }
-
-        const std::string state = toolCardState(i);
-        const bool positive = state == tr("Доступно", "Available") || (!state.empty() && state[0] >= '0' && state[0] <= '9');
-        c.fillRect(cx + 18.0f, cy + ch - 48.0f, cw - 36.0f, 1.0f, alphaOf(pal_.text, 22));
-        stateChip(c, text_, pal_, cx + cw - 18.0f, cy + ch - 25.0f, state, positive);
     }
 
-    const float hy = py + ph - 41.0f;
-    float hx = px + 32.0f;
+    const float hy = py + ph - 36.0f;
+    float hx = px + 30.0f;
     drawKeyHint(c, hx, hy, "A", tr("Открыть", "Open"));
-    hx += keyHintWidth("A", tr("Открыть", "Open")) + 18.0f;
+    hx += keyHintWidth("A", tr("Открыть", "Open")) + 16.0f;
     drawKeyHint(c, hx, hy, "B", tr("Закрыть", "Close"));
-    hx += keyHintWidth("B", tr("Закрыть", "Close")) + 18.0f;
+    hx += keyHintWidth("B", tr("Закрыть", "Close")) + 16.0f;
     drawKeyHint(c, hx, hy, "←→", tr("Выбор", "Navigate"));
-    addHit("tools:close", px + 20.0f, py + ph - 58.0f, 360.0f, 48.0f);
+    addHit("tools:close", px + 20.0f, py + ph - 54.0f, 360.0f, 48.0f);
 }
 
 // ---------------------------------------------------------------------------
@@ -409,7 +470,7 @@ void App::drawPowerOverlay(Canvas &c) {
 void App::drawDiagnosticsOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("diag:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 840.0f, ph = 592.0f;
+    const float pw = 1060.0f, ph = 564.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     drawTrafficLights(c, px + 34.0f, py + 35.0f);
@@ -417,49 +478,47 @@ void App::drawDiagnosticsOverlay(Canvas &c) {
 
     const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
-    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Диагностика", "Runtime Diagnostics"));
-    TextStyle sub{FontWeight::Regular, 13.0f, pal_.textDim};
-    textVL(c, headX, py + 52.0f, 22.0f, sub,
-           tr("Реальные показатели текущей сессии DeskNX без фиктивных значений.",
-              "Live readings from the current DeskNX session; unknown values are shown as unavailable."));
+    textVL(c, headX, py + 18.0f, 34.0f, ts, tr("Диагностика", "Diagnostics"));
+    TextStyle sub{FontWeight::Regular, 12.8f, pal_.textDim};
+    const std::string subLine = std::string("DeskNX " DESKNX_VERSION " · ") + DESKNX_BUILD_ID + " · " +
+                                (safeModeActive_ ? tr("безопасный режим", "safe mode") : tr("обычный режим", "normal mode"));
+    textVL(c, headX, py + 52.0f, 22.0f, sub, text_.ellipsize(pw - (headX - px) - 30.0f, sub, subLine));
     c.fillRect(px + 26.0f, py + 84.0f, pw - 52.0f, 1.0f, pal_.stroke);
 
-    std::vector<std::pair<std::string, std::string>> rows;
     const std::string dash = tr("Недоступно", "Unavailable");
-    rows.push_back({tr("Рендер", "Renderer"), tr("1280×720 · программный Canvas", "1280×720 · software Canvas")});
-    char fpsBuf[64];
+    std::vector<std::pair<std::string, std::string>> left;
+    left.push_back({tr("Сборка", "Build"), std::string(DESKNX_VERSION) + " · " + DESKNX_BUILD_ID});
+    left.push_back({tr("Рендер", "Renderer"), tr("1280×720 · software Canvas", "1280×720 · software Canvas")});
+    char framesBuf[160];
     if (fps_ > 0.0f && std::isfinite(fps_)) {
-        std::snprintf(fpsBuf, sizeof(fpsBuf), "%.1f FPS · %.1f %s", fps_, frameMs_, tr("мс", "ms"));
-        rows.push_back({tr("Кадры", "Frame rate"), fpsBuf});
+        std::snprintf(framesBuf, sizeof(framesBuf), "%.1f FPS · %.1f / %.1f / %.1f %s", fps_, frameWorkAvgMs_,
+                      frameWorkP95Ms_, frameWorkMaxMs_, tr("мс avg/p95/max", "ms avg/p95/max"));
     } else {
-        rows.push_back({tr("Кадры", "Frame rate"), dash});
+        std::snprintf(framesBuf, sizeof(framesBuf), "%s", dash.c_str());
     }
-    rows.push_back({tr("Библиотека", "Library"),
+    left.push_back({tr("Кадры", "Frames"), framesBuf});
+    left.push_back({tr("Медленные кадры", "Slow frames"),
+                    std::to_string(slowFrames_) + " / " + std::to_string(totalFrames_) + tr(" > 20 мс", " > 20 ms")});
+    left.push_back({tr("Библиотека", "Library"),
                     std::to_string(items_.size()) + tr(" всего · ", " total · ") + std::to_string(visible_.size()) +
                         tr(" видно", " visible") + " · " + tr("игры ", "games ") + std::to_string(libraryCount(ObjType::Game)) +
                         " · HB " + std::to_string(libraryCount(ObjType::Homebrew)) + " · " + tr("виджеты ", "widgets ") +
                         std::to_string(libraryCount(ObjType::Widget))});
     if (scan_.active) {
-        rows.push_back({tr("Сканирование", "Scan"), tr("Идёт проверка · найдено ", "Scanning · found ") +
+        left.push_back({tr("Сканирование", "Scan"), tr("Идёт проверка · найдено ", "Scanning · found ") +
                                                             std::to_string(scan_.gamesFound) + " / " +
                                                             std::to_string(scan_.hbFound)});
     } else {
-        rows.push_back({tr("Сканирование", "Scan"), tr("Ожидание · найдено ", "Idle · found ") +
+        left.push_back({tr("Сканирование", "Scan"), tr("Ожидание · найдено ", "Idle · found ") +
                                                             std::to_string(scan_.gamesFound) + " / " +
                                                             std::to_string(scan_.hbFound)});
     }
-    rows.push_back({tr("Память процесса", "Process memory"),
+    left.push_back({tr("Память процесса", "Process memory"),
                     sysInfo_.memoryKnown ? formatSize(sysInfo_.memUsed) + " / " + formatSize(sysInfo_.memTotal) : dash});
-    rows.push_back({tr("SD-карта", "SD card"),
+    left.push_back({tr("SD-карта", "SD card"),
                     sysInfo_.storageKnown ? formatSize(sysInfo_.sdFree) + " " + tr("свободно из", "free of") + " " +
                                                 formatSize(sysInfo_.sdTotal)
                                           : dash});
-    std::string battery = dash;
-    if (sysInfo_.batteryKnown) {
-        battery = std::to_string(std::clamp(sysInfo_.batteryPercent, 0, 100)) + "%" +
-                  (sysInfo_.charging ? tr(" · зарядка", " · charging") : std::string());
-    }
-    rows.push_back({tr("Батарея", "Battery"), battery});
     std::string net = dash;
     if (sysInfo_.netKnown) {
         if (sysInfo_.netConnected) {
@@ -469,48 +528,135 @@ void App::drawDiagnosticsOverlay(Canvas &c) {
             net = tr("Нет подключения", "Disconnected");
         }
     }
-    rows.push_back({tr("Сеть", "Network"), net});
-    rows.push_back({tr("Контроллеры", "Controllers"),
+    left.push_back({tr("Сеть", "Network"), net});
+    left.push_back({tr("Контроллеры", "Controllers"),
                     sysInfo_.controllersKnown && sysInfo_.controllerCount > 0
                         ? std::to_string(sysInfo_.controllerCount) + tr(" · ", " · ") + sysInfo_.controllerNames
                         : (sysInfo_.controllersKnown ? tr("Не подключены", "None connected") : dash)});
-    rows.push_back({tr("Прошивка", "Firmware"),
+    left.push_back({tr("Прошивка", "Firmware"),
                     sysInfo_.firmwareKnown ? "Atmosphère " + sysInfo_.firmware : dash});
     {
         const std::string modeText = sysInfo_.fullApplication
-                                         ? std::string(tr("Приложение (title override)", "Application (title override)"))
+                                         ? std::string(tr("Приложение", "Application"))
                                          : std::string(tr("Апплет (Альбом)", "Applet (Album)"));
         const std::string profText = platform_.profileSelectionApplies() ? tr("применяется", "applied")
                                                                          : tr("системный", "system");
-        rows.push_back({tr("Режим и профиль", "Mode and profile"),
-                        modeText + " · " + tr("профиль: ", "profile: ") + profText});
+        left.push_back({tr("Режим и профиль", "Mode and profile"), modeText + " · " + tr("профиль: ", "profile: ") + profText});
     }
-    rows.push_back({tr("Оформление", "Appearance"),
-                    themeName(config_.theme) + " · " + tr("анимации ", "animations ") +
+    left.push_back({tr("Оформление", "Appearance"),
+                    themeName(config_.theme) + " · " +
+                        (config_.uiScale == 1 ? tr("крупный текст", "large text") : tr("обычный текст", "standard text")) +
+                        " · " + tr("анимации ", "animations ") +
                         (config_.animations ? (config_.reduceMotion ? tr("Reduced Motion", "Reduced Motion") : tr("вкл", "on"))
                                             : tr("выкл", "off"))});
 
+    // Cache inventory + report actions on the right.
+    const float lx = px + 30.0f, lw = 486.0f;
+    const float rx = px + pw - 30.0f - 486.0f, rw = 486.0f;
+    float ly = py + 100.0f;
     const float rowH = 29.5f;
-    float ry = py + 96.0f;
-    TextStyle kts{FontWeight::Medium, 12.8f, pal_.textDim};
-    TextStyle vts{FontWeight::Medium, 12.8f, pal_.text};
-    for (const auto &row : rows) {
-        c.fillRect(px + 30.0f, ry + rowH - 0.5f, pw - 60.0f, 1.0f, alphaOf(pal_.text, 18));
-        textVL(c, px + 34.0f, ry, rowH, kts, row.first);
-        const std::string val = text_.ellipsize(pw - 270.0f, vts, row.second);
-        textVR(c, px + pw - 34.0f, ry, rowH, vts, val);
-        ry += rowH;
+    TextStyle kts{FontWeight::Medium, 12.6f, pal_.textDim};
+    TextStyle vts{FontWeight::Medium, 12.6f, pal_.text};
+    auto drawKeyValue = [&](float x, float &y, float width, const std::string &k, const std::string &v) {
+        c.fillRect(x, y + rowH - 0.5f, width, 1.0f, alphaOf(pal_.text, 16));
+        textVL(c, x + 4.0f, y, rowH, kts, text_.ellipsize(width * 0.42f, kts, k));
+        textVR(c, x + width - 4.0f, y, rowH, vts, text_.ellipsize(width * 0.55f, vts, v));
+        y += rowH;
+    };
+    for (const auto &row : left) {
+        if (ly + rowH > py + ph - 96.0f) break;
+        drawKeyValue(lx, ly, lw, row.first, row.second);
     }
 
-    TextStyle note{FontWeight::Regular, 11.5f, pal_.textFaint};
-    textVL(c, px + 34.0f, py + ph - 80.0f, 18.0f, note,
-           tr("Лог: sdmc:/switch/DeskNX/desknx.log · кэш: sdmc:/switch/DeskNX/cache/",
-              "Log: sdmc:/switch/DeskNX/desknx.log · cache: sdmc:/switch/DeskNX/cache/"));
+    float ry = py + 100.0f;
+    TextStyle cap{FontWeight::SemiBold, 11.2f, pal_.textFaint};
+    textVL(c, rx + 4.0f, ry - 2.0f, 18.0f, cap, tr("КЭШ И ФАЙЛЫ", "CACHE AND FILES"));
+    ry += 20.0f;
+    auto cacheLabel = [&](const std::string &id) -> std::string {
+        if (id == "icons") return tr("Иконки", "Icons");
+        if (id == "thumbs") return tr("Миниатюры обоев", "Wallpaper thumbs");
+        if (id == "previews") return tr("Превью", "Previews");
+        if (id == "covers") return tr("Обложки", "Covers");
+        if (id == "metadata") return tr("Метаданные", "Metadata");
+        return id;
+    };
+    uint64_t totalCacheBytes = 0;
+    size_t totalCacheFiles = 0;
+    for (const CacheCategory &cat : cacheStats_) {
+        totalCacheBytes += cat.bytes;
+        totalCacheFiles += cat.files;
+        const std::string val = std::to_string(cat.files) + tr(" ф. · ", " files · ") + formatSize(cat.bytes);
+        drawKeyValue(rx, ry, rw, cacheLabel(cat.id), val);
+    }
+    drawKeyValue(rx, ry, rw, tr("Всего", "Total"),
+                 std::to_string(totalCacheFiles) + tr(" ф. · ", " files · ") + formatSize(totalCacheBytes));
+    drawKeyValue(rx, ry, rw, tr("Конфигурация", "Configuration"),
+                 safeModeActive_ ? tr("Безопасный режим", "Safe mode") : tr("Обычный режим · схема 2", "Normal · schema 2"));
+    drawKeyValue(rx, ry, rw, tr("Лог", "Log"), "sdmc:/switch/DeskNX/desknx.log");
+    drawKeyValue(rx, ry, rw, tr("Отчёт", "Report"), "sdmc:/switch/DeskNX/diagnostics.txt");
 
-    float hx = px + 30.0f;
-    const float hy = py + ph - 46.0f;
-    drawKeyHint(c, hx, hy, "A", tr("Закрыть", "Close"));
-    hx += keyHintWidth("A", tr("Закрыть", "Close")) + 16.0f;
-    drawKeyHint(c, hx, hy, "B", tr("Закрыть", "Close"));
-    addHit("diag:close", px + 20.0f, py + ph - 60.0f, 260.0f, 48.0f);
+    // Action buttons.
+    struct DiagAction { const char *action; std::string label; float w; };
+    const DiagAction actions[3] = {
+        {"diag:clear", tr("Очистить кэш", "Clear cache"), 190.0f},
+        {"diag:report", tr("Сохранить отчёт", "Save report"), 200.0f},
+        {"diag:close", tr("Закрыть", "Close"), 140.0f},
+    };
+    float bx = px + 30.0f;
+    const float by = py + ph - 58.0f, bh = 40.0f;
+    for (int i = 0; i < 3; ++i) {
+        const bool focused = (diagFocus_ == i);
+        if (focused) {
+            ui::roundVGrad(c, bx, by, actions[i].w, bh, 20.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, actions[i].w - 1.0f, bh - 1.0f, 19.5f, 1.2f,
+                              rgba255(255, 255, 255, 86));
+        } else {
+            c.fillRoundRect(bx, by, actions[i].w, bh, 20.0f, alphaOf(pal_.text, pal_.dark ? 16 : 18));
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, actions[i].w - 1.0f, bh - 1.0f, 19.5f, 1.0f, pal_.stroke);
+        }
+        TextStyle bts{FontWeight::SemiBold, 13.8f, focused ? pal_.onAccent : pal_.text};
+        textVC(c, bx + actions[i].w * 0.5f, by, bh, bts, actions[i].label);
+        addHit(actions[i].action, bx, by, actions[i].w, bh);
+        bx += actions[i].w + 10.0f;
+    }
+    TextStyle hint{FontWeight::Regular, 11.5f, pal_.textFaint};
+    textVR(c, px + pw - 34.0f, py + ph - 48.0f, 20.0f, hint,
+           tr("A — выполнить · ←→ — выбор · B — закрыть", "A run · ←→ select · B close"));
+}
+
+std::string App::buildDiagnosticsReport() const {
+    std::string out;
+    char buf[256];
+    out += "DeskNX diagnostics\n";
+    out += "version=" DESKNX_VERSION "\n";
+    out += "build=" DESKNX_BUILD_ID "\n";
+    out += std::string("safe_mode=") + (safeModeActive_ ? "1" : "0") + "\n";
+    std::snprintf(buf, sizeof(buf), "fps=%.1f work_avg_ms=%.2f work_p95_ms=%.2f work_max_ms=%.2f slow_frames=%u total_frames=%u\n",
+                  fps_, frameWorkAvgMs_, frameWorkP95Ms_, frameWorkMaxMs_, slowFrames_, totalFrames_);
+    out += buf;
+    out += "items=" + std::to_string(items_.size()) + " visible=" + std::to_string(visible_.size()) +
+           " games=" + std::to_string(libraryCount(ObjType::Game)) +
+           " homebrew=" + std::to_string(libraryCount(ObjType::Homebrew)) +
+           " widgets=" + std::to_string(libraryCount(ObjType::Widget)) + "\n";
+    out += "theme=" + config_.theme + " accent=" + config_.accent + " language=" + config_.language +
+           " ui_scale=" + std::to_string(config_.uiScale) + "\n";
+    out += "firmware=" + (sysInfo_.firmwareKnown ? sysInfo_.firmware : std::string("unavailable")) +
+           " full_application=" + (sysInfo_.fullApplication ? "1" : "0") +
+           " profile_applies=" + (platform_.profileSelectionApplies() ? "1" : "0") + "\n";
+    if (sysInfo_.memoryKnown) {
+        std::snprintf(buf, sizeof(buf), "memory_used=%llu memory_total=%llu\n",
+                      static_cast<unsigned long long>(sysInfo_.memUsed), static_cast<unsigned long long>(sysInfo_.memTotal));
+        out += buf;
+    }
+    if (sysInfo_.storageKnown) {
+        std::snprintf(buf, sizeof(buf), "sd_free=%llu sd_total=%llu\n",
+                      static_cast<unsigned long long>(sysInfo_.sdFree), static_cast<unsigned long long>(sysInfo_.sdTotal));
+        out += buf;
+    }
+    for (const CacheCategory &cat : cacheStats_) {
+        out += "cache_" + cat.id + "_files=" + std::to_string(cat.files) + " cache_" + cat.id + "_bytes=" +
+               std::to_string(cat.bytes) + "\n";
+    }
+    out += "log=sdmc:/switch/DeskNX/desknx.log\n";
+    return out;
 }

@@ -17,13 +17,13 @@ std::vector<std::string> App::topBarFocusItems() const {
 }
 
 RectF App::topBarItemRect(const std::string &action) const {
-    if (action == "top:profile") return RectF{24.0f, 14.0f, 214.0f, 48.0f};
-    if (action == "top:gallery") return RectF{800.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:pads") return RectF{852.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:settings") return RectF{904.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:prevdesk") return RectF{504.0f, 18.0f, 40.0f, 40.0f};
-    if (action == "top:deskpill") return RectF{500.0f, 13.0f, 280.0f, 50.0f};
-    if (action == "top:nextdesk") return RectF{736.0f, 18.0f, 40.0f, 40.0f};
+    if (action == "top:profile") return ui_layout::topProfileSurface();
+    if (action == "top:gallery") return ui_layout::topQuickSurface(0);
+    if (action == "top:pads") return ui_layout::topQuickSurface(1);
+    if (action == "top:settings") return ui_layout::topQuickSurface(2);
+    if (action == "top:prevdesk") return ui_layout::topPrevSurface();
+    if (action == "top:deskpill") return ui_layout::topCenterSurface();
+    if (action == "top:nextdesk") return ui_layout::topNextSurface();
     return RectF{};
 }
 

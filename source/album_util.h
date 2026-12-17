@@ -6,7 +6,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+
+namespace desknx::img {
+// Global decode guard shared by host and Switch backends. Images are checked
+// with stbi_info_from_memory BEFORE any pixel buffer is allocated.
+constexpr int kMaxImageSide = 4096;
+constexpr uint64_t kMaxImagePixels = 12ull * 1024ull * 1024ull; // ~48 MiB RGBA
+inline bool dimensionsAllowed(int w, int h, int maxSide = kMaxImageSide,
+                              uint64_t maxPixels = kMaxImagePixels) {
+    if (w <= 0 || h <= 0 || w > maxSide || h > maxSide) return false;
+    return static_cast<uint64_t>(w) * static_cast<uint64_t>(h) <= maxPixels;
+}
+} // namespace desknx::img
 
 // Resize RGBA pixels (sw x sh) down to at most maxWidth keeping aspect ratio.
 // Uses a box filter when downscaling (sharp, no aliasing) and bilinear when upscaling.

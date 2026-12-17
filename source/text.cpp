@@ -93,9 +93,10 @@ struct TextRenderer::Impl {
     stbtt_fontinfo fonts[4];
     bool ok[4] = {false, false, false, false};
     bool ready = false;
+    float textScale = 1.0f;
     mutable std::unordered_map<uint64_t, Glyph> cache;
 
-    int pxOf(float size) const { return std::max(1, static_cast<int>(std::lround(size))); }
+    int pxOf(float size) const { return std::max(1, static_cast<int>(std::lround(size * textScale))); }
 
     const Glyph &glyph(int fi, uint32_t cp, int px) const {
         uint64_t key = (static_cast<uint64_t>(fi) << 48) | (static_cast<uint64_t>(cp & 0xFFFFF) << 12) |
@@ -192,6 +193,13 @@ bool TextRenderer::init(const ResourceLoader &loader, const std::string &customF
 }
 
 bool TextRenderer::ready() const { return impl_ && impl_->ready; }
+
+void TextRenderer::setScale(float scale) {
+    if (!impl_) return;
+    impl_->textScale = std::clamp(scale, 0.75f, 1.5f);
+}
+
+float TextRenderer::scale() const { return impl_ ? impl_->textScale : 1.0f; }
 
 float TextRenderer::width(FontWeight w, float size, const std::string &utf8) const {
     int fi = static_cast<int>(w);

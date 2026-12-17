@@ -46,21 +46,21 @@ Icon sectionIcon(int s) {
 
 const char *sectionSubRu(int s) {
     switch (s) {
-    case 0: return "Тема, акцент, обои, язык, анимации и Reduced Motion";
-    case 1: return "Столы, сетка, поведение элементов и подсказки";
-    case 2: return "Сведения о консоли, диагностика и восстановление настроек";
-    case 3: return "Кнопки и жесты DeskNX";
-    default: return "Версия, репозиторий и сброс оформления";
+    case 0: return "Тема, акцент, обои, язык и доступность";
+    case 1: return "Столы, сетка и поведение интерфейса";
+    case 2: return "Консоль, диагностика и восстановление";
+    case 3: return "Кнопки и жесты";
+    default: return "Версия и обслуживание";
     }
 }
 
 const char *sectionSubEn(int s) {
     switch (s) {
-    case 0: return "Theme, accent, wallpaper, language, animations and Reduced Motion";
-    case 1: return "Desktops, grid, element behaviour and hints";
-    case 2: return "Console information, diagnostics and settings recovery";
-    case 3: return "DeskNX buttons and gestures";
-    default: return "Version, repository and appearance reset";
+    case 0: return "Theme, accent, wallpaper, language and accessibility";
+    case 1: return "Desktops, grid and interface behaviour";
+    case 2: return "Console, diagnostics and recovery";
+    case 3: return "Buttons and gestures";
+    default: return "Version and maintenance";
     }
 }
 
@@ -119,66 +119,66 @@ std::vector<GuideCard> guideCards() {
 // ---------------------------------------------------------------------------
 
 void App::drawSettingsSidebar(Canvas &c, float x, float y, float w, float h) {
-    drawGlass(c, x, y, w, h, 24.0f, false, true);
+    drawGlass(c, x, y, w, h, 22.0f, false, true);
     drawTrafficLights(c, x + 26.0f, y + 28.0f);
     const int sec = std::clamp(settingsSection_, 0, kSectionCount - 1);
 
     TextStyle cap;
     cap.weight = FontWeight::SemiBold;
-    cap.size = 11.0f;
+    cap.size = 10.8f;
     cap.color = pal_.textFaint;
-    textVL(c, x + (pal_.chrome == ThemeChrome::MacOS ? 84.0f : 24.0f), y + 20.0f, 18.0f, cap,
+    textVL(c, x + (pal_.chrome == ThemeChrome::MacOS ? 84.0f : 24.0f), y + 19.0f, 18.0f, cap,
            tr("РАЗДЕЛЫ", "SECTIONS"));
 
-    const float fx = x + 12.0f, fw = w - 24.0f, itemH = 70.0f, gap = 8.0f;
-    float fy = y + 50.0f;
     for (int i = 0; i < kSectionCount; ++i) {
+        const RectF item = ui_layout::setSidebarItemRect(i);
         const bool active = (i == sec);
-        const float cy = fy + itemH * 0.5f;
+        const float cy = item.cy();
         if (active) {
-            c.softShadow(fx, fy + 4.0f, fw, itemH, 18.0f, 14.0f, 1.0f, alphaOf(pal_.accent, 78));
-            ui::roundVGrad(c, fx, fy, fw, itemH, 18.0f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(fx + 0.5f, fy + 0.5f, fw - 1.0f, itemH - 1.0f, 17.5f, 1.0f, rgba255(255, 255, 255, 82));
-            // Icon tile.
-            c.fillCircle(fx + 32.0f, cy, 18.0f, rgba255(255, 255, 255, 46));
-            drawIcon(c, sectionIcon(i), fx + 32.0f, cy, 20.0f, pal_.onAccent);
+            if (!gUiStyle.noShadows)
+                c.softShadow(item.x, item.y + 2.0f, item.w, item.h, 14.0f, 10.0f, 1.5f, alphaOf(pal_.accent, 64));
+            ui::roundVGrad(c, item.x, item.y, item.w, item.h, 14.0f, pal_.accent, pal_.accent2);
+            c.strokeRoundRect(item.x + 0.5f, item.y + 0.5f, item.w - 1.0f, item.h - 1.0f, 13.5f, 1.0f,
+                              rgba255(255, 255, 255, 72));
+            drawIcon(c, sectionIcon(i), item.x + 25.0f, cy, 18.0f, pal_.onAccent);
             TextStyle ts;
             ts.weight = FontWeight::SemiBold;
-            ts.size = 16.0f;
+            ts.size = 14.6f;
             ts.color = pal_.onAccent;
-            textVL(c, fx + 60.0f, fy, itemH, ts, ru() ? sectionRu(i) : sectionEn(i));
+            text_.drawEllipsized(c, item.x + 46.0f, item.y + (item.h - text_.lineHeight(ts.weight, ts.size)) * 0.5f,
+                                 item.w - 56.0f, ts, ru() ? sectionRu(i) : sectionEn(i));
         } else {
-            c.fillRoundRect(fx, fy, fw, itemH, 18.0f, rgba255(255, 255, 255, 10));
-            c.strokeRoundRect(fx + 0.5f, fy + 0.5f, fw - 1.0f, itemH - 1.0f, 17.5f, 1.0f, rgba255(255, 255, 255, 22));
-            c.fillCircle(fx + 32.0f, cy, 18.0f, rgba255(255, 255, 255, 18));
-            drawIcon(c, sectionIcon(i), fx + 32.0f, cy, 19.0f, pal_.textDim);
+            c.fillRoundRect(item.x, item.y, item.w, item.h, 14.0f, alphaOf(pal_.text, pal_.dark ? 12 : 14));
+            c.strokeRoundRect(item.x + 0.5f, item.y + 0.5f, item.w - 1.0f, item.h - 1.0f, 13.5f, 1.0f,
+                              alphaOf(pal_.text, 26));
+            drawIcon(c, sectionIcon(i), item.x + 25.0f, cy, 17.5f, pal_.textDim);
             TextStyle ts;
             ts.weight = FontWeight::Medium;
-            ts.size = 15.5f;
+            ts.size = 14.2f;
             ts.color = pal_.text;
-            textVL(c, fx + 60.0f, fy, itemH, ts, ru() ? sectionRu(i) : sectionEn(i));
+            text_.drawEllipsized(c, item.x + 46.0f, item.y + (item.h - text_.lineHeight(ts.weight, ts.size)) * 0.5f,
+                                 item.w - 56.0f, ts, ru() ? sectionRu(i) : sectionEn(i));
         }
-        addHit("set:section:" + std::to_string(i), fx, fy, fw, itemH);
-        fy += itemH + gap;
+        addHit("set:section:" + std::to_string(i), item.x, item.y, item.w, item.h);
     }
 
-    // Footer.
-    const float footY = y + h - 74.0f;
-    c.fillRect(x + 22.0f, footY, w - 44.0f, 1.0f, rgba255(255, 255, 255, 24));
+    // Footer: version/build + automatic save note.
+    const float footY = y + h - 68.0f;
+    c.fillRect(x + 20.0f, footY, w - 40.0f, 1.0f, alphaOf(pal_.text, 22));
     TextStyle vs;
     vs.weight = FontWeight::SemiBold;
-    vs.size = 12.5f;
+    vs.size = 12.2f;
     vs.color = pal_.textDim;
-    textVL(c, x + 24.0f, footY + 10.0f, 20.0f, vs, "DeskNX " DESKNX_VERSION);
+    textVL(c, x + 22.0f, footY + 8.0f, 18.0f, vs, std::string("DeskNX ") + DESKNX_VERSION + " · " + DESKNX_BUILD_ID);
     TextStyle ns;
     ns.weight = FontWeight::Regular;
-    ns.size = 11.5f;
+    ns.size = 11.2f;
     ns.color = pal_.textFaint;
-    auto note = text_.wrap(w - 48.0f, ns, tr("Изменения сохраняются автоматически", "Changes are saved automatically"), 2);
-    float ny = footY + 32.0f;
+    auto note = text_.wrap(w - 44.0f, ns, tr("Изменения сохраняются автоматически", "Changes are saved automatically"), 2);
+    float ny = footY + 28.0f;
     for (const auto &l : note) {
-        text_.draw(c, x + 24.0f, ny, ns, l);
-        ny += 15.0f;
+        text_.draw(c, x + 22.0f, ny, ns, l);
+        ny += 14.0f;
     }
 }
 
@@ -191,9 +191,9 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
     const int n = static_cast<int>(rows.size());
     if (n <= 0) return;
 
-    const float rx = x, rw = w, rowH = 46.0f, gap = 6.0f, step = rowH + gap;
+    const float rx = x, rw = w, rowH = ui_layout::kSetRowH, gap = ui_layout::kSetRowGap, step = ui_layout::kSetRowStep;
     const float rr = rx + rw - 16.0f;
-    const int visibleRows = 7;
+    const int visibleRows = ui_layout::kSetVisibleRows;
     const float listBottom = y + visibleRows * step - gap + 2.0f;
 
     std::string deskWp = "aurora";
@@ -213,13 +213,13 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         // Row background.
         if (focused) {
             const float fp = focusPhase();
-            c.fillRoundRect(rx, ry, rw, rowH, 13.0f, alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(30.0f * fp, 0.0f, 255.0f))));
-            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 12.5f, 1.8f, alphaOf(pal_.accent, 200));
-            c.fillRoundRect(rx + 8.0f, ry + (rowH - 20.0f) * 0.5f, 3.0f, 20.0f, 1.5f, pal_.accent);
+            c.fillRoundRect(rx, ry, rw, rowH, 11.0f, alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(28.0f * fp, 0.0f, 255.0f))));
+            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 10.5f, 1.8f, alphaOf(pal_.accent, 200));
+            c.fillRoundRect(rx + 8.0f, ry + (rowH - 18.0f) * 0.5f, 3.0f, 18.0f, 1.5f, pal_.accent);
         } else {
-            c.fillRoundRect(rx, ry, rw, rowH, 13.0f, alphaOf(pal_.text, en ? (pal_.dark ? 14 : 20) : 8));
-            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 12.5f, 1.0f,
-                              en ? pal_.stroke : alphaOf(pal_.text, 20));
+            c.fillRoundRect(rx, ry, rw, rowH, 11.0f, alphaOf(pal_.text, en ? (pal_.dark ? 12 : 18) : 7));
+            c.strokeRoundRect(rx + 0.5f, ry + 0.5f, rw - 1.0f, rowH - 1.0f, 10.5f, 1.0f,
+                              en ? alphaOf(pal_.text, 34) : alphaOf(pal_.text, 18));
         }
         addHit("set:row:" + std::to_string(i), rx, ry, rw, rowH);
 
@@ -239,7 +239,7 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         TextStyle ls;
         ls.weight = focused ? FontWeight::SemiBold : FontWeight::Medium;
-        ls.size = 14.5f;
+        ls.size = 14.0f;
         ls.color = en ? pal_.text : pal_.textFaint;
         float labelMaxW = rw - 40.0f - rightReserve - swatchW;
         labelMaxW = std::max(80.0f, labelMaxW);
@@ -276,15 +276,15 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             RGBA chev = en ? (focused ? pal_.text : pal_.textDim) : pal_.textFaint;
             for (int side = 0; side < 2; ++side) {
                 float bx = side == 0 ? decCx : incCx;
-                c.fillCircle(bx, cy, 14.0f, btnFill);
-                c.strokeCircle(bx, cy, 14.0f, 1.0f, btnStroke);
-                drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, cy, 12.0f, chev);
+                c.fillCircle(bx, cy, 13.0f, btnFill);
+                c.strokeCircle(bx, cy, 13.0f, 1.0f, btnStroke);
+                drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, cy, 11.5f, chev);
                 addHit(std::string(side == 0 ? "set:dec:" : "set:inc:") + std::to_string(i), bx - 16.0f, cy - 16.0f,
                        32.0f, 32.0f);
             }
             TextStyle vs;
             vs.weight = FontWeight::Medium;
-            vs.size = 14.5f;
+            vs.size = 13.2f;
             vs.color = en ? pal_.text : pal_.textFaint;
             std::string val = text_.ellipsize(110.0f, vs, row.value);
             textVC(c, (decCx + incCx) * 0.5f, ry, rowH, vs, val);
@@ -292,18 +292,18 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         case SettingRow::Toggle: {
             const bool on = (row.value == "Вкл" || row.value == "On" || row.value == "Да" || row.value == "Enabled");
-            const float tw = 50.0f, th = 26.0f, tx = rr - tw, ty = cy - th * 0.5f;
+            const float tw = 46.0f, th = 24.0f, tx = rr - tw, ty = cy - th * 0.5f;
             if (on) {
-                c.softShadow(tx, ty + 2.0f, tw, th, 13.0f, 8.0f, 1.0f, alphaOf(pal_.accent, 80));
-                ui::roundVGrad(c, tx, ty, tw, th, 13.0f, pal_.accent, pal_.accent2);
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 12.5f, 1.0f, rgba255(255, 255, 255, 84));
-                c.fillCircle(tx + tw - 13.0f, cy, 9.0f, rgb(248, 250, 255));
+                c.softShadow(tx, ty + 2.0f, tw, th, 12.0f, 8.0f, 1.0f, alphaOf(pal_.accent, 70));
+                ui::roundVGrad(c, tx, ty, tw, th, 12.0f, pal_.accent, pal_.accent2);
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 78));
+                c.fillCircle(tx + tw - 12.0f, cy, 8.2f, rgb(248, 250, 255));
             } else {
-                c.fillRoundRect(tx, ty, tw, th, 13.0f, alphaOf(pal_.text, en ? 26 : 14));
-                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 12.5f, 1.0f, alphaOf(pal_.text, en ? 60 : 30));
-                c.fillCircle(tx + 13.0f, cy, 9.0f, en ? rgb(232, 236, 246) : pal_.textFaint);
+                c.fillRoundRect(tx, ty, tw, th, 12.0f, alphaOf(pal_.text, en ? 26 : 14));
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tw - 1.0f, th - 1.0f, 11.5f, 1.0f, alphaOf(pal_.text, en ? 60 : 30));
+                c.fillCircle(tx + 12.0f, cy, 8.2f, en ? rgb(232, 236, 246) : pal_.textFaint);
             }
-            if (focused && en) c.strokeRoundRect(tx - 4.0f, ty - 4.0f, tw + 8.0f, th + 8.0f, 17.0f, 1.6f, alphaOf(pal_.accent, 190));
+            if (focused && en) c.strokeRoundRect(tx - 4.0f, ty - 4.0f, tw + 8.0f, th + 8.0f, 16.0f, 1.6f, alphaOf(pal_.accent, 190));
             addHit("set:toggle:" + std::to_string(i), tx - 6.0f, ty - 8.0f, tw + 12.0f, th + 16.0f);
             break;
         }
@@ -312,10 +312,10 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             const bool danger = row.kind == SettingRow::Danger;
             TextStyle m;
             m.weight = FontWeight::SemiBold;
-            m.size = 13.0f;
+            m.size = 12.6f;
             float tw = text_.width(m, row.value);
-            float pw = std::clamp(tw + 32.0f, 92.0f, 240.0f);
-            float ph = 30.0f, px = rr - pw, py = cy - ph * 0.5f;
+            float pw = std::clamp(tw + 28.0f, 88.0f, 240.0f);
+            float ph = 28.0f, px = rr - pw, py = cy - ph * 0.5f;
             RGBA fill, stroke, ink;
             if (danger) {
                 RGBA red = pal_.danger;
@@ -338,10 +338,10 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         case SettingRow::Info:
         default: {
-            float valMaxW = std::min(430.0f, rw * 0.50f);
+            float valMaxW = std::min(430.0f, rw * 0.52f);
             TextStyle vs;
             vs.weight = FontWeight::Medium;
-            vs.size = 13.5f;
+            vs.size = 13.2f;
             vs.color = en ? pal_.textDim : pal_.textFaint;
             std::string val = text_.ellipsize(valMaxW, vs, row.value);
             float lh = text_.lineHeight(vs.weight, vs.size);
@@ -349,40 +349,6 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
             break;
         }
         }
-    }
-
-    // Focused row description with a small preview for Appearance rows.
-    const int fi = std::clamp(settingsRow_, 0, n - 1);
-    const SettingRow &fr = rows[static_cast<size_t>(fi)];
-    const float descY = y + 362.0f;
-    const float descH = 42.0f;
-    c.fillRoundRect(rx, descY, rw, descH, 13.0f, alphaOf(pal_.text, pal_.dark ? 12 : 18));
-    c.strokeRoundRect(rx + 0.5f, descY + 0.5f, rw - 1.0f, descH - 1.0f, 12.5f, 1.0f, pal_.stroke);
-    float tx = rx + 14.0f;
-    float tw = rw - 28.0f;
-    if (section == 0 && fi <= 2) {
-        const float mx = rx + 10.0f, my = descY + 5.0f, mw = 52.0f, mh = 32.0f;
-        if (fi == 0) {
-            ui::roundVGrad(c, mx, my, mw, mh, 9.0f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(mx + 0.5f, my + 0.5f, mw - 1.0f, mh - 1.0f, 8.5f, 1.0f, alphaOf(rgb(255, 255, 255), 80));
-            c.fillCircle(mx + mw * 0.5f, my + mh * 0.5f, 5.0f, alphaOf(pal_.onAccent, 150));
-        } else if (fi == 1) {
-            c.fillRoundRect(mx, my, mw, mh, 9.0f, alphaOf(pal_.text, 16));
-            c.fillCircle(mx + mw * 0.5f, my + mh * 0.5f, 9.0f, pal_.accent);
-            c.strokeCircle(mx + mw * 0.5f, my + mh * 0.5f, 9.0f, 1.0f, rgba255(255, 255, 255, 100));
-        } else {
-            drawWallpaperPreview(c, deskWp, mx, my, mw, mh, 9.0f, 1.0f);
-            c.strokeRoundRect(mx + 0.5f, my + 0.5f, mw - 1.0f, mh - 1.0f, 8.5f, 1.0f, rgba255(255, 255, 255, 90));
-        }
-        tx = rx + 74.0f;
-        tw = rw - 90.0f;
-    }
-    TextStyle dts{FontWeight::Regular, 12.2f, pal_.textDim};
-    const auto lines = text_.wrap(tw, dts, fr.description.empty() ? std::string(tr("Описание недоступно.", "No description.")) : fr.description, 2);
-    float ly = descY + (lines.size() == 1 ? 12.0f : 4.0f);
-    for (const std::string &line : lines) {
-        textVL(c, tx, ly, 16.0f, dts, line);
-        ly += 16.0f;
     }
 }
 
@@ -413,7 +379,7 @@ void App::drawAboutSection(Canvas &c, float x, float y, float w, float h) {
 void App::drawControlsSection(Canvas &c, float x, float y, float w, float h) {
     (void)h;
     const auto cards = guideCards();
-    const float gap = 14.0f;
+    const float gap = 12.0f;
     const float cardW = (w - gap) * 0.5f;
     const float cardH = 193.0f;
 
@@ -475,40 +441,41 @@ void App::drawControlsSection(Canvas &c, float x, float y, float w, float h) {
 // ---------------------------------------------------------------------------
 
 void App::renderSettings(Canvas &c) {
-    drawSettingsSidebar(c, 65.0f, 96.0f, 270.0f, 524.0f);
-
-    const float px = 351.0f, py = 96.0f, pw = 864.0f, ph = 524.0f;
-    drawGlass(c, px, py, pw, ph, 24.0f, false, true);
+    const RectF side = ui_layout::setSidebarRect();
+    const RectF main = ui_layout::setMainRect();
+    drawSettingsSidebar(c, side.x, side.y, side.w, side.h);
+    drawGlass(c, main.x, main.y, main.w, main.h, 22.0f, false, true);
 
     const int sec = std::clamp(settingsSection_, 0, kSectionCount - 1);
 
-    // Header.
-    const float ix = px + 28.0f, iy = py + 22.0f;
-    c.softShadow(ix, iy + 3.0f, 46.0f, 46.0f, 14.0f, 10.0f, 1.0f, alphaOf(pal_.accent, 80));
-    ui::roundVGrad(c, ix, iy, 46.0f, 46.0f, 14.0f, pal_.accent, pal_.accent2);
-    c.strokeRoundRect(ix + 0.5f, iy + 0.5f, 45.0f, 45.0f, 13.5f, 1.0f, rgba255(255, 255, 255, 82));
-    drawIcon(c, sectionIcon(sec), ix + 23.0f, iy + 23.0f, 22.0f, pal_.onAccent);
+    // Compact section header.
+    const float ix = main.x + 22.0f, iy = main.y + 15.0f;
+    if (!gUiStyle.noShadows)
+        c.softShadow(ix, iy + 2.0f, 40.0f, 40.0f, 12.0f, 8.0f, 1.0f, alphaOf(pal_.accent, 64));
+    ui::roundVGrad(c, ix, iy, 40.0f, 40.0f, 12.0f, pal_.accent, pal_.accent2);
+    c.strokeRoundRect(ix + 0.5f, iy + 0.5f, 39.0f, 39.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 76));
+    drawIcon(c, sectionIcon(sec), ix + 20.0f, iy + 20.0f, 19.5f, pal_.onAccent);
     TextStyle ts;
     ts.weight = FontWeight::SemiBold;
-    ts.size = 23.0f;
+    ts.size = 21.0f;
     ts.color = pal_.text;
-    textVL(c, ix + 60.0f, iy - 1.0f, 28.0f, ts, ru() ? sectionRu(sec) : sectionEn(sec));
+    textVL(c, ix + 52.0f, iy - 2.0f, 26.0f, ts, ru() ? sectionRu(sec) : sectionEn(sec));
     TextStyle ss;
     ss.weight = FontWeight::Regular;
-    ss.size = 13.0f;
+    ss.size = 12.4f;
     ss.color = pal_.textDim;
-    textVL(c, ix + 61.0f, iy + 24.0f, 20.0f, ss, ru() ? sectionSubRu(sec) : sectionSubEn(sec));
+    textVL(c, ix + 53.0f, iy + 21.0f, 18.0f, ss, ru() ? sectionSubRu(sec) : sectionSubEn(sec));
 
-    c.fillRect(px + 28.0f, py + 86.0f, pw - 56.0f, 1.0f, rgba255(255, 255, 255, 26));
+    c.fillRect(main.x + 22.0f, main.y + 66.0f, main.w - 44.0f, 1.0f, alphaOf(pal_.text, 24));
 
     // Content.
-    const float cx = px + 28.0f, cy = py + 100.0f, cw = pw - 56.0f, ch = ph - 100.0f - 22.0f;
+    const RectF content = ui_layout::setRowsArea(main);
     switch (sec) {
-    case 0: drawAppearanceSection(c, cx, cy, cw, ch); break;
-    case 1: drawDesktopsSection(c, cx, cy, cw, ch); break;
-    case 2: drawSystemSection(c, cx, cy, cw, ch); break;
-    case 3: drawControlsSection(c, cx, cy, cw, ch); break;
-    default: drawAboutSection(c, cx, cy, cw, ch); break;
+    case 0: drawAppearanceSection(c, content.x, content.y, content.w, content.h); break;
+    case 1: drawDesktopsSection(c, content.x, content.y, content.w, content.h); break;
+    case 2: drawSystemSection(c, content.x, content.y, content.w, content.h); break;
+    case 3: drawControlsSection(c, content.x, content.y, content.w, content.h); break;
+    default: drawAboutSection(c, content.x, content.y, content.w, content.h); break;
     }
 
     // Hints.

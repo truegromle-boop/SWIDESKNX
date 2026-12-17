@@ -44,8 +44,8 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
     if (gActivePalette && !gActivePalette->dark) {
         // Light themes (macOS, PS Vita): bright frosted panel so dark text stays readable.
         c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
-        RGBA ltop = rgba255(252, 253, 255, 252);
-        RGBA lbot = rgba255(236, 243, 253, 253);
+        RGBA ltop = rgba255(252, 253, 255, 255);
+        RGBA lbot = rgba255(236, 243, 253, 255);
         c.fillRoundRect(x, y, w, h, r, lbot);
         ui::roundVGrad(c, x, y, w, h, r, ltop, lbot);
         c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.2f,
@@ -146,6 +146,7 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::Power: drawPowerOverlay(c); break;
     case Overlay::Diagnostics: drawDiagnosticsOverlay(c); break;
     case Overlay::Wallpapers: drawWallpapersOverlay(c); break;
+    case Overlay::Onboarding: drawOnboardingOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }

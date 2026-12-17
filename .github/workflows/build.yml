@@ -14,6 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Run host scenarios and self-test
+        run: bash tools/run_host_tests.sh
+      - name: Upload review screenshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-review-shots
+          path: hostbuild/ci/shots/review_*.bmp
+          if-no-files-found: error
+
+  host-sanitizers:
+    name: Host ASan + UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Run sanitized host scenarios
+        run: SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
+
   build:
     name: Build DeskNX
     runs-on: ubuntu-latest

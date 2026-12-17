@@ -806,24 +806,32 @@ void App::moveGridCursor(int delta) {
 
 void App::moveGridVertical(int dir) {
     if (visible_.empty()) return;
+    constexpr int cols = ui_layout::kLibCols;
     int idx = selectedLibraryIndex();
     if (idx < 0) idx = 0;
     if (dir < 0) {
-        if (idx < 3) {
+        if (idx < cols) {
             libFocus_ = LibFocus::Toolbar;
             libToolbarIndex_ = 0;
             dirty_ = true;
             return;
         }
-        libSelectedId_ = visible_[static_cast<size_t>(idx - 3)];
+        libSelectedId_ = visible_[static_cast<size_t>(idx - cols)];
         libDetailAction_ = 0;
     } else {
-        if (idx + 3 < static_cast<int>(visible_.size())) {
-            libSelectedId_ = visible_[static_cast<size_t>(idx + 3)];
+        if (idx + cols < static_cast<int>(visible_.size())) {
+            libSelectedId_ = visible_[static_cast<size_t>(idx + cols)];
             libDetailAction_ = 0;
         }
     }
     ensureGridVisible();
+    dirty_ = true;
+}
+
+void App::setLibraryDetails(bool open) {
+    if (config_.libraryDetails == open) return;
+    config_.libraryDetails = open;
+    saveConfig();
     dirty_ = true;
 }
 
@@ -941,7 +949,16 @@ void App::navigateLibrary(uint32_t p) {
         if (p & Btn::Confirm) {
             if (libToolbarIndex_ == 0) openSearch();
             else if (libToolbarIndex_ == 1) cycleSort();
-            else startScan(true);
+            else if (libToolbarIndex_ == 2) startScan(true);
+            else {
+                const bool open = !config_.libraryDetails;
+                setLibraryDetails(open);
+                if (open) {
+                    libFocus_ = LibFocus::Details;
+                    libDetailAction_ = 0;
+                    bumpFocus();
+                }
+            }
             return;
         }
         if (p & Btn::Up) {
@@ -955,7 +972,7 @@ void App::navigateLibrary(uint32_t p) {
         }
         int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
         if (dx) {
-            libToolbarIndex_ = std::clamp(libToolbarIndex_ + dx, 0, 2);
+            libToolbarIndex_ = std::clamp(libToolbarIndex_ + dx, 0, 3);
             dirty_ = true;
         }
         return;
@@ -963,6 +980,7 @@ void App::navigateLibrary(uint32_t p) {
 
     if (libFocus_ == LibFocus::Details) {
         if (p & Btn::Back) {
+            setLibraryDetails(false);
             libFocus_ = LibFocus::Grid;
             dirty_ = true;
             return;
@@ -1066,7 +1084,7 @@ void App::navigateLibrary(uint32_t p) {
     }
     if (p & Btn::Down) {
         const int idx = selectedLibraryIndex();
-        if (idx < 0 || idx + 3 >= static_cast<int>(visible_.size())) {
+        if (idx < 0 || idx + ui_layout::kLibCols >= static_cast<int>(visible_.size())) {
             enterDock();
             return;
         }
@@ -1074,6 +1092,16 @@ void App::navigateLibrary(uint32_t p) {
         return;
     }
     int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    if (dx > 0 && config_.libraryDetails) {
+        const int idx = selectedLibraryIndex();
+        if (idx >= 0 && idx % ui_layout::kLibCols == ui_layout::kLibCols - 1) {
+            libFocus_ = LibFocus::Details;
+            libDetailAction_ = 0;
+            bumpFocus();
+            dirty_ = true;
+            return;
+        }
+    }
     if (dx) moveGridCursor(dx);
 }
 
@@ -1083,7 +1111,7 @@ void App::navigateLibrary(uint32_t p) {
 
 int App::settingsRowCount() const {
     switch (settingsSection_) {
-    case 0: return 10;
+    case 0: return 11;
     case 1: return 11;
     case 2: return 11;
     case 3: return 0;
@@ -1139,6 +1167,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Choice, tr("Шрифт интерфейса", "Interface font"), fontName(config_.font), true,
                         tr("Встроенный Inter или свой шрифт .ttf из папки sdmc:/switch/DeskNX/fonts (подойдут бесплатные шрифты с Google Fonts).",
                            "Built-in Inter or a custom .ttf from sdmc:/switch/DeskNX/fonts (free Google Fonts files work).")});
+        rows.push_back({SettingRow::Toggle, tr("Масштаб UI", "UI scale"),
+                        config_.uiScale == 1 ? tr("Крупный", "Large") : tr("Обычный", "Standard"), true,
+                        tr("Увеличивает текст интерфейса для комфортного чтения на телевизоре. Доступны Обычный и Крупный масштаб.",
+                           "Increases interface text for comfortable reading on a TV. Standard and Large are available.")});
     } else if (section == 1) {
         const int n = static_cast<int>(config_.desktops.size());
         rows.push_back({SettingRow::Action, tr("Менеджер рабочих столов", "Desktop manager"),
@@ -1378,6 +1410,20 @@ void App::changeLanguage(int delta) {
     showToast(config_.language == "ru" ? "Язык изменён: Русский" : "Language changed: English", 0);
 }
 
+void App::toggleUiScale() {
+    config_.uiScale = config_.uiScale == 1 ? 0 : 1;
+    applyPalette();
+    topbarCacheValid_ = false;
+    desktopSceneValid_ = false;
+    libCardSprites_.clear();
+    libCardSpriteKeys_.clear();
+    saveConfig();
+    dirty_ = true;
+    showToast(config_.uiScale == 1 ? tr("Масштаб UI: крупный", "UI scale: large")
+                                   : tr("Масштаб UI: обычный", "UI scale: standard"),
+              0);
+}
+
 void App::toggleAnimations() {
     config_.animations = !config_.animations;
     if (!config_.animations) {
@@ -1386,7 +1432,7 @@ void App::toggleAnimations() {
         focusAnim_ = 1.0f;
         focusAnimActive_ = false;
         libScrollRow_ = static_cast<float>(libScrollTargetRow_);
-        settingsScroll_ = static_cast<float>(settingsTopRow_ * 52);
+        settingsScroll_ = static_cast<float>(settingsTopRow_) * ui_layout::kSetRowStep;
         transActive_ = false;
         cardMorphs_.clear();
     } else {
@@ -1459,12 +1505,12 @@ void App::changeBehaviorSetting(int index) {
 
 void App::ensureSettingsRowVisible() {
     const int count = settingsRowCount();
-    const int visible = 7;
+    const int visible = ui_layout::kSetVisibleRows;
     int top = std::clamp(settingsTopRow_, 0, std::max(0, count - visible));
     if (settingsRow_ < top) top = settingsRow_;
     else if (settingsRow_ >= top + visible) top = settingsRow_ - visible + 1;
     settingsTopRow_ = std::clamp(top, 0, std::max(0, count - visible));
-    if (!config_.animations) settingsScroll_ = static_cast<float>(settingsTopRow_ * 52);
+    if (!config_.animations) settingsScroll_ = static_cast<float>(settingsTopRow_) * ui_layout::kSetRowStep;
 }
 
 void App::openSectionShortcut(int section) {
@@ -1505,6 +1551,9 @@ void App::changeSetting(int delta) {
             toggleClock24();
         } else if (row == 9) {
             changeFont(delta);
+        } else if (row == 10) {
+            if ((config_.uiScale == 1) == want) return;
+            toggleUiScale();
         }
     } else if (settingsSection_ == 1) {
         if (row == 1) switchDesktop(delta, true);
@@ -1537,6 +1586,7 @@ void App::activateSetting() {
         } else if (row == 7) toggleWallpaperEffects();
         else if (row == 8) toggleClock24();
         else if (row == 9) changeFont(1);
+        else if (row == 10) toggleUiScale();
     } else if (settingsSection_ == 1) {
         if (row == 0) openDesktopManager();
         else if (row == 1) changeSetting(1);

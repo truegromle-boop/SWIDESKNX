@@ -96,7 +96,9 @@ void App::navigateProfiles(uint32_t p) {
 
 void App::drawProfilesOverlay(Canvas &c) {
     c.fillRect(0.0f, 0.0f, kW, kH, pal_.dark ? rgba255(4, 7, 16, 178) : rgba255(10, 16, 30, 96));
-    const float pw = 640.0f, ph = 600.0f;
+    const int rowCount = std::clamp(static_cast<int>(profiles_.size()), 0, 5);
+    const float pw = 640.0f;
+    const float ph = rowCount == 0 ? 310.0f : (168.0f + static_cast<float>(rowCount) * 74.0f);
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     addHit("profile:outside", 0.0f, 0.0f, kW, kH);
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);

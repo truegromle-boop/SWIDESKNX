@@ -304,5 +304,81 @@ void App::activatePowerItem(int index) {
 void App::openDiagnostics() {
     overlay_ = Overlay::Diagnostics;
     focusArea_ = FocusArea::Content;
+    diagFocus_ = 2;
+    refreshSystem(true);
+    cacheStats_ = platform_.queryCacheStats();
     dirty_ = true;
+}
+
+void App::activateDiagAction(int index) {
+    if (index == 0) {
+        platform_.clearCache("");
+        cacheStats_ = platform_.queryCacheStats();
+        showToast(tr("Кэш очищен", "Cache cleared"), 1);
+        dirty_ = true;
+    } else if (index == 1) {
+        const bool ok = platform_.saveDiagnosticsReport(buildDiagnosticsReport());
+        showToast(ok ? tr("Отчёт сохранён: DeskNX/diagnostics.txt", "Report saved: DeskNX/diagnostics.txt")
+                     : tr("Не удалось сохранить отчёт", "Could not save report"),
+                  ok ? 1 : 2);
+        dirty_ = true;
+    } else {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+    }
+}
+
+void App::navigateDiagnostics(uint32_t p) {
+    if (p & (Btn::Back | Btn::Context)) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    if (dx) {
+        diagFocus_ = ((diagFocus_ + dx) % 3 + 3) % 3;
+        bumpFocus();
+        dirty_ = true;
+    }
+    if (p & Btn::Confirm) activateDiagAction(diagFocus_);
+}
+
+// ---------------------------------------------------------------------------
+// First-run onboarding (language, theme, UI scale)
+// ---------------------------------------------------------------------------
+
+void App::onboardingChange(int row, int delta) {
+    if (row == 0) changeLanguage(delta);
+    else if (row == 1) changeTheme(delta >= 0 ? 1 : -1);
+    else if (row == 2) toggleUiScale();
+    dirty_ = true;
+}
+
+void App::closeOnboarding() {
+    overlay_ = Overlay::None;
+    focusArea_ = FocusArea::Content;
+    dirty_ = true;
+}
+
+void App::navigateOnboarding(uint32_t p) {
+    if (p & Btn::Back) {
+        closeOnboarding();
+        return;
+    }
+    int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
+    if (dy) {
+        onboardingFocus_ = ((onboardingFocus_ + dy) % 4 + 4) % 4;
+        bumpFocus();
+        dirty_ = true;
+        return;
+    }
+    int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    if (dx && onboardingFocus_ < 3) {
+        onboardingChange(onboardingFocus_, dx);
+        return;
+    }
+    if (p & Btn::Confirm) {
+        if (onboardingFocus_ < 3) onboardingChange(onboardingFocus_, 1);
+        else closeOnboarding();
+    }
 }

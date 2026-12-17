@@ -27,6 +27,13 @@ public:
     bool loadConfigFile(std::string &out, bool backup) override;
     bool saveConfigFile(const std::string &data, bool rotateBackup) override;
     void quarantineCorruptConfig() override;
+    void quarantineConfigAsCrash() override;
+    int loadBootAttempt() override;
+    void saveBootAttempt(int attempts) override;
+    void markBootHealthy() override;
+    bool saveDiagnosticsReport(const std::string &text) override;
+    std::vector<CacheCategory> queryCacheStats() override;
+    bool clearCache(const std::string &category) override;
 
     bool scanGamesBegin(bool forceRefresh, std::string &error) override;
     ScanStepStatus scanGamesNext(DiscoveredGame &out, std::string &error) override;

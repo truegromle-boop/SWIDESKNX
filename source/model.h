@@ -80,6 +80,8 @@ struct Config {
     bool reduceMotion = false;
     bool wallpaperEffects = true; // decorative wallpaper glows/ribbons
     bool clock24 = true;
+    int uiScale = 0;              // 0 = normal, 1 = large (TV readability)
+    bool libraryDetails = false;  // library side drawer (collapsed by default)
     int activeDesktop = 0;
     std::string sort = "name";   // name | recent | size
     std::string filter = "all";  // all | game | homebrew | widget | favorites | recent

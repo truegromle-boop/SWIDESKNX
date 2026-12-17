@@ -28,6 +28,10 @@ public:
     // customFont (optional loader path) replaces all four Inter weights with one TTF.
     bool init(const ResourceLoader &loader, const std::string &customFont = std::string());
     bool ready() const;
+    // Global text scale (accessibility / TV readability). Applies to metrics
+    // and rendering uniformly so layout code keeps working in logical pixels.
+    void setScale(float scale);
+    float scale() const;
 
     float width(FontWeight w, float size, const std::string &utf8) const;
     float width(const TextStyle &st, const std::string &utf8) const;

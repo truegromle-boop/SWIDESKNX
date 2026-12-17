@@ -46,7 +46,23 @@ bool App::init() {
         return false;
     }
     LOG_INFO("app: loading config");
-    loadInitialConfig();
+    bootAttempts_ = platform_.loadBootAttempt();
+    if (bootAttempts_ >= 3) {
+        // Boot guard: repeated unfinished starts quarantine the active config
+        // and bring up safe defaults so a crash loop cannot brick the launcher.
+        LOG_WARN("app: safe mode after %d unfinished starts", bootAttempts_);
+        platform_.quarantineConfigAsCrash();
+        const Lang lang = platform_.defaultLanguage() == "en" ? Lang::En : Lang::Ru;
+        config_ = defaultConfig(lang);
+        safeModeActive_ = true;
+        skipRotateOnce_ = true;
+        pendingToastText_ = tr("Безопасный режим: настройки сброшены после сбоев. Копия — в config.json.crash",
+                               "Safe mode: settings were reset after repeated crashes. Copy saved as config.json.crash");
+        pendingToastKind_ = 2;
+    } else {
+        platform_.saveBootAttempt(bootAttempts_ + 1);
+        loadInitialConfig();
+    }
 
     LOG_INFO("app: loading fonts");
     customFonts_ = platform_.listCustomFonts();
@@ -70,7 +86,9 @@ bool App::init() {
     LOG_INFO("app: building widget catalog and placeholders");
     buildCatalog();
     buildPlaceholders();
-    if (config_.firstRun) ensureFirstRunWidgets();
+    // First run is game-first: no automatic dashboard widgets. Installed games
+    // and homebrew are placed on the home desktop after the initial scan; users
+    // can add widgets later from Tools -> Add Widgets.
     rebuildVisible();
     libSelectedId_ = visible_.empty() ? std::string() : visible_.front();
     rebuildVisible();
@@ -91,6 +109,12 @@ bool App::init() {
     screen_ = Screen::Desktop;
     settingsReturn_ = Screen::Desktop;
     overlay_ = Overlay::None;
+    if (config_.firstRun && !safeModeActive_) {
+        // Short first-run setup: language, theme/mood and UI scale, then a
+        // game-first home screen (installed games/homebrew appear after scan).
+        overlay_ = Overlay::Onboarding;
+        onboardingFocus_ = 0;
+    }
     deskFocusIndex_ = config_.desktops[static_cast<size_t>(di)].cards.empty() ? -1 : 0;
     focusAnim_ = 1.0f;
     focusAnimActive_ = false;
@@ -109,6 +133,11 @@ bool App::init() {
 }
 
 void App::shutdown() {
+    if (!bootHealthyMarked_) {
+        platform_.markBootHealthy();
+        bootHealthyMarked_ = true;
+    }
+    platform_.sgdbCancel();
     flushConfigSave();
     platform_.shutdown();
 }
@@ -165,6 +194,7 @@ bool App::loadInitialConfig() {
 void App::applyPalette() {
     pal_ = makePalette(config_.theme, config_.accent);
     gActivePalette = &pal_;
+    text_.setScale(config_.uiScale == 1 ? 1.15f : 1.0f);
     const bool flat = pal_.chrome == ThemeChrome::Win98;
     gUiStyle.cornerScale = pal_.cornerScale;
     gUiStyle.flatFills = flat;
@@ -529,26 +559,33 @@ void App::autoPopulateFirstRun() {
     Desktop &d = config_.desktops[static_cast<size_t>(
         std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1))];
     struct Slot { int c, r, w, h; };
-    static const Slot slots[4] = {{0, 0, 2, 2}, {2, 0, 2, 2}, {0, 2, 2, 1}, {2, 2, 2, 1}};
+    // Up to six game/homebrew tiles: three large 2x2 tiles on top, three wide
+    // 2x1 tiles below. Widgets stay opt-in so the home screen launches games.
+    static const Slot slots[6] = {{0, 0, 2, 2}, {2, 0, 2, 2}, {4, 0, 2, 2},
+                                  {0, 2, 2, 1}, {2, 2, 2, 1}, {4, 2, 2, 1}};
 
-    std::vector<LibraryItem *> games;
-    for (auto &kv : items_) {
-        LibraryItem &li = kv.second;
-        if (li.type == ObjType::Game && li.available && !li.pending) games.push_back(&li);
+    std::vector<LibraryItem *> picks;
+    for (ObjType want : {ObjType::Game, ObjType::Homebrew}) {
+        std::vector<LibraryItem *> group;
+        for (auto &kv : items_) {
+            LibraryItem &li = kv.second;
+            if (li.type == want && li.available && !li.pending) group.push_back(&li);
+        }
+        std::sort(group.begin(), group.end(), [&](const LibraryItem *a, const LibraryItem *b) {
+            std::string na = lowerAsciiRu(displayTitle(*a)), nb = lowerAsciiRu(displayTitle(*b));
+            if (na != nb) return na < nb;
+            return a->id < b->id;
+        });
+        for (LibraryItem *li : group) picks.push_back(li);
     }
-    std::sort(games.begin(), games.end(), [&](const LibraryItem *a, const LibraryItem *b) {
-        std::string na = lowerAsciiRu(displayTitle(*a)), nb = lowerAsciiRu(displayTitle(*b));
-        if (na != nb) return na < nb;
-        return a->id < b->id;
-    });
 
-    size_t gi = 0;
+    size_t pi = 0;
     for (const Slot &s : slots) {
-        while (gi < games.size() && (findCardIndex(d, games[gi]->id) >= 0 || !games[gi]->available)) ++gi;
-        if (gi >= games.size()) break;
+        while (pi < picks.size() && findCardIndex(d, picks[pi]->id) >= 0) ++pi;
+        if (pi >= picks.size()) break;
         if (!cardFits(d, s.c, s.r, s.w, s.h)) continue;
-        placeCard(d, games[gi]->id, ObjType::Game, displayTitle(*games[gi]), s.w, s.h, s.c, s.r);
-        ++gi;
+        placeCard(d, picks[pi]->id, picks[pi]->type, displayTitle(*picks[pi]), s.w, s.h, s.c, s.r);
+        ++pi;
     }
     config_.firstRun = false;
     saveConfig();
@@ -824,12 +861,12 @@ void App::updateIcons(float dt) {
         for (const Card &card : d.cards) add(card.itemId);
     }
     if (screen_ == Screen::Library) {
-        // The grid is 3 columns; only nearby rows are visible in the viewport.
+        // Only rows near the viewport need eager icon decoding.
         const int firstRow = std::max(0, static_cast<int>(std::floor(libScrollRow_)));
         const int lastRow = firstRow + 4;
         for (int row = firstRow; row <= lastRow; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                const size_t idx = static_cast<size_t>(row * 3 + col);
+            for (int col = 0; col < ui_layout::kLibCols; ++col) {
+                const size_t idx = static_cast<size_t>(row * ui_layout::kLibCols + col);
                 if (idx < visible_.size()) add(visible_[idx]);
             }
         }
@@ -970,12 +1007,12 @@ void App::ensureGridVisible() {
     }
     int idx = selectedLibraryIndex();
     if (idx < 0) idx = 0;
-    int row = idx / 3;
+    int row = idx / ui_layout::kLibCols;
     int top = libScrollTargetRow_;
     if (row < top) top = row;
-    if (row > top + 2) top = row - 2;
-    int rows = (static_cast<int>(visible_.size()) + 2) / 3;
-    int maxTop = std::max(0, rows - 3);
+    if (row > top + ui_layout::kLibVisibleRows - 1) top = row - (ui_layout::kLibVisibleRows - 1);
+    int rows = (static_cast<int>(visible_.size()) + ui_layout::kLibCols - 1) / ui_layout::kLibCols;
+    int maxTop = std::max(0, rows - ui_layout::kLibVisibleRows);
     libScrollTargetRow_ = std::clamp(top, 0, maxTop);
 }
 
@@ -1254,13 +1291,13 @@ void App::navigate(uint32_t p) {
         navigatePowerMenu(p);
         return;
     case Overlay::Diagnostics:
-        if (p & (Btn::Confirm | Btn::Back | Btn::Context)) {
-            overlay_ = Overlay::None;
-            dirty_ = true;
-        }
+        navigateDiagnostics(p);
         return;
     case Overlay::Wallpapers:
         navigateWallpaperPicker(p);
+        return;
+    case Overlay::Onboarding:
+        navigateOnboarding(p);
         return;
     case Overlay::None:
         break;
@@ -1289,6 +1326,14 @@ void App::navigate(uint32_t p) {
 void App::handleAction(const std::string &action) {
     if (action.empty() || action == "swallow" || action == "noop" || action == "menu:disabled") return;
     if (action == "sgdb:none") return;
+    if (startsWith(action, "onboarding:")) {
+        if (action == "onboarding:panel") return;
+        if (action == "onboarding:lang") onboardingChange(0, 1);
+        else if (action == "onboarding:theme") onboardingChange(1, 1);
+        else if (action == "onboarding:scale") onboardingChange(2, 1);
+        else if (action == "onboarding:start") closeOnboarding();
+        return;
+    }
     if (action == "top:settings") {
         if (screen_ != Screen::Settings) settingsReturn_ = screen_;
         overlay_ = Overlay::None;
@@ -1413,6 +1458,12 @@ void App::handleAction(const std::string &action) {
         if (action == "diag:outside" || action == "diag:close") {
             overlay_ = Overlay::None;
             dirty_ = true;
+        } else if (action == "diag:clear") {
+            diagFocus_ = 0;
+            activateDiagAction(0);
+        } else if (action == "diag:report") {
+            diagFocus_ = 1;
+            activateDiagAction(1);
         }
         return;
     }
@@ -1450,11 +1501,29 @@ void App::handleAction(const std::string &action) {
         }
         return;
     }
-    if (action == "sgdb:close" || action == "sgdb:back") {
-        if (!sgdb_.busy) {
+    if (action == "sgdb:close") {
+        if (sgdb_.busy) platform_.sgdbCancel();
+        overlay_ = Overlay::None;
+        sgdb_.active = false;
+        sgdb_.busy = false;
+        dirty_ = true;
+        return;
+    }
+    if (action == "sgdb:back") {
+        if (sgdb_.busy) return;
+        if (sgdb_.stage == 2) {
+            sgdb_.stage = 1;
+            sgdb_.error.clear();
+        } else {
             overlay_ = Overlay::None;
             sgdb_.active = false;
-            dirty_ = true;
+        }
+        dirty_ = true;
+        return;
+    }
+    if (action == "sgdb:retry") {
+        if (!sgdb_.busy && sgdb_.stage == 5 && !sgdb_.itemId.empty() && !config_.steamGridDbKey.empty()) {
+            openSteamGridPicker(sgdb_.itemId);
         }
         return;
     }
@@ -1745,6 +1814,26 @@ void App::handleAction(const std::string &action) {
 
     // ----- library -----
     if (startsWith(action, "lib:")) {
+        if (action == "lib:details:panel") return;
+        if (action == "lib:details-toggle") {
+            const bool open = !config_.libraryDetails;
+            setLibraryDetails(open);
+            if (open) {
+                libFocus_ = LibFocus::Details;
+                libDetailAction_ = 0;
+                bumpFocus();
+            } else {
+                libFocus_ = LibFocus::Grid;
+                dirty_ = true;
+            }
+            return;
+        }
+        if (action == "lib:details-close") {
+            setLibraryDetails(false);
+            libFocus_ = LibFocus::Grid;
+            dirty_ = true;
+            return;
+        }
         if (action == "lib:search") {
             libFocus_ = LibFocus::Toolbar;
             libToolbarIndex_ = 0;
@@ -1904,8 +1993,17 @@ void App::handleAction(const std::string &action) {
 bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     static bool firstRenderLogged = false;
     static bool firstRenderDone = false;
+    const auto workStart = std::chrono::steady_clock::now();
     dt = std::clamp(dt, 0.001f, 0.05f);
     animTime_ += dt;
+    if (!bootHealthyMarked_) {
+        bootHealthyTimer_ += dt;
+        if (bootHealthyTimer_ >= 2.0f) {
+            platform_.markBootHealthy();
+            bootHealthyMarked_ = true;
+            LOG_INFO("app: boot healthy marker written");
+        }
+    }
     const float fpsSample = 1.0f / dt;
     if (fps_ <= 0.0f) {
         fps_ = fpsSample;
@@ -1978,8 +2076,8 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         libScrollRow_ = static_cast<float>(libScrollTargetRow_);
         dirty_ = true;
     }
-    if (settingsScroll_ != static_cast<float>(settingsTopRow_ * 52.0f)) {
-        settingsScroll_ = static_cast<float>(settingsTopRow_ * 52.0f);
+    if (settingsScroll_ != static_cast<float>(settingsTopRow_) * ui_layout::kSetRowStep) {
+        settingsScroll_ = static_cast<float>(settingsTopRow_) * ui_layout::kSetRowStep;
         dirty_ = true;
     }
     updateCardMorphs(dt);
@@ -2046,6 +2144,27 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();
+
+    // Frame-work telemetry for diagnostics (excludes the 60 Hz sleep in main).
+    const float workMs =
+        static_cast<float>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - workStart).count());
+    if (frameSamples_.empty()) frameSamples_.assign(120, 0.0f);
+    frameSamples_[frameSampleCursor_] = workMs;
+    frameSampleCursor_ = (frameSampleCursor_ + 1) % frameSamples_.size();
+    ++totalFrames_;
+    if (workMs > 20.0f) ++slowFrames_;
+    float sum = 0.0f, mx = 0.0f;
+    for (float v : frameSamples_) {
+        sum += v;
+        if (v > mx) mx = v;
+    }
+    frameWorkAvgMs_ = sum / static_cast<float>(frameSamples_.size());
+    frameWorkMaxMs_ = mx;
+    float sorted[120];
+    const size_t n = std::min<size_t>(frameSamples_.size(), 120u);
+    for (size_t i = 0; i < n; ++i) sorted[i] = frameSamples_[i];
+    std::sort(sorted, sorted + n);
+    frameWorkP95Ms_ = n ? sorted[static_cast<size_t>(static_cast<float>(n - 1) * 0.95f)] : 0.0f;
     return redrawn;
 }
 

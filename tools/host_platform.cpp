@@ -1,6 +1,7 @@
 #include "host_platform.h"
 
 #include "../source/gfx.h"
+#include "../source/model.h"
 #include "../source/album_util.h"
 #include "../vendor/stb_image.h"
 
@@ -165,6 +166,124 @@ void HostPlatform::quarantineCorruptConfig() {
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::rename(cfgPath("config.json"), cfgPath("config.json.corrupt"), ec);
+}
+
+void HostPlatform::quarantineConfigAsCrash() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::remove(cfgPath("config.json.crash"), ec);
+    fs::rename(cfgPath("config.json"), cfgPath("config.json.crash"), ec);
+}
+
+int HostPlatform::loadBootAttempt() {
+    std::string text;
+    if (!readFile(cfgPath("boot.state"), text)) return 0;
+    int v = 0;
+    if (!parseIntStrict(trimCopy(text), v)) return 0;
+    return std::clamp(v, 0, 99);
+}
+
+void HostPlatform::saveBootAttempt(int attempts) {
+    std::error_code ec;
+    std::filesystem::create_directories(cfgDir_, ec);
+    (void)writeFile(cfgPath("boot.state"), std::to_string(std::clamp(attempts, 0, 99)));
+}
+
+void HostPlatform::markBootHealthy() {
+    std::error_code ec;
+    std::filesystem::remove(cfgPath("boot.state"), ec);
+}
+
+bool HostPlatform::saveDiagnosticsReport(const std::string &text) {
+    std::error_code ec;
+    std::filesystem::create_directories(cfgDir_, ec);
+    return writeFile(cfgPath("diagnostics.txt"), text);
+}
+
+std::vector<CacheCategory> HostPlatform::queryCacheStats() {
+    namespace fs = std::filesystem;
+    std::vector<CacheCategory> out;
+    auto dirStats = [](const std::string &dir, const std::string &prefix, const std::string &suffix, bool coverOnly) {
+        CacheCategory cat;
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) return cat;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const std::string name = it->path().filename().string();
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0) continue;
+            if (coverOnly) {
+                if (name.rfind("_preview_", 0) == 0) continue;
+                if (name.size() < 5 || name.compare(name.size() - 4, 4, ".img") != 0) continue;
+            } else {
+                if (!prefix.empty() && name.rfind(prefix, 0) != 0) continue;
+                if (!suffix.empty() && (name.size() < suffix.size() ||
+                                        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0))
+                    continue;
+            }
+            cat.bytes += it->file_size(fec);
+            ++cat.files;
+        }
+        return cat;
+    };
+    auto add = [&](const char *id, const std::string &dir, const char *prefix, const char *suffix, bool coverOnly) {
+        CacheCategory c = dirStats(dir, prefix ? prefix : "", suffix ? suffix : "", coverOnly);
+        c.id = id;
+        out.push_back(std::move(c));
+    };
+    add("icons", cfgDir_ + "/cache/icons", nullptr, nullptr, false);
+    add("thumbs", cfgDir_ + "/cache/wallpapers", nullptr, nullptr, false);
+    add("previews", cfgDir_ + "/covers", "_preview_", nullptr, false);
+    add("covers", cfgDir_ + "/covers", nullptr, nullptr, true);
+    CacheCategory meta;
+    meta.id = "metadata";
+    std::error_code ec;
+    if (fs::is_directory(cfgDir_ + "/cache", ec)) {
+        for (fs::directory_iterator it(cfgDir_ + "/cache", ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const std::string name = it->path().filename().string();
+            if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".tsv") == 0) {
+                meta.bytes += it->file_size(fec);
+                ++meta.files;
+            }
+        }
+    }
+    out.push_back(std::move(meta));
+    return out;
+}
+
+bool HostPlatform::clearCache(const std::string &category) {
+    namespace fs = std::filesystem;
+    const std::string cat = category.empty() ? "all" : category;
+    std::error_code ec;
+    auto clearDir = [](const std::string &dir, bool previewsOnly) {
+        std::error_code ec2;
+        if (!fs::is_directory(dir, ec2)) return;
+        std::vector<fs::path> victims;
+        for (fs::directory_iterator it(dir, ec2), end; !ec2 && it != end; it.increment(ec2)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const std::string name = it->path().filename().string();
+            if (previewsOnly && name.rfind("_preview_", 0) != 0) continue;
+            victims.push_back(it->path());
+        }
+        for (const auto &p : victims) fs::remove(p, ec2);
+    };
+    if (cat == "all" || cat == "icons") clearDir(cfgDir_ + "/cache/icons", false);
+    if (cat == "all" || cat == "thumbs") clearDir(cfgDir_ + "/cache/wallpapers", false);
+    if (cat == "all" || cat == "previews") clearDir(cfgDir_ + "/covers", true);
+    if (cat == "all" || cat == "metadata") {
+        if (fs::is_directory(cfgDir_ + "/cache", ec)) {
+            for (fs::directory_iterator it(cfgDir_ + "/cache", ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code fec;
+                if (!it->is_regular_file(fec)) continue;
+                const std::string name = it->path().filename().string();
+                if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".tsv") == 0) fs::remove(it->path(), fec);
+            }
+        }
+    }
+    return true;
 }
 
 bool HostPlatform::scanGamesBegin(bool forceRefresh, std::string &error) {
@@ -382,12 +501,17 @@ std::vector<AlbumScreenshot> HostPlatform::listAlbumScreenshots() {
 
 bool HostPlatform::loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) {
     std::string bytes;
-    if (!readFile(path, bytes) || bytes.empty()) return false;
+    if (!readFile(path, bytes) || bytes.empty() || bytes.size() > 16u * 1024u * 1024u) return false;
+    int iw = 0, ih = 0, ic = 0;
+    if (!stbi_info_from_memory(reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()),
+                               &iw, &ih, &ic))
+        return false;
+    if (!desknx::img::dimensionsAllowed(iw, ih)) return false;
     int w = 0, h = 0, ch = 0;
     unsigned char *px = stbi_load_from_memory(reinterpret_cast<const unsigned char *>(bytes.data()),
                                              static_cast<int>(bytes.size()), &w, &h, &ch, 4);
     if (!px) return false;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+    if (!desknx::img::dimensionsAllowed(w, h)) {
         stbi_image_free(px);
         return false;
     }

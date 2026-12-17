@@ -100,6 +100,28 @@ void ensureCacheDirs() {
     if (!pathIsDirectory(kFontsDir)) mkdir(kFontsDir, 0777);
 }
 
+// Remove leftovers from interrupted cache/temp writes. Config itself is handled
+// atomically by saveConfigFile, so only abandoned temp artefacts are touched.
+void cleanupStaleTempFiles() {
+    size_t removed = 0;
+    auto wipe = [&](const std::string &dir) {
+        DIR *d = opendir(dir.c_str());
+        if (!d) return;
+        while (struct dirent *ent = readdir(d)) {
+            const std::string name = ent->d_name;
+            if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0) {
+                if (remove((dir + "/" + name).c_str()) == 0) ++removed;
+            }
+        }
+        closedir(d);
+    };
+    wipe(kCacheDir);
+    wipe(kCacheIconsDir);
+    wipe(kCacheWallpapersDir);
+    wipe(kCoversDir);
+    if (removed) LOG_INFO("platform: removed stale tmp files=%zu", removed);
+}
+
 std::string tsvClean(const std::string &s) {
     std::string r = s;
     for (char &c : r) {
@@ -134,12 +156,22 @@ bool saveCachedJpegPath(const std::string &filePath, const unsigned char *data, 
     if (!data || len < 4 || len > kMaxIconBytes) return false;
     if (data[0] != 0xFF || data[1] != 0xD8) return false; // not a JPEG
     ensureCacheDirs();
-    FILE *f = std::fopen(filePath.c_str(), "wb");
+    const std::string tmp = filePath + ".tmp";
+    FILE *f = std::fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = std::fwrite(data, 1, len, f) == len;
     if (ok) ok = std::fflush(f) == 0;
     if (std::fclose(f) != 0) ok = false;
-    return ok;
+    if (!ok) {
+        remove(tmp.c_str());
+        return false;
+    }
+    remove(filePath.c_str());
+    if (rename(tmp.c_str(), filePath.c_str()) != 0) {
+        remove(tmp.c_str());
+        return false;
+    }
+    return true;
 }
 
 bool readCachedJpegPath(const std::string &filePath, Image &out) {
@@ -329,10 +361,14 @@ bool pickNacpText(const NacpStruct &nacp, const std::string &lang, std::string &
 
 bool decodeJpegImage(const unsigned char *data, int len, Image &out) {
     if (!data || len <= 0) return false;
+    // Check header dimensions before stb allocates the decoded RGBA buffer.
+    int iw = 0, ih = 0, ic = 0;
+    if (!stbi_info_from_memory(data, len, &iw, &ih, &ic)) return false;
+    if (!desknx::img::dimensionsAllowed(iw, ih, 2048, 4ull * 1024ull * 1024ull)) return false;
     int w = 0, h = 0, channels = 0;
     unsigned char *px = stbi_load_from_memory(data, len, &w, &h, &channels, 4);
     if (!px) return false;
-    if (w <= 0 || h <= 0 || w > 2048 || h > 2048) {
+    if (!desknx::img::dimensionsAllowed(w, h, 2048, 4ull * 1024ull * 1024ull)) {
         stbi_image_free(px);
         return false;
     }
@@ -481,6 +517,98 @@ bool saveCachedRawImage(const std::string &file, const Image &img) {
 // (otherwise it returns LibnxError_BadInput = 0x1759 and the worker never starts).
 alignas(0x1000) u8 gSgdbThreadStack[0x80000];
 
+struct SgdbCancelToken {
+    int cancelled = 0;
+};
+
+struct SgdbJob {
+    int request = 0;
+    int kind = 0;
+    int assetIndex = -1;
+    int previewToken = 0;
+    uint64_t revision = 0;
+    uint64_t gameId = 0;
+    std::string apiKey;
+    std::string title;
+    std::string itemId;
+    std::string url;
+    std::string tmpPath;
+    std::string finalPath;
+};
+
+// Owned by the main thread while a worker is alive. The worker only touches
+// this state object (passed by pointer) and never dereferences SwitchPlatform,
+// so shutting down or superseding cannot leave a dangling `this`.
+struct SgdbThreadState {
+    SgdbJob job;
+    std::vector<SgdbMatch> matches;
+    std::vector<SgdbAsset> assets;
+    std::string previewPath;
+    SgdbSnapshot result;
+    std::shared_ptr<SgdbCancelToken> cancel = std::make_shared<SgdbCancelToken>();
+    int done = 0;
+    bool ru = true;
+};
+
+std::string sgdbErrorCodeFor(const std::string &raw) {
+    if (raw.find("API key rejected") != std::string::npos) return "key_rejected";
+    if (raw.find("response too large") != std::string::npos) return "response_too_large";
+    if (raw.find("Request cancelled") != std::string::npos) return "cancelled";
+    if (raw.find("Enter an API key and game title") != std::string::npos) return "missing_query";
+    if (raw.find("Missing API key or SteamGridDB game mapping") != std::string::npos) return "missing_mapping";
+    if (raw.find("HTTP ") != std::string::npos) return "http_error";
+    if (raw.find("Operation timed out") != std::string::npos || raw.find("Timeout") != std::string::npos) return "timeout";
+    if (raw.find("Download failed:") != std::string::npos) return "download_failed";
+    if (raw.find("SteamGridDB:") != std::string::npos) return "network";
+    if (raw.find("Image exceeds 16 MiB") != std::string::npos) return "image_too_large";
+    if (raw.find("Image server returned HTTP") != std::string::npos) return "image_http";
+    if (raw.find("Server did not return a valid") != std::string::npos) return "image_invalid";
+    if (raw.find("Cannot create temporary image") != std::string::npos) return "temp_failed";
+    if (raw.find("Unsupported SteamGridDB image URL") != std::string::npos) return "unsupported_url";
+    if (raw.find("invalid") != std::string::npos || raw.find("Cannot parse") != std::string::npos) return "parse_failed";
+    return "unknown";
+}
+
+std::string localizedSgdbError(const std::string &raw, bool ru) {
+    if (raw.find("API key rejected") != std::string::npos)
+        return ru ? "SteamGridDB отклонил API-ключ" : "SteamGridDB rejected the API key";
+    if (raw.find("response too large") != std::string::npos)
+        return ru ? "Ответ SteamGridDB слишком большой" : "SteamGridDB response is too large";
+    if (raw.find("Request cancelled") != std::string::npos) return ru ? "Запрос отменён" : "Request cancelled";
+    if (raw.find("Enter an API key and game title") != std::string::npos)
+        return ru ? "Укажите API-ключ и название игры" : "Enter an API key and game title";
+    if (raw.find("Missing API key or SteamGridDB game mapping") != std::string::npos)
+        return ru ? "Не указан API-ключ или игра SteamGridDB" : "Missing API key or SteamGridDB game mapping";
+    if (raw.find("Operation timed out") != std::string::npos)
+        return ru ? "Превышено время ожидания сети" : "Network request timed out";
+    if (raw.find("SteamGridDB response invalid") != std::string::npos)
+        return ru ? "Некорректный ответ SteamGridDB" : "Invalid SteamGridDB response";
+    if (raw.find("Cannot parse SteamGridDB") != std::string::npos)
+        return ru ? "Не удалось разобрать ответ SteamGridDB" : "Cannot parse SteamGridDB response";
+    if (raw.find("Image exceeds 16 MiB") != std::string::npos)
+        return ru ? "Изображение больше 16 МБ" : "Image exceeds 16 MiB";
+    if (raw.find("Image server returned HTTP") != std::string::npos) {
+        const size_t p = raw.find("HTTP");
+        return ru ? "Сервер изображения вернул " + raw.substr(p) : raw;
+    }
+    if (raw.find("Server did not return a valid") != std::string::npos)
+        return ru ? "Сервер вернул файл неподдерживаемого формата" : "Server did not return a valid PNG/JPEG image";
+    if (raw.find("Download failed:") != std::string::npos)
+        return ru ? "Ошибка загрузки изображения" : raw;
+    if (raw.find("SteamGridDB:") != std::string::npos)
+        return ru ? "Сетевая ошибка SteamGridDB" : raw;
+    if (raw.find("Cannot create temporary image") != std::string::npos)
+        return ru ? "Не удалось создать временный файл" : "Cannot create temporary image";
+    if (raw.find("Unsupported SteamGridDB image URL") != std::string::npos)
+        return ru ? "Неподдерживаемая ссылка на изображение" : "Unsupported SteamGridDB image URL";
+    if (raw.find("HTTP ") != std::string::npos) return raw;
+    if (raw.find("Could not save") != std::string::npos || raw.find("Cannot save") != std::string::npos)
+        return ru ? "Не удалось сохранить файл" : raw;
+    if (raw.find("File is not PNG/JPEG") != std::string::npos)
+        return ru ? "Файл не является PNG/JPEG" : "File is not PNG/JPEG";
+    return raw;
+}
+
 // Smallest legal controller count is 0; each physical controller adds one.
 class SwitchPlatform final : public Platform {
 public:
@@ -491,7 +619,10 @@ public:
         romfsOk_ = R_SUCCEEDED(rc);
         logWriteResult(romfsOk_ ? LogLevel::Info : LogLevel::Warn, "platform: romfsInit", rc);
         if (!ensureConfigDir()) LOG_WARN("platform: config dir unavailable");
-        else ensureCacheDirs();
+        else {
+            ensureCacheDirs();
+            cleanupStaleTempFiles();
+        }
 
         LOG_INFO("platform: setsysInitialize");
         rc = setsysInitialize();
@@ -580,19 +711,14 @@ public:
 
     void shutdown() override {
         LOG_INFO("platform: shutdown begin");
-        if (sgdbThreadRunning_ && __atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
-            const SgdbSnapshot tmp = sgdbPoll();
-            (void)tmp;
+        cancelAndJoinSgdbWorker();
+        if (sgdbCurlInited_) {
+            curl_global_cleanup();
+            sgdbCurlInited_ = false;
         }
-        if (!sgdbThreadRunning_) {
-            if (sgdbCurlInited_) {
-                curl_global_cleanup();
-                sgdbCurlInited_ = false;
-            }
-            if (sgdbSocketInited_) {
-                socketExit();
-                sgdbSocketInited_ = false;
-            }
+        if (sgdbSocketInited_) {
+            socketExit();
+            sgdbSocketInited_ = false;
         }
         if (psmOk_) psmExit();
         if (nifmOk_) nifmExit();
@@ -961,6 +1087,126 @@ public:
             if (readWholeFile(mainP, data) && writeFileSynced(corP, data)) remove(mainP.c_str());
         }
         logLine("corrupt config quarantined");
+    }
+
+    void quarantineConfigAsCrash() override {
+        const std::string mainP = cfgPath(kMainConfig);
+        const std::string crashP = cfgPath("config.json.crash");
+        remove(crashP.c_str());
+        if (rename(mainP.c_str(), crashP.c_str()) != 0) {
+            // rename failed (unlikely) — copy as fallback so the user's bad
+            // configuration is preserved for inspection.
+            std::string data;
+            if (readWholeFile(mainP, data) && writeFileSynced(crashP, data)) remove(mainP.c_str());
+        }
+        LOG_WARN("platform: config quarantined as crash");
+    }
+
+    int loadBootAttempt() override {
+        std::string data;
+        if (!readWholeFile(cfgPath("boot.state"), data)) return 0;
+        int v = 0;
+        if (!parseIntStrict(trimCopy(data), v)) return 0;
+        return std::clamp(v, 0, 99);
+    }
+
+    void saveBootAttempt(int attempts) override {
+        if (!ensureConfigDir()) return;
+        (void)writeFileSynced(cfgPath("boot.state"), std::to_string(std::clamp(attempts, 0, 99)));
+    }
+
+    void markBootHealthy() override { remove(cfgPath("boot.state").c_str()); }
+
+    std::vector<CacheCategory> queryCacheStats() override {
+        std::vector<CacheCategory> out;
+        auto addCategory = [&](const std::string &id, const std::string &dir, const char *prefix, const char *suffix,
+                               bool coverFilter = false) {
+            CacheCategory cat;
+            cat.id = id;
+            DIR *d = opendir(dir.c_str());
+            if (d) {
+                while (struct dirent *ent = readdir(d)) {
+                    const std::string name = ent->d_name;
+                    if (name.empty() || name[0] == '.') continue;
+                    const bool isTmp = name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0;
+                    if (isTmp) continue;
+                    if (coverFilter) {
+                        // Custom covers: <16hex>.img; skip _preview_* working files.
+                        if (name.rfind("_preview_", 0) == 0) continue;
+                        if (name.size() < 5 || name.compare(name.size() - 4, 4, ".img") != 0) continue;
+                    } else {
+                        if (prefix && name.rfind(prefix, 0) != 0) continue;
+                        if (suffix) {
+                            const size_t sl = std::strlen(suffix);
+                            if (name.size() < sl || name.compare(name.size() - sl, sl, suffix) != 0) continue;
+                        }
+                    }
+                    struct stat st {};
+                    if (stat((dir + "/" + name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+                    cat.bytes += static_cast<uint64_t>(st.st_size);
+                    ++cat.files;
+                }
+                closedir(d);
+            }
+            out.push_back(std::move(cat));
+        };
+        addCategory("icons", kCacheIconsDir, nullptr, nullptr);
+        addCategory("thumbs", kCacheWallpapersDir, nullptr, nullptr);
+        addCategory("previews", kCoversDir, "_preview_", nullptr);
+        addCategory("covers", kCoversDir, nullptr, nullptr, true);
+        CacheCategory meta;
+        meta.id = "metadata";
+        const char *metaFiles[3] = {kGamesCachePath, kNroCachePath, kNroFilesCachePath};
+        for (const char *path : metaFiles) {
+            struct stat st {};
+            if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+                meta.bytes += static_cast<uint64_t>(st.st_size);
+                ++meta.files;
+            }
+        }
+        out.push_back(std::move(meta));
+        return out;
+    }
+
+    bool clearCache(const std::string &category) override {
+        const std::string cat = category.empty() ? "all" : category;
+        auto clearDir = [&](const std::string &dir, bool previewsOnly) {
+            DIR *d = opendir(dir.c_str());
+            if (!d) return;
+            std::vector<std::string> names;
+            while (struct dirent *ent = readdir(d)) {
+                const std::string name = ent->d_name;
+                if (name.empty() || name[0] == '.') continue;
+                if (previewsOnly && name.rfind("_preview_", 0) != 0) continue;
+                if (!previewsOnly && cat == "covers") continue;
+                names.push_back(name);
+            }
+            closedir(d);
+            for (const std::string &name : names) remove((dir + "/" + name).c_str());
+        };
+        if (cat == "all" || cat == "icons") clearDir(kCacheIconsDir, false);
+        if (cat == "all" || cat == "thumbs") clearDir(kCacheWallpapersDir, false);
+        if (cat == "all" || cat == "previews") clearDir(kCoversDir, true);
+        if (cat == "all" || cat == "metadata") {
+            const char *metaFiles[3] = {kGamesCachePath, kNroCachePath, kNroFilesCachePath};
+            for (const char *path : metaFiles) remove(path);
+        }
+        LOG_INFO("platform: cache cleared category=%s", cat.c_str());
+        return true;
+    }
+
+    bool saveDiagnosticsReport(const std::string &text) override {
+        if (text.empty() || !ensureConfigDir()) return false;
+        const std::string finalPath = cfgPath("diagnostics.txt");
+        const std::string tmpPath = finalPath + ".tmp";
+        if (!writeFileSynced(tmpPath, text)) return false;
+        remove(finalPath.c_str());
+        if (rename(tmpPath.c_str(), finalPath.c_str()) != 0) {
+            remove(tmpPath.c_str());
+            return false;
+        }
+        LOG_INFO("platform: diagnostics report saved (%zu bytes)", text.size());
+        return true;
     }
 
     bool scanGamesBegin(bool forceRefresh, std::string &error) override {
@@ -1638,15 +1884,19 @@ public:
     void sgdbLoadPreview(int assetIndex) override {
         if (assetIndex < 0 || assetIndex >= static_cast<int>(sgdbSnap_.assets.size())) return;
         const SgdbAsset asset = sgdbSnap_.assets[static_cast<size_t>(assetIndex)];
+        const int kind = sgdbSnap_.kind;
+        const int token = ++sgdbPreviewToken_;
         SgdbJob job;
         job.request = 3;
-        job.kind = sgdbSnap_.kind;
+        job.kind = kind;
         job.assetIndex = assetIndex;
         job.url = asset.thumb.empty() ? asset.url : asset.thumb;
-        job.tmpPath = kCoverPreviewTmp;
-        job.finalPath = kCoverPreviewPath;
-        job.previewToken = ++sgdbPreviewToken_;
-        startSgdbJob(std::move(job), SgdbPhase::LoadingPreview, 0, job.kind, assetIndex, job.previewToken);
+        // Unique per-request temporary names: a superseded download can never
+        // race with the next preview over the same file.
+        job.tmpPath = std::string(kCoversDir) + "/_preview_" + std::to_string(token) + ".tmp";
+        job.finalPath = std::string(kCoversDir) + "/_preview_" + std::to_string(token) + ".img";
+        job.previewToken = token;
+        startSgdbJob(std::move(job), SgdbPhase::LoadingPreview, 0, kind, assetIndex, token);
     }
 
     void sgdbApply(const std::string &itemId, int assetIndex) override {
@@ -1654,27 +1904,24 @@ public:
         const SgdbAsset asset = sgdbSnap_.assets[static_cast<size_t>(assetIndex)];
         const std::string finalPath = customCoverPathForItem(itemId);
         if (finalPath.empty()) return;
+        const int kind = sgdbSnap_.kind;
         SgdbJob job;
         job.request = 4;
-        job.kind = sgdbSnap_.kind;
+        job.kind = kind;
         job.assetIndex = assetIndex;
         job.itemId = itemId;
         job.url = asset.url;
         job.finalPath = finalPath;
         job.tmpPath = finalPath + ".tmp";
-        startSgdbJob(std::move(job), SgdbPhase::Applying, 0, job.kind, assetIndex, 0);
+        startSgdbJob(std::move(job), SgdbPhase::Applying, 0, kind, assetIndex, 0);
+    }
+
+    void sgdbCancel() override {
+        if (sgdbActive_) __atomic_store_n(&sgdbActive_->cancel->cancelled, 1, __ATOMIC_RELEASE);
     }
 
     SgdbSnapshot sgdbPoll() override {
-        if (__atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
-            sgdbSnap_ = sgdbPending_;
-            __atomic_store_n(&sgdbPublished_, 0, __ATOMIC_RELEASE);
-            if (sgdbThreadRunning_) {
-                threadWaitForExit(&sgdbThread_);
-                threadClose(&sgdbThread_);
-                sgdbThreadRunning_ = false;
-            }
-        }
+        reapSgdbWorker();
         return sgdbSnap_;
     }
 
@@ -1810,10 +2057,13 @@ public:
         const size_t got = std::fread(bytes.data(), 1, bytes.size(), f);
         std::fclose(f);
         if (got != bytes.size()) return false;
+        int iw = 0, ih = 0, ic = 0;
+        if (!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &iw, &ih, &ic)) return false;
+        if (!desknx::img::dimensionsAllowed(iw, ih)) return false;
         int w = 0, h = 0, ch = 0;
         unsigned char *px = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &ch, 4);
         if (!px) return false;
-        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        if (!desknx::img::dimensionsAllowed(w, h)) {
             stbi_image_free(px);
             return false;
         }
@@ -2054,21 +2304,6 @@ private:
     desknx::nro_scan::Report nroReport_;
     u64 nroTicksStart_ = 0;
 
-    struct SgdbJob {
-        int request = 0;
-        int kind = 0;
-        int assetIndex = -1;
-        int previewToken = 0;
-        uint64_t revision = 0;
-        uint64_t gameId = 0;
-        std::string apiKey;
-        std::string title;
-        std::string itemId;
-        std::string url;
-        std::string tmpPath;
-        std::string finalPath;
-    };
-
     bool ensureSgdbNetwork() {
         if (!sgdbSocketInited_) {
             const Result rc = socketInitializeDefault();
@@ -2081,34 +2316,36 @@ private:
         return sgdbSocketInited_ && sgdbCurlInited_;
     }
 
-    static std::string sgdbErrorText(const std::string &raw) {
-        if (raw.find("API key rejected") != std::string::npos) return languageStaticRu() ? "SteamGridDB отклонил API-ключ" : "SteamGridDB rejected the API key";
-        if (raw.find("response too large") != std::string::npos) return languageStaticRu() ? "Ответ SteamGridDB слишком большой" : "SteamGridDB response is too large";
-        if (raw.find("cancelled") != std::string::npos) return languageStaticRu() ? "Запрос отменён" : "Request cancelled";
-        if (raw.find("HTTP ") != std::string::npos) return raw;
-        return raw;
-    }
-
-    static bool languageStaticRu() {
-        // Worker errors are stored in the snapshot; the UI localizes common phrases.
-        return true;
-    }
-
-    bool startSgdbJob(SgdbJob job, SgdbPhase phase, uint64_t gameId, int kind, int assetIndex, int previewToken) {
-        if (sgdbThreadRunning_) {
-            if (__atomic_load_n(&sgdbPublished_, __ATOMIC_ACQUIRE)) {
-                const SgdbSnapshot tmp = sgdbPoll();
-                (void)tmp;
-            } else {
-                SgdbSnapshot e;
-                e.phase = SgdbPhase::Error;
-                e.request = job.request;
-                e.error = sgdbErrorText("SteamGridDB: previous request is still running");
-                e.revision = ++sgdbRevision_;
-                sgdbSnap_ = std::move(e);
-                return false;
-            }
+    void reapSgdbWorker() {
+        if (!sgdbActive_) {
+            sgdbThreadRunning_ = false;
+            return;
         }
+        if (__atomic_load_n(&sgdbActive_->done, __ATOMIC_ACQUIRE) == 0) return;
+        threadWaitForExit(&sgdbThread_);
+        threadClose(&sgdbThread_);
+        sgdbSnap_ = sgdbActive_->result;
+        sgdbActive_.reset();
+        sgdbThreadRunning_ = false;
+    }
+
+    void cancelAndJoinSgdbWorker() {
+        if (!sgdbActive_) {
+            sgdbThreadRunning_ = false;
+            return;
+        }
+        __atomic_store_n(&sgdbActive_->cancel->cancelled, 1, __ATOMIC_RELEASE);
+        threadWaitForExit(&sgdbThread_);
+        threadClose(&sgdbThread_);
+        sgdbActive_.reset();
+        sgdbThreadRunning_ = false;
+        LOG_INFO("platform: sgdb worker stopped");
+    }
+
+    bool startSgdbJob(SgdbJob job, SgdbPhase phase, uint64_t, int kind, int assetIndex, int previewToken) {
+        // Supersede semantics: a new request cancels and reaps any previous
+        // worker before touching shared state, instead of rejecting the user.
+        cancelAndJoinSgdbWorker();
         SgdbSnapshot st;
         st.phase = phase;
         st.request = job.request;
@@ -2119,6 +2356,8 @@ private:
         st.assets = sgdbSnap_.assets;
         st.previewPath = sgdbSnap_.previewPath;
         st.revision = ++sgdbRevision_;
+        st.error.clear();
+        st.errorCode.clear();
         if (job.request == 1) {
             st.matches.clear();
             st.assets.clear();
@@ -2129,25 +2368,50 @@ private:
         if (!ensureSgdbNetwork()) {
             sgdbSnap_.phase = SgdbPhase::Error;
             sgdbSnap_.error = tr("Сеть недоступна", "Network unavailable");
+            sgdbSnap_.errorCode = "network_unavailable";
             return false;
         }
-        job.revision = sgdbSnap_.revision;
-        sgdbJob_ = std::move(job);
-        Result rc = threadCreate(&sgdbThread_, &SwitchPlatform::sgdbThreadEntry, this, gSgdbThreadStack,
+        auto state = std::make_shared<SgdbThreadState>();
+        state->job = std::move(job);
+        state->job.revision = sgdbSnap_.revision;
+        state->matches = sgdbSnap_.matches;
+        state->assets = sgdbSnap_.assets;
+        state->previewPath = sgdbSnap_.previewPath;
+        state->ru = (language_ == "ru");
+        Result rc = threadCreate(&sgdbThread_, &SwitchPlatform::sgdbThreadEntry, state.get(), gSgdbThreadStack,
                                  sizeof(gSgdbThreadStack), 0x30, -2);
-        if (R_SUCCEEDED(rc)) rc = threadStart(&sgdbThread_);
+        if (R_SUCCEEDED(rc)) {
+            sgdbActive_ = state;
+            sgdbThreadRunning_ = true;
+            rc = threadStart(&sgdbThread_);
+        }
         if (R_FAILED(rc)) {
+            if (sgdbActive_) {
+                threadClose(&sgdbThread_);
+                sgdbActive_.reset();
+            }
+            sgdbThreadRunning_ = false;
             sgdbSnap_.phase = SgdbPhase::Error;
             sgdbSnap_.error = tr("Не удалось запустить сетевой поток", "Could not start network worker");
+            sgdbSnap_.errorCode = "worker_start_failed";
             logWriteResult(LogLevel::Warn, "platform: sgdb thread start failed", rc);
             return false;
         }
-        sgdbThreadRunning_ = true;
-        LOG_INFO("platform: sgdb worker started request=%d", job.request);
+        LOG_INFO("platform: sgdb worker started request=%d revision=%llu", state->job.request,
+                 static_cast<unsigned long long>(state->job.revision));
         return true;
     }
 
-    static void sgdbThreadEntry(void *arg) { static_cast<SwitchPlatform *>(arg)->runSgdbJob(); }
+    static void sgdbThreadEntry(void *arg) {
+        auto *state = static_cast<SgdbThreadState *>(arg);
+        runSgdbJob(state);
+        __atomic_store_n(&state->done, 1, __ATOMIC_RELEASE);
+    }
+
+    static bool sgdbShouldCancel(void *ctx) {
+        auto *token = static_cast<SgdbCancelToken *>(ctx);
+        return token && __atomic_load_n(&token->cancelled, __ATOMIC_ACQUIRE) != 0;
+    }
 
     static bool isSupportedSgdbImage(const SgdbAsset &asset) {
         std::string m = asset.mime;
@@ -2178,20 +2442,33 @@ private:
         return png || jpeg;
     }
 
-    void runSgdbJob() {
+    static void runSgdbJob(SgdbThreadState *state) {
+        const SgdbJob &job = state->job;
+        const bool ru = state->ru;
+        void *cancelCtx = state->cancel.get();
+        const u64 started = armGetSystemTick();
         SgdbSnapshot res;
-        res.request = sgdbJob_.request;
-        res.kind = sgdbJob_.kind;
-        res.assetIndex = sgdbJob_.assetIndex;
-        res.previewToken = sgdbJob_.previewToken;
-        res.revision = sgdbJob_.revision;
-        res.matches = sgdbSnap_.matches;
-        res.assets = sgdbSnap_.assets;
-        res.previewPath = sgdbSnap_.previewPath;
+        res.request = job.request;
+        res.kind = job.kind;
+        res.assetIndex = job.assetIndex;
+        res.previewToken = job.previewToken;
+        res.revision = job.revision;
+        res.matches = state->matches;
+        res.assets = state->assets;
+        res.previewPath = state->previewPath;
         std::string err;
-        if (sgdbJob_.request == 1) {
+        auto setError = [&](const std::string &raw, const char *overrideCode = nullptr) {
+            res.phase = SgdbPhase::Error;
+            res.error = localizedSgdbError(raw, ru);
+            res.errorCode = overrideCode ? overrideCode : sgdbErrorCodeFor(raw);
+        };
+        auto cancelledNow = [&]() { return sgdbShouldCancel(cancelCtx); };
+
+        if (job.request == 1) {
             std::vector<desknx::steamgriddb::GameResult> games;
-            if (desknx::steamgriddb::searchGames(sgdbJob_.apiKey, sgdbJob_.title, games, err)) {
+            if (desknx::steamgriddb::searchGames(job.apiKey, job.title, games, err, &sgdbShouldCancel, cancelCtx) &&
+                !cancelledNow()) {
+                res.matches.clear();
                 for (const auto &g : games) {
                     SgdbMatch m;
                     m.id = g.id;
@@ -2203,14 +2480,15 @@ private:
                 res.phase = SgdbPhase::MatchesReady;
                 LOG_INFO("sgdb: search done results=%zu", res.matches.size());
             } else {
-                res.phase = SgdbPhase::Error;
-                res.error = sgdbErrorText(err);
+                setError(err.empty() ? "Request cancelled" : err);
             }
-        } else if (sgdbJob_.request == 2) {
+        } else if (job.request == 2) {
             std::vector<desknx::steamgriddb::ArtworkAsset> assets;
-            const auto kind = sgdbJob_.kind == 1 ? desknx::steamgriddb::ArtworkKind::Hero
-                                                 : desknx::steamgriddb::ArtworkKind::Grid;
-            if (desknx::steamgriddb::fetchAssets(sgdbJob_.apiKey, sgdbJob_.gameId, kind, assets, err)) {
+            const auto kind = job.kind == 1 ? desknx::steamgriddb::ArtworkKind::Hero
+                                             : desknx::steamgriddb::ArtworkKind::Grid;
+            if (desknx::steamgriddb::fetchAssets(job.apiKey, job.gameId, kind, assets, err, &sgdbShouldCancel,
+                                                 cancelCtx) &&
+                !cancelledNow()) {
                 res.assets.clear();
                 for (const auto &a : assets) {
                     SgdbAsset out;
@@ -2225,68 +2503,74 @@ private:
                     res.assets.push_back(std::move(out));
                 }
                 res.phase = SgdbPhase::AssetsReady;
-                LOG_INFO("sgdb: assets kind=%d count=%zu", sgdbJob_.kind, res.assets.size());
+                LOG_INFO("sgdb: assets kind=%d count=%zu", job.kind, res.assets.size());
             } else {
-                res.phase = SgdbPhase::Error;
-                res.error = sgdbErrorText(err);
+                setError(err.empty() ? "Request cancelled" : err);
             }
-        } else if (sgdbJob_.request == 3) {
+        } else if (job.request == 3) {
             ensureCacheDirs();
-            remove(sgdbJob_.tmpPath.c_str());
-            if (desknx::steamgriddb::downloadImage(sgdbJob_.url, sgdbJob_.tmpPath, err)) {
-                remove(sgdbJob_.finalPath.c_str());
-                if (rename(sgdbJob_.tmpPath.c_str(), sgdbJob_.finalPath.c_str()) == 0) {
-                    res.previewPath = sgdbJob_.finalPath;
+            remove(job.tmpPath.c_str());
+            if (desknx::steamgriddb::downloadImage(job.url, job.tmpPath, err, &sgdbShouldCancel, cancelCtx) &&
+                !cancelledNow()) {
+                remove(job.finalPath.c_str());
+                if (rename(job.tmpPath.c_str(), job.finalPath.c_str()) == 0) {
+                    res.previewPath = job.finalPath;
                     res.phase = SgdbPhase::PreviewReady;
                 } else {
-                    remove(sgdbJob_.tmpPath.c_str());
-                    res.phase = SgdbPhase::Error;
-                    res.error = err.empty() ? "Cannot save preview" : err;
+                    remove(job.tmpPath.c_str());
+                    setError("Cannot save preview", "save_failed");
                 }
             } else {
-                res.phase = SgdbPhase::Error;
-                res.error = sgdbErrorText(err);
+                remove(job.tmpPath.c_str());
+                setError(err.empty() ? "Request cancelled" : err);
             }
-        } else if (sgdbJob_.request == 4) {
+        } else if (job.request == 4) {
             ensureCacheDirs();
-            remove(sgdbJob_.tmpPath.c_str());
-            if (desknx::steamgriddb::downloadImage(sgdbJob_.url, sgdbJob_.tmpPath, err) &&
-                fileLooksLikeImage(sgdbJob_.tmpPath)) {
-                remove(sgdbJob_.finalPath.c_str());
-                if (rename(sgdbJob_.tmpPath.c_str(), sgdbJob_.finalPath.c_str()) == 0) {
+            remove(job.tmpPath.c_str());
+            bool ok = desknx::steamgriddb::downloadImage(job.url, job.tmpPath, err, &sgdbShouldCancel, cancelCtx);
+            if (ok && !fileLooksLikeImage(job.tmpPath)) {
+                err.clear();
+                ok = false;
+            }
+            if (ok && !cancelledNow()) {
+                remove(job.finalPath.c_str());
+                if (rename(job.tmpPath.c_str(), job.finalPath.c_str()) == 0) {
                     res.phase = SgdbPhase::Applied;
-                    LOG_INFO("sgdb: cover applied %s", sgdbJob_.itemId.c_str());
+                    LOG_INFO("sgdb: cover applied %s", job.itemId.c_str());
                 } else {
-                    remove(sgdbJob_.tmpPath.c_str());
-                    res.phase = SgdbPhase::Error;
-                    res.error = tr("Не удалось сохранить обложку", "Could not save the cover");
+                    remove(job.tmpPath.c_str());
+                    setError("Could not save the cover", "save_failed");
                 }
             } else {
-                remove(sgdbJob_.tmpPath.c_str());
-                res.phase = SgdbPhase::Error;
-                res.error = err.empty() ? tr("Файл не является PNG/JPEG", "File is not PNG/JPEG") : sgdbErrorText(err);
+                remove(job.tmpPath.c_str());
+                if (err.empty() && !cancelledNow()) {
+                    setError("File is not PNG/JPEG", "image_invalid");
+                } else {
+                    setError(err.empty() ? "Request cancelled" : err);
+                }
             }
         } else {
-            res.phase = SgdbPhase::Error;
-            res.error = "Invalid SteamGridDB request";
+            setError("Invalid SteamGridDB request", "bad_request");
         }
+
+        const u64 durationMs = ticksToMs(armGetSystemTick() - started);
         if (res.phase == SgdbPhase::Error) {
-            LOG_WARN("sgdb: request=%d failed: %s", res.request, res.error.c_str());
-        } else if (res.request == 3) {
-            LOG_INFO("sgdb: preview ready token=%d", res.previewToken);
+            LOG_WARN("sgdb: stage=%d request=%d code=%s failed: %s ms=%llu", res.request == 1 ? 0 : res.request == 2 ? 1 : res.request == 3 ? 2 : 3,
+                     res.request, res.errorCode.c_str(), res.error.c_str(), static_cast<unsigned long long>(durationMs));
+        } else {
+            LOG_INFO("sgdb: stage=%d request=%d done ms=%llu", res.request == 1 ? 0 : res.request == 2 ? 1 : res.request == 3 ? 2 : 3,
+                     res.request, static_cast<unsigned long long>(durationMs));
+            if (res.request == 3) LOG_INFO("sgdb: preview ready token=%d", res.previewToken);
         }
-        sgdbPending_ = std::move(res);
-        __atomic_store_n(&sgdbPublished_, 1, __ATOMIC_RELEASE);
+        state->result = std::move(res);
     }
 
-    SgdbJob sgdbJob_;
-    SgdbSnapshot sgdbPending_;
     SgdbSnapshot sgdbSnap_;
+    std::shared_ptr<SgdbThreadState> sgdbActive_;
     Thread sgdbThread_ {};
     bool sgdbThreadRunning_ = false;
     bool sgdbSocketInited_ = false;
     bool sgdbCurlInited_ = false;
-    int sgdbPublished_ = 0;
     int sgdbPreviewToken_ = 0;
     uint64_t sgdbRevision_ = 0;
 

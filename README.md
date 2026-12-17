@@ -12,8 +12,9 @@ controls, atomic config persistence, and honest error/unavailable states.
 ## Status
 
 - Application code, Switch platform backend and CI build are implemented.
-- Builds with devkitPro locally and in GitHub Actions; the workflow uploads
-  `desknx-nro` (`desknx.nro` + `desknx.nacp`).
+- Builds with devkitPro locally and in GitHub Actions; CI runs the host test
+  suite (scenarios + self-test), an ASan/UBSan host job, and the NRO build, and
+  uploads `desknx-nro` (`desknx.nro` + `desknx.nacp`) plus review screenshots.
 - The core desktop, widgets, incremental library scan, cover cache and
   performance fixes from 1.1.0 were verified on a physical Switch (HOS 23.5.0,
   Atmosphère).
@@ -71,25 +72,62 @@ controls, atomic config persistence, and honest error/unavailable states.
   sidebar and overlays, and stronger frosted panels that eliminate ghosting.
   Light-theme selected rows now use white text on the accent fill. Host
   scenarios (`review`, full suite, `dndspec`) and Switch build pass.
+- **1.7.0** is the stability + UX overhaul from the audit:
+  - **CI is a real gate now:** host scenarios run in CI with self-test checks
+    (config v2 migration/limits, SteamGridDB JSON fixtures, palette contrast,
+    layout invariants, cache manager, boot guard), plus an ASan/UBSan job and
+    the NRO build. Build ID (git SHA) is logged and shown in About/Diagnostics.
+  - **Backend hardening:** SteamGridDB worker rewritten around immutable job
+    state moved into the worker thread (no `this` access), cooperative
+    cancellation wired to libcurl, superseding requests instead of “busy”
+    errors, deterministic join on shutdown/supersede, unique preview temp files,
+    one retry for transient network/5xx errors, structured stage/duration logs,
+    and a JSON parser built on vendored `nlohmann::json` with Unicode-surrogate
+    and malformed-response tests. Image dimensions are checked before decoding
+    (downloaded art, album shots, icons) with strict pixel/size caps.
+  - **Data safety & caches:** config schema v2 with in-place migration, boot
+    guard/safe mode (repeated unfinished starts quarantine `config.json.crash`
+    and load defaults), stale `.tmp` cleanup on startup, atomic icon cache
+    writes, cache inventory + clear-cache action (keeps user-applied covers) and
+    a diagnostics report saved to `DeskNX/diagnostics.txt`.
+  - **Compact, original UI:** slim top bar with passive clock/status (no fake
+    button pills), compact dock, neutral theme-aware keycaps instead of colored
+    console chips, TV-friendly UI scale setting, first-run onboarding (language,
+    theme, scale) and a game-first home screen (up to 6 games/homebrew, widgets
+    opt-in). Library is now a full-width 4-column grid with 12 cards visible,
+    single-row compact toolbar, and a collapsible opaque details drawer opened
+    from the toolbar, with touch and controller paths. Settings uses a compact
+    sidebar/list layout with 10 visible rows and no permanent description box;
+    Tools is a compact command panel without redundant “Available” badges;
+    Profiles uses content-sized panels; macOS library cards are frosted light;
+    glass overlays are opaque (no ghost text); first-run PSP rename to
+    **PSP Wave** keeps the flat blue wave style without overclaiming XMB.
 
 ## Features
 
-- **Desktop.** 6×3 cell grid, up to 12 desktops, per-desktop name and
-  wallpaper, last active desktop restored, first-run setup creates starter
-  widgets automatically. Free cells are invisible until edit mode.
+- **First run & Desktop.** A short onboarding picks interface language, theme
+  and UI scale (all changeable later in Settings). The home screen is
+  game-first: after the first scan up to six installed games/homebrew are
+  placed automatically; widgets stay opt-in via **Tools → Add Widgets**. The
+  desktop is a 6×3 cell grid with up to 12 named desktops, per-desktop
+  wallpapers, last active desktop restored, and free cells invisible until edit
+  mode.
 - **Cards.** Games, Homebrew and widgets are distinct object types. Six sizes
   (`1×1`, `2×1`, `3×1`, `2×2`, `3×2`, `2×3`) with size-adaptive composition,
   rounded cover-first tiles, gradient legibility, selection highlight, and
   themed fallback covers. Per-card menu: launch/open, favourite, move to
   desktop, size, rename, cover style, **SteamGridDB cover…**, details, and
   **remove tile** (does not uninstall games or delete files).
-- **Library.** Adaptive card grid with detail pane, filters (All / Games /
-  Homebrew / Widgets / Favorites / Recent), sorting (name / recent / size),
-  RU+EN search, manual rescan (ZR), and incremental result merging without
-  wiping existing items, covers, favourites or layout. Recent lists items with
-  a recorded launch and sorts newest first; Favorites shows starred items.
-  Unavailable/broken items stay visible with an explanation; sizes come from
-  the system/FS only and are hidden when unknown.
+- **Library.** Full-width 4-column card grid (12 cards visible at 1280×720)
+  with a compact single-row toolbar: search, filter chips with counts (All /
+  Games / Homebrew / Widgets / Favorites / Recent; L/R cycles them from the
+  controller), sort (name / recent / size), refresh, and a details toggle. The
+  opaque details drawer overlays the right side and can be opened from the
+  toolbar (controller or touch), navigated with the D-pad, or closed with the
+  X button; actions are Launch, Favorite, Add to desktop and Details. Result
+  merging is incremental and never wipes covers, favourites or layout. Recent
+  lists items with a recorded launch newest first; unavailable/broken items
+  stay visible with an explanation and sizes come from the system/FS only.
 - **Covers via SteamGridDB.** Add your own SteamGridDB API key in
   **Settings → System → SteamGridDB API key…**, then open the item menu and
   choose **Обложка SteamGridDB…** / **SteamGridDB cover…**. Pick the matching
@@ -130,12 +168,14 @@ controls, atomic config persistence, and honest error/unavailable states.
     hills with clouds and sun, the theme default), **Clouds** (classic cloudy
     sky) and **Classic** (solid `#008080` teal desktop).
   - **macOS** — full-width frosted menu bar with bare items, light frosted
-    rounded panels and red/yellow/green window controls (traffic lights) on
-    settings and overlays, Apple system accent colours and pastel wallpaper.
-  - **PSP XMB** — flat dark translucent navy panels with thin blue rules and
-    solid selection colours (no invented glass gloss on chrome, no gradient
-    accents), dark flat widget cards and the classic blue/cyan flowing XMB
-    wave wallpaper (gradient and glow live only in the wave itself).
+    rounded panels and cards (including light library cards with dark text),
+    red/yellow/green window controls (traffic lights) on settings and overlays,
+    Apple system accent colours and pastel wallpaper.
+  - **PSP Wave** (id `psp`, formerly “PSP XMB”) — flat dark navy panels with
+    thin blue rules and solid selection colours (no invented glass gloss on
+    chrome, no gradient accents), dark flat widget cards and a blue/cyan wave
+    wallpaper. Renamed honestly to “PSP Wave”: it is a flat wave-styled
+    theme, not a structural clone of the XMB category layout.
   - **Switch (Nintendo Switch HOME-inspired)** — flat Basic Black charcoal
     background, nearly square game tiles and widgets with thin light frames,
     bare top bar without pills, circular bottom-row icons with a neon cyan
@@ -151,8 +191,10 @@ controls, atomic config persistence, and honest error/unavailable states.
     missing/broken file falls back to Inter.
   - **Aurora, Sunset, Mint, Mono** — glass themes with gradient accent colours.
   Each theme has a matching procedural wallpaper and the accent picker adapts
-  to the theme (solid Apple system colours for SOCOMA/macOS, classic solid
-  colours for Win98, gradient accents for the glass themes).
+  to the theme (solid Apple system colours for SOCOMA/macOS/Vita, classic
+  solid colours for Win98, gradient accents for the glass themes). Text on
+  accent-filled controls picks the higher-contrast foreground automatically
+  (WCAG ratio check covered by the host self-test).
 - **Gallery wallpapers.** Appearance → “Wallpaper from gallery” opens a picker
   with two tabs (Built-in wallpapers / Gallery screenshots). Gallery scans
   `sdmc:/Nintendo/Album` and `sdmc:/switch/DeskNX/media` recursively
@@ -176,15 +218,16 @@ controls, atomic config persistence, and honest error/unavailable states.
     log) and falls back to a normal launch under the current user if the
     system refuses it. The picker reports the selection as applied where the
     launch path supports it.
-- **Top bar shortcuts.** The left pill is the profile chip (avatar/initial +
-  name; opens the profile picker). The centre pill is the active desktop with
-  previous/next arrows. Quick buttons on the right open the system Album
+- **Top bar shortcuts.** The left control is the profile chip (avatar/initial +
+  name; opens the profile picker). The centre control is the active desktop
+  with previous/next arrows. Quick buttons open the system Album
   (`albumLaShowAllAlbumFiles`), the controller/Joy-Con applet
-  (`hidLaShowControllerSupport`) and DeskNX Settings (Appearance section),
-  followed by the clock and battery/network readout. The old brand plate and
-  the top “…” Tools button are gone. The top bar is controller-focusable:
-  press Up from the top row, move with Left/Right, confirm with A, leave with
-  Down or B. If an applet is refused in the current mode, a toast explains it.
+  (`hidLaShowControllerSupport`) and DeskNX Settings. The clock/date and
+  battery/network readout on the right are passive text/icons (no fake button
+  pills); light themes place them on a slim frosted strip, dark themes on the
+  wallpaper scrim. The top bar is controller-focusable: press Up from the top
+  row, move with Left/Right, confirm with A, leave with Down or B. If an applet
+  is refused in the current mode, a toast explains it.
 - **Dock and Tools menu (L3 or dock “Tools”).** The bottom dock has four tabs:
   Desktop, Library, Desktops and Tools (Settings lives only in the top bar).
   Tools contains the five essential functions: Power (reboot, shutdown, exit;
@@ -197,27 +240,42 @@ controls, atomic config persistence, and honest error/unavailable states.
   applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
   switches are not available to apps, so no fake toggles are shown — a note
   points to the console System Settings instead.
-- **Settings.** Organised into Appearance (theme, theme-scoped accent,
-  wallpaper, wallpaper-from-gallery picker, language, animations, Reduced
-  Motion, wallpaper effects, 24-hour clock, small live previews and per-row
-  descriptions), Workspace (desktop manager, rename/add/
-  delete, wrap desktops, anchored context panels, bottom key hints, fixed 6×3
-  grid explanation), System (console/firmware/memory/SD, SteamGridDB key,
-  Diagnostics, component summary, reset all settings), Controls guide and
-  About (reset appearance, Exit DeskNX). Lists longer than seven rows scroll
-  smoothly and keep the focused row visible; the focused row’s description is
-  shown in a footer with a preview swatch for appearance fields.
-- **Runtime Diagnostics.** Live values only: renderer, measured FPS/frame time,
-  library/scan counters, process memory, SD space, battery, network, controllers,
-  firmware, launch/profile mode and appearance state; unknown values read
-  “Unavailable”.
-- **Persistence and reliability.** Config is written atomically with `.bak`
-  rotation; a corrupt config falls back to `.bak`, then to defaults with a
-  `.corrupt` copy of the damaged file. Invalid cards/desktops are dropped
-  individually during validation. Layout, sizes, favourites, theme, motion
-  and workspace preferences, filter/sort, profile and covers survive restarts;
-  new fields default safely when absent. Launch failures open an explanatory
-  modal instead of hanging or changing the layout.
+- **Settings.** Compact sidebar list + wide content panel (10 rows visible
+  without scrolling, no permanent description box). Sections: Appearance
+  (theme, theme-scoped accent, wallpaper, gallery picker, language, animations,
+  Reduced Motion, wallpaper effects, 24-hour clock, interface font, UI scale
+  Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
+  desktops, anchored context panels, bottom key hints, fixed 6×3 grid),
+  System (console/firmware/memory/SD, SteamGridDB key, Diagnostics, component
+  summary, reset all settings), Controls guide and About (version + build id,
+  reset appearance, Exit DeskNX). Lists longer than ten rows snap-scroll and
+  keep the focused row visible.
+- **Runtime Diagnostics.** Two-column live view: build (version + git id),
+  renderer, FPS with frame-work avg/p95/max and slow-frame counter, library and
+  scan counters, process memory, SD space, network, controllers, firmware,
+  launch/profile mode, appearance/safe-mode status; cache inventory by
+  category (icons, wallpaper thumbs, previews, user covers, metadata) with
+  **Clear cache** (keeps user-applied covers) and **Save report**
+  (`sdmc:/switch/DeskNX/diagnostics.txt` for bug reports). Controller: ←→ picks
+  an action, A runs it, B closes; unknown values read “Unavailable”.
+- **Persistence and reliability.** Config schema v2 with in-place migration:
+  v1 files load with safe defaults for new fields and save as v2. Writes are
+  atomic (`tmp + fsync + rename`) with `.bak` rotation; a corrupt config falls
+  back to `.bak`, then to defaults with a `.corrupt` copy. A boot guard counts
+  unfinished starts and after three in a row enters safe mode (quarantines the
+  config as `config.json.crash` and loads defaults with a toast). Abandoned
+  `.tmp` cache files are cleaned on startup and icon caches are written
+  atomically. Layout, sizes, favourites, theme, motion and workspace
+  preferences, filter/sort, profile and covers survive restarts. Launch
+  failures open an explanatory modal instead of hanging or changing the layout.
+- **SteamGridDB worker.** Requests run on a dedicated libnx worker with
+  immutable job state owned by the main thread, cooperative cancellation
+  (Back closes/cancels an in-flight request; a new request supersedes the old
+  one), unique preview temp files, one retry for transient network/5xx errors,
+  stage/duration logging (`sgdb: stage=... ms=...`), localized error codes with
+  a retry action, and JSON parsing via vendored `nlohmann::json` (2 MiB
+  response cap, Unicode surrogate-pair safe, 24/96 item caps). The worker is
+  always joined before shutdown/cleanup or a superseding request.
 
 See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 (sections 8–17, in Russian).
@@ -358,38 +416,35 @@ Runtime paths and notes:
   artwork with your own API key (system applets opened from the top bar may
   use network independently). DeskNX has no telemetry.
 
-## Host preview harness (development only)
+## Host preview harness and CI
 
 The PC build runs the real `App` with a simulated `HostPlatform` and bundled
 fixtures. It is for UI/logic iteration and never touches Switch services; all
 library and system data in screenshots are synthetic.
 
 ```sh
-mkdir -p hostbuild
-g++ -std=gnu++20 -O2 -fno-rtti -fno-exceptions -Wall -Wextra -Ivendor -Iinclude \
-  source/gfx.cpp source/text.cpp source/icons.cpp source/theme.cpp \
-  source/config.cpp source/app.cpp source/app_nav.cpp source/motion.cpp \
-  source/focus_nav.cpp source/tools_ui.cpp source/tools_render.cpp \
-  source/render_common.cpp source/render_desktop.cpp \
-  source/render_library.cpp source/render_settings.cpp \
-  source/render_overlays.cpp source/sgdb_ui.cpp source/profiles_ui.cpp \
-  source/stb_image_impl.cpp tools/host_platform.cpp tools/log_host.cpp \
-  tools/preview_main.cpp -o hostbuild/desknx_host
-
-./hostbuild/desknx_host romfs hostbuild/shots hostbuild/cfg \
-  first rich edit launch library settings confirm dm themes profiles toolspec \
-  touchspec honest corrupt
+# Builds the harness, runs self-test + every scenario with assertions,
+# and fails on any check failure (use SANITIZE=1 for ASan/UBSan):
+bash tools/run_host_tests.sh
 ```
 
-`tools/preview_main.cpp` drives scripted touches/button presses/gestures and
-writes 122 BMP screenshots to `hostbuild/shots/`. Scenarios cover first run,
-rich desktop, edit/move, launch states, library flows, settings/language/theme
-changes, confirmation dialogs, desktop manager, all eight themes, top-bar
-shortcuts, profile picker/selection and launch UID propagation, the
-title-override profile notice, Tools/Quick Settings/Add Widgets/Power/
-Diagnostics, Reduced Motion persistence, top-bar focus, desktop touch drag,
-library swipe, Recent/Favorites filters, unavailable data and corrupt-config
-recovery. `hostbuild/` is git-ignored.
+The script lives in `tools/run_host_tests.sh`; CI runs the same script in two
+jobs (`Host tests` and `Host ASan + UBSan`) alongside the devkitPro NRO build
+and uploads `host-review-shots`. `selftest` covers config v1→v2 migration,
+rejection/sanitisation, WCAG contrast for every theme/accent, image dimension
+limits, SteamGridDB JSON fixtures (Unicode escapes, malformed, oversized,
+caps), layout invariants, host config atomic backup, cache categories/clear,
+diagnostics report and boot-guard safe mode. Scenarios cover
+onboarding + game-first first run, rich desktop, edit/move, launch states,
+library filters/search/drawer/actions, settings/language/theme/UI-scale,
+confirmation dialogs, desktop manager, theme review (Win98, SOCOMA, macOS,
+PSP, Switch, Vita), top-bar shortcuts, profile picker/launch UID propagation,
+title-override notice, Tools/Quick Settings/Add Widgets/Power/Diagnostics,
+Reduced Motion persistence, top-bar focus, touch drag/swipe, cross-desktop
+drag (touch + controller), wallpapers (album PNG/JPG, persistence, touch,
+Win98 solid accent), custom fonts, honest unknown sensors and corrupt-config
+recovery. `hostbuild/` is git-ignored. See `docs/TESTING.md` for details and
+the device smoke-test checklist.
 
 ## Project layout
 
@@ -397,15 +452,25 @@ recovery. `hostbuild/` is git-ignored.
   (`main.cpp`, `platform_switch.cpp`, `app*.cpp`, `render_*.cpp`,
   `profiles_ui.cpp`, `sgdb_ui.cpp`, `steamgriddb_client.cpp`, etc.)
 - `source/theme.*` — themes, wallpapers, palettes and chrome style flags
+- `source/ui_layout.h` — shared layout rects: top bar, dock, library grid
+  (4 columns), details drawer, settings panels; draw and hit-test code read the
+  same values instead of duplicating coordinates
 - `include/desknx/` — adapted Transwitch helpers (`NroScanner.hpp`,
-  `SteamGridDbClient.hpp`)
+  `SteamGridDbClient.hpp`), pure SteamGridDB JSON parsing header
+  (`SteamGridDbParse.hpp`)
+- `tools/run_host_tests.sh` — host build + self-test/scenario assertions
+  (used locally and by CI; `SANITIZE=1` enables ASan/UBSan)
 - `romfs/fonts/` — bundled Inter font files and licence
 - `assets/icon.jpg` — application icon embedded in the NRO
 - `tools/` — host preview harness and simulated platform
 - `vendor/` — `stb_image.h`, `stb_truetype.h`, `nlohmann/json.hpp`
 - `docs/SPEC.md` — product/logic specification (RU)
 - `docs/PLAN.md` — development roadmap and verification notes (RU)
-- `.github/workflows/build.yml` — CI build and artifact upload
+- `docs/MASTER_PLAN.md` — overall quality plan and backend assessment (RU)
+- `docs/REFORM_PROMPT.md` — consolidated stabilization/redesign brief (RU)
+- `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/THEMES.md` — architecture,
+  testing/device checklist and honest theme adaptation matrix
+- `.github/workflows/build.yml` — CI: host tests, ASan/UBSan, NRO build
 - `Makefile` — devkitPro/libnx build
 
 ## Credits and third-party notices
@@ -427,12 +492,15 @@ recovery. `hostbuild/` is git-ignored.
 
 ## Known limitations
 
-- On-device verification covers the 1.1.0 desktop/widgets/scan build; the 1.2
-  profile picker, top-bar applet shortcuts, new themes and SteamGridDB UI, as
-  well as the 1.3 motion layer, Tools menu, Quick Settings, settings rewrite
-  and touch gestures are exercised on the host harness and cross-compiled for
-  Switch, but should be smoke-tested on the console (especially crossfade
-  timing and 60 fps responsiveness on real hardware).
+- Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
+  newer releases (up to 1.7.0) are exercised by the host harness/CI and
+  cross-compiled for Switch, but should be smoke-tested on the console
+  (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
+  shutdown during a request, cache clear, safe mode and onboarding).
+- Themes are honest adaptations, not 1:1 UI clones: Win98 is an intentional
+  98/XP-style hybrid with requested rounded title plates, SOCOMA is an
+  Apple-dark styling, macOS/PSP Wave/Switch/Vita use DeskNX's own 6×3 grid
+  rather than the original OS/console layouts (see `docs/THEMES.md`).
 - In title-override (Application) mode retail HOS does not let a launcher
   choose the account; profile selection only takes effect in Album applet mode
   (HOS 11.0+, SAMS `0x20`) or on environments that accept the debug

@@ -329,7 +329,7 @@ static std::string defaultDesktopName(Lang lang, int index) {
 
 Config defaultConfig(Lang lang) {
     Config c;
-    c.version = 1;
+    c.version = 2;
     c.language = lang == Lang::Ru ? "ru" : "en";
     c.theme = "aurora";
     c.accent = "auto";
@@ -429,7 +429,8 @@ int sanitizeConfig(Config &cfg) {
         cfg.filter != "favorites" && cfg.filter != "recent")
         cfg.filter = "all";
     Lang lang = cfg.language == "ru" ? Lang::Ru : Lang::En;
-    cfg.version = 1;
+    cfg.uiScale = std::clamp(cfg.uiScale, 0, 1);
+    cfg.version = 2;
 
     if (cfg.desktops.empty()) {
         Desktop d;
@@ -507,7 +508,9 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
         return false;
     }
     Config c;
-    c.version = 1;
+    // v1 files are migrated in-place: unknown fields keep safe defaults and the
+    // next save writes schema version 2.
+    c.version = 2;
     c.theme = getStr(j, "theme", "aurora");
     c.accent = getStr(j, "accent", "auto");
     c.font = sanitizeUtf8(getStr(j, "font", "builtin"), 64, true);
@@ -517,6 +520,8 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
     c.reduceMotion = getBool(j, "reduceMotion", false);
     c.wallpaperEffects = getBool(j, "wallpaperEffects", true);
     c.clock24 = getBool(j, "clock24", true);
+    c.uiScale = getInt(j, "uiScale", 0);
+    c.libraryDetails = getBool(j, "libraryDetails", false);
     c.activeDesktop = getInt(j, "activeDesktop", 0);
     c.desktopWrap = getBool(j, "desktopWrap", true);
     c.contextAnchored = getBool(j, "contextAnchored", true);
@@ -574,7 +579,7 @@ bool parseConfig(const std::string &text, Config &out, std::string &error) {
 
 std::string serializeConfig(const Config &cfg) {
     json j;
-    j["version"] = 1;
+    j["version"] = 2;
     j["theme"] = cfg.theme;
     j["accent"] = cfg.accent;
     j["font"] = cfg.font;
@@ -583,6 +588,8 @@ std::string serializeConfig(const Config &cfg) {
     j["reduceMotion"] = cfg.reduceMotion;
     j["wallpaperEffects"] = cfg.wallpaperEffects;
     j["clock24"] = cfg.clock24;
+    j["uiScale"] = cfg.uiScale;
+    j["libraryDetails"] = cfg.libraryDetails;
     j["activeDesktop"] = cfg.activeDesktop;
     j["desktopWrap"] = cfg.desktopWrap;
     j["contextAnchored"] = cfg.contextAnchored;

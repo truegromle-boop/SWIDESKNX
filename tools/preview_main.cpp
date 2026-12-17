@@ -4,6 +4,7 @@
 
 #include "../source/app.h"
 #include "host_platform.h"
+#include "album_fixtures.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -124,12 +125,17 @@ struct Session {
         frame({});
     }
     void tapNow(float x, float y) {
-        // Single frame touch for time-sensitive captures (launching overlay).
+        // Press + release for time-sensitive captures (desktop taps activate on release).
         RawInput a;
         a.touchDown = true;
         a.touchX = x;
         a.touchY = y;
         frame(a, 0.02f);
+        RawInput u;
+        u.touchUp = true;
+        u.touchX = x;
+        u.touchY = y;
+        frame(u, 0.02f);
     }
     void press(uint32_t bits) {
         RawInput a;
@@ -382,7 +388,7 @@ static void scnLibrary() {
     s.tap(182.0f, 224.0f); // select first item (focus grid)
     s.press(Btn::Down);
     s.shot("lib_20_grid_moved_down");
-    for (int i = 0; i < 8; ++i) s.press(Btn::Down);
+    for (int i = 0; i < 4; ++i) s.press(Btn::Down);
     s.settle(25, 0.03f);
     s.shot("lib_21_scrolled_bottom");
 
@@ -404,7 +410,7 @@ static void scnLibrary() {
 static void scnSettings() {
     Session s("settings", kRichRu);
     s.boot();
-    s.tap(832.0f, 659.0f);
+    s.tap(926.0f, 38.0f); // top-bar settings gear
     s.shot("set_01_appearance");
 
     s.tap(212.0f, 259.0f); // Desktops section
@@ -429,7 +435,7 @@ static void scnSettings() {
     s.shot("set_08_wallpaper_dusk");
 
     // Switch language to English.
-    s.tap(1155.0f, 375.0f);
+    s.tap(1155.0f, 427.0f);
     s.settle(8, 0.03f);
     s.shot("set_09_english_toast");
     s.settle(100, 0.03f);
@@ -471,7 +477,7 @@ static void scnSettings() {
 static void scnConfirmReset() {
     Session s("confirm_reset", kRichRu);
     s.boot();
-    s.tap(832.0f, 659.0f);
+    s.tap(926.0f, 38.0f); // top-bar settings gear
     s.tap(212.0f, 493.0f); // About
     s.tap(1105.0f, 375.0f); // row 3 "Сбросить"
     s.shot("confirm_01_reset_appearance");
@@ -553,7 +559,7 @@ static void scnThemes() {
         Session s("theme_mono", makeCfg("mono", "coral", "ru", 3));
         s.boot();
         s.shot("theme_01_mono_coral_desktop");
-        s.tap(832.0f, 659.0f);
+        s.tap(926.0f, 38.0f); // top-bar settings gear
         s.shot("theme_02_mono_settings");
     }
     {
@@ -569,7 +575,7 @@ static void scnThemes() {
         s.shot("theme_05_sunset_amber_mini");
         s.tap(576.0f, 659.0f);
         s.shot("theme_06_sunset_amber_library");
-        s.tap(832.0f, 659.0f);
+        s.tap(926.0f, 38.0f); // top-bar settings gear
         s.tap(212.0f, 415.0f);
         s.shot("theme_07_sunset_controls");
     }
@@ -594,19 +600,19 @@ static void scnProfiles() {
         Session s("profiles", kRichRu);
         s.boot();
         // Top bar: settings shortcut opens internal Settings (System section).
-        s.tap(206.0f, 38.0f);
+        s.tap(926.0f, 38.0f);
         s.settle(4, 0.02f);
         s.shot("profile_01_top_settings");
         // Back to desktop via brand pill.
-        s.tap(70.0f, 38.0f);
+        s.tap(448.0f, 659.0f); // dock Desktop
         s.settle(4, 0.02f);
         // Gallery and controllers system applets.
-        s.tap(254.0f, 38.0f);
+        s.tap(822.0f, 38.0f);
         s.settle(2, 0.02f);
-        s.tap(302.0f, 38.0f);
+        s.tap(874.0f, 38.0f);
         s.settle(2, 0.02f);
         // Profile picker from the top-bar chip.
-        s.tap(875.0f, 38.0f);
+        s.tap(131.0f, 38.0f);
         s.settle(4, 0.02f);
         s.shot("profile_02_picker");
         s.press(Btn::Down);
@@ -626,7 +632,7 @@ static void scnProfiles() {
         Session s("profiles_override", makeCfg("aurora", "auto", "ru", 0));
         s.plat.setProfileApplies(false);
         s.boot();
-        s.tap(875.0f, 38.0f);
+        s.tap(131.0f, 38.0f);
         s.settle(4, 0.02f);
         s.shot("profile_06_override_note");
     }
@@ -648,10 +654,8 @@ static void scnToolsSpec() {
         s.settle(14, 0.02f);
         s.shot("spec_02_tools");
 
-        // Quick Settings (tool card 6: Down -> row 1, Right x2).
-        s.press(Btn::Down);
-        s.press(Btn::Right);
-        s.press(Btn::Right);
+        // Quick Settings (tool card 3).
+        for (int i = 0; i < 3; ++i) s.press(Btn::Right);
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("spec_03_quick_settings");
@@ -664,42 +668,37 @@ static void scnToolsSpec() {
         s.press(Btn::Back);
         s.settle(12, 0.02f);
 
-        // Add Widgets (tool card 5).
+        // Add Widgets (tool card 2).
         s.press(Btn::Tools);
         s.settle(12, 0.02f);
-        s.press(Btn::Down);
-        s.press(Btn::Right);
+        for (int i = 0; i < 2; ++i) s.press(Btn::Right);
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("spec_06_add_widgets");
         s.press(Btn::Back);
         s.settle(12, 0.02f);
 
-        // Power menu (tool card 3).
+        // Power menu (tool card 0).
         s.press(Btn::Tools);
         s.settle(12, 0.02f);
-        for (int i = 0; i < 3; ++i) s.press(Btn::Right);
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("spec_07_power");
         s.press(Btn::Back);
         s.settle(12, 0.02f);
 
-        // Runtime Diagnostics (tool card 7).
+        // Runtime Diagnostics (tool card 4).
         s.press(Btn::Tools);
         s.settle(12, 0.02f);
-        s.press(Btn::Down);
-        for (int i = 0; i < 3; ++i) s.press(Btn::Right);
+        for (int i = 0; i < 4; ++i) s.press(Btn::Right);
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("spec_08_diagnostics");
         s.press(Btn::Confirm);
         s.settle(12, 0.02f);
 
-        // Library via Tools, then Recent/Favorites filters with L.
-        s.press(Btn::Tools);
-        s.settle(12, 0.02f);
-        s.press(Btn::Confirm);
+        // Library via the bottom dock, then Recent/Favorites filters with L.
+        s.tap(576.0f, 659.0f); // dock Library
         s.settle(16, 0.02f);
         s.shot("spec_09_library_all");
         s.press(Btn::Prev);
@@ -723,7 +722,7 @@ static void scnToolsSpec() {
     {
         Session s("spec_settings", makeCfg("aurora", "auto", "ru", 0));
         s.boot();
-        s.tap(832.0f, 659.0f);
+        s.tap(926.0f, 38.0f); // top-bar settings gear
         s.settle(16, 0.02f);
         s.shot("spec_12_settings_appearance");
         s.tap(212.0f, 259.0f); // Workspace
@@ -814,6 +813,310 @@ static void scnTouchSpec() {
         s.frame(u, 0.02f);
         s.settle(20, 0.02f);
         s.shot("touch_03_library_after_swipe");
+    }
+}
+
+static std::string widgetGridCfg(const std::string &theme, int w, int h) {
+    struct Slot { int c, r; };
+    std::vector<Slot> slots;
+    std::vector<std::vector<Slot>> desks;
+    if (w == 1 && h == 1) {
+        for (int c = 0; c < 6; ++c) slots.push_back({c, 0});
+        desks.push_back(slots);
+    } else if (w == 3 && h == 1) {
+        for (int r = 0; r < 3; ++r) { slots.push_back({0, r}); slots.push_back({3, r}); }
+        desks.push_back(slots);
+    } else if (w == 2 && h == 1) {
+        for (int r = 0; r < 2; ++r) { slots.push_back({0, r}); slots.push_back({2, r}); slots.push_back({4, r}); }
+        desks.push_back(slots);
+    } else if (w == 2 && h == 2) {
+        slots = {{0, 0}, {2, 0}, {4, 0}};
+        desks.push_back(slots); desks.push_back(slots);
+    } else if (w == 3 && h == 2) {
+        slots = {{0, 0}, {3, 0}};
+        for (int i = 0; i < 3; ++i) desks.push_back(slots);
+    } else { // 2x3
+        slots = {{0, 0}, {2, 0}, {4, 0}};
+        desks.push_back(slots); desks.push_back(slots);
+    }
+    const char *ids[6] = {"widget:clock", "widget:battery", "widget:memory", "widget:storage", "widget:network", "widget:controllers"};
+    const char *types[6] = {"clock", "battery", "memory", "storage", "network", "controllers"};
+    std::string out = "{\"version\":1,\"theme\":\"" + theme + "\",\"accent\":\"auto\",\"language\":\"ru\",\"animations\":false,\"clock24\":true,\"activeDesktop\":0,\"sort\":\"name\",\"filter\":\"all\",\"firstRun\":false,\"items\":{},\"desktops\":[";
+    int wi = 0;
+    for (size_t d = 0; d < desks.size(); ++d) {
+        if (d) out += ",";
+        out += "{\"name\":\"Desk " + std::to_string(d + 1) + "\",\"wallpaper\":\"aurora\",\"cards\":[";
+        for (size_t k = 0; k < desks[d].size() && wi < 6; ++k, ++wi) {
+            if (k) out += ",";
+            out += "{\"item\":\"" + std::string(ids[wi]) + "\",\"col\":" + std::to_string(desks[d][k].c) +
+                   ",\"row\":" + std::to_string(desks[d][k].r) + ",\"w\":" + std::to_string(w) + ",\"h\":" +
+                   std::to_string(h) + ",\"title\":\"" + std::string(types[wi]) + "\",\"type\":\"widget\"}";
+        }
+        out += "]}";
+    }
+    out += "]}";
+    return out;
+}
+
+static void scnReview() {
+    // All 6 widgets in all 6 supported sizes.
+    const int sizes[6][2] = {{1,1},{2,1},{3,1},{2,2},{3,2},{2,3}};
+    for (int si = 0; si < 6; ++si) {
+        const int w = sizes[si][0], h = sizes[si][1];
+        Session s("wg_" + std::to_string(w) + "x" + std::to_string(h), widgetGridCfg("aurora", w, h));
+        s.boot();
+        s.settle(20, 0.02f);
+        s.shot("wg_" + std::to_string(w) + "x" + std::to_string(h) + "_1");
+        int desks = (w == 2 && h == 2) || (w == 2 && h == 3) ? 2 : ((w == 3 && h == 2) ? 3 : 1);
+        for (int d = 1; d < desks; ++d) {
+            s.press(Btn::Next);
+            s.settle(25, 0.02f);
+            s.shot("wg_" + std::to_string(w) + "x" + std::to_string(h) + "_" + std::to_string(d + 1));
+        }
+    }
+    // Full-design theme review: desktop, settings, library, tools, profiles and picker.
+    for (const char *theme : {"win98", "socoma", "macos", "psp"}) {
+        const std::string id = theme;
+        std::string cfg = makeCfg(id, "auto", "ru", 0);
+        cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + id + "\"");
+        Session s("review_" + id, cfg);
+        s.boot();
+        s.settle(20, 0.02f);
+        s.shot("review_" + id + "_01_desktop");
+        s.tap(926.0f, 38.0f);
+        s.settle(16, 0.02f);
+        s.shot("review_" + id + "_02_settings");
+        s.tap(576.0f, 659.0f);
+        s.settle(16, 0.02f);
+        s.shot("review_" + id + "_03_library");
+        s.press(Btn::Tools);
+        s.settle(16, 0.02f);
+        s.shot("review_" + id + "_04_tools");
+        s.press(Btn::Back);
+        s.settle(10, 0.02f);
+        s.tap(452.0f, 659.0f); // desktop via dock
+        s.settle(10, 0.02f);
+        s.tap(131.0f, 38.0f); // profile chip
+        s.settle(14, 0.02f);
+        s.shot("review_" + id + "_05_profiles");
+        s.press(Btn::Back);
+        s.settle(10, 0.02f);
+        s.tap(926.0f, 38.0f);
+        s.settle(12, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("review_" + id + "_06_picker");
+    }
+}
+
+static void scnDndSpec() {
+    const char *cfg = R"JSON({
+      "version":1,"theme":"aurora","accent":"auto","language":"ru","animations":true,"clock24":true,
+      "activeDesktop":0,"sort":"name","filter":"all","firstRun":false,"items":{},
+      "desktops":[
+        {"name":"Desk A","wallpaper":"aurora","cards":[
+          {"item":"game:0100a1b2c3d4e501","col":0,"row":0,"w":2,"h":2,"title":"Zelda","type":"game"}
+        ]},
+        {"name":"Desk B","wallpaper":"ocean","cards":[]}
+      ]
+    })JSON";
+    auto readCfg = [](const std::string &dir) {
+        std::ifstream f(dir + "/config.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    };
+    {
+        // 1. Long-press in normal desktop mode starts edit-drag; drop at col 4.
+        Session s("dnd_longpress", cfg);
+        s.boot();
+        RawInput d;
+        d.touchDown = true; d.touchHeld = true; d.touchX = 200.0f; d.touchY = 180.0f;
+        s.frame(d, 0.03f);
+        for (int i = 0; i < 10; ++i) {
+            RawInput mv; mv.touchHeld = true; mv.touchX = 200.0f; mv.touchY = 180.0f;
+            s.frame(mv, 0.04f);
+        }
+        for (int step = 1; step <= 6; ++step) {
+            RawInput mv; mv.touchHeld = true;
+            mv.touchX = 200.0f + (900.0f - 200.0f) * (static_cast<float>(step) / 6.0f);
+            mv.touchY = 180.0f + (200.0f - 180.0f) * (static_cast<float>(step) / 6.0f);
+            mv.touchDX = (900.0f - 200.0f) / 6.0f;
+            s.frame(mv, 0.02f);
+        }
+        RawInput u; u.touchUp = true; u.touchX = 900.0f; u.touchY = 200.0f;
+        s.frame(u, 0.02f);
+        s.settle(16, 0.02f);
+        s.shot("dnd_01_longpress_dropped");
+        const std::string saved = readCfg(s.cfgDir);
+        std::printf("[dnd] longpress_moved=%d\n", static_cast<int>(saved.find("\"col\": 4") != std::string::npos));
+    }
+    {
+        // 2. Touch drag to right edge switches desktop; drop lands on Desk B.
+        Session s("dnd_edge", cfg);
+        s.boot();
+        s.press(Btn::Edit);
+        s.settle(6, 0.02f);
+        RawInput d;
+        d.touchDown = true; d.touchHeld = true; d.touchX = 200.0f; d.touchY = 180.0f;
+        s.frame(d, 0.03f);
+        for (int step = 1; step <= 6; ++step) {
+            RawInput mv; mv.touchHeld = true;
+            mv.touchX = 200.0f + (1268.0f - 200.0f) * (static_cast<float>(step) / 6.0f);
+            mv.touchY = 180.0f;
+            s.frame(mv, 0.02f);
+        }
+        // A couple of held frames at the edge trigger the desktop switch.
+        for (int i = 0; i < 3; ++i) { RawInput mv; mv.touchHeld = true; mv.touchX = 1268.0f; mv.touchY = 180.0f; s.frame(mv, 0.02f); }
+        for (int step = 1; step <= 4; ++step) {
+            RawInput mv; mv.touchHeld = true;
+            mv.touchX = 1268.0f + (150.0f - 1268.0f) * (static_cast<float>(step) / 4.0f);
+            mv.touchY = 180.0f;
+            s.frame(mv, 0.02f);
+        }
+        RawInput u; u.touchUp = true; u.touchX = 150.0f; u.touchY = 180.0f;
+        s.frame(u, 0.02f);
+        s.settle(16, 0.02f);
+        s.shot("dnd_02_edge_cross_desktop");
+        const std::string saved = readCfg(s.cfgDir);
+        // After moving, Desk A should be empty and Zelda should live in Desk B with activeDesktop 1.
+        const size_t da = saved.find("\"name\": \"Desk A\"");
+        const size_t db = saved.find("\"name\": \"Desk B\"");
+        const size_t zpos = saved.find("game:0100a1b2c3d4e501");
+        const size_t z2 = zpos == std::string::npos ? std::string::npos : saved.find("game:0100a1b2c3d4e501", zpos + 1);
+        std::printf("[dnd] edge_active=%d zelda_in_deskB=%d\n",
+                    static_cast<int>(saved.find("\"activeDesktop\": 1") != std::string::npos),
+                    static_cast<int>(da != std::string::npos && db != std::string::npos && da < db && zpos != std::string::npos &&
+                                     zpos > da && zpos < db && z2 == std::string::npos));
+    }
+    {
+        // 3. Controller: pick with A, R switches desktop while holding, A drops there.
+        Session s("dnd_controller", cfg);
+        s.boot();
+        s.press(Btn::Edit);
+        s.press(Btn::Confirm); // pick Zelda
+        s.press(Btn::Next);    // R: switch desktop while holding
+        s.settle(16, 0.02f);
+        s.shot("dnd_03_controller_carry");
+        s.press(Btn::Confirm); // drop at col 0,row 0 of Desk B
+        s.settle(10, 0.02f);
+        const std::string saved = readCfg(s.cfgDir);
+        const size_t zpos = saved.find("game:0100a1b2c3d4e501");
+        std::printf("[dnd] controller_cross_desktop=%d\n",
+                    static_cast<int>(saved.find("\"activeDesktop\": 1") != std::string::npos && zpos != std::string::npos));
+    }
+    {
+        // 4. Mid-transition screenshot of desktop sliding.
+        Session s("dnd_slide", makeCfg("aurora", "auto", "ru", 0));
+        s.boot();
+        RawInput r; r.held = Btn::Next;
+        s.frame(r, 0.016f);
+        s.frame(RawInput{}, 0.03f);
+        s.shot("dnd_04_desktop_slide_mid");
+        s.settle(14, 0.02f);
+        s.shot("dnd_05_desktop_slide_done");
+    }
+}
+
+static void writeAlbumShot(const std::string &dir, const char *name, const unsigned char *data, unsigned int size) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::ofstream f(dir + "/" + name, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
+}
+
+static std::string readCfgText(const std::string &dir) {
+    std::ifstream f(dir + "/config.json", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+static void scnWallpapers() {
+    {
+        // Controller flow: Settings -> Appearance -> row 3 -> picker -> gallery -> pick first screenshot.
+        Session s("wp_pick", makeCfg("aurora", "auto", "ru", 0));
+        s.boot();
+        const std::string albumDir = s.cfgDir + "/album";
+        writeAlbumShot(albumDir, "shot_01.jpg", kAlbumFixture_shot_01, kAlbumFixture_shot_01_size);
+        writeAlbumShot(albumDir, "shot_02.jpg", kAlbumFixture_shot_02, kAlbumFixture_shot_02_size);
+        writeAlbumShot(albumDir, "shot_03.jpg", kAlbumFixture_shot_03, kAlbumFixture_shot_03_size);
+        s.tap(926.0f, 38.0f);
+        s.settle(14, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.settle(4, 0.02f);
+        s.shot("wp_01_appearance_gallery_row");
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.shot("wp_02_picker_builtin");
+        s.press(Btn::Down);
+        s.press(Btn::Down);
+        s.settle(8, 0.02f);
+        s.shot("wp_02b_picker_scrolled");
+        s.press(Btn::Next);
+        s.settle(30, 0.02f);
+        s.shot("wp_03_picker_gallery");
+        s.press(Btn::Confirm);
+        s.settle(24, 0.02f);
+        s.shot("wp_04_desktop_album_wallpaper");
+        const std::string cfg = readCfgText(s.cfgDir);
+        std::printf("[wallpapers] saved_album=%d has_shot03=%d\n",
+                    static_cast<int>(cfg.find("\"wallpaper\": \"album:") != std::string::npos),
+                    static_cast<int>(cfg.find("shot_03.jpg") != std::string::npos));
+    }
+    {
+        // Persisted album wallpaper reloads on the next launch and survives sanitize/save.
+        Session s("wp_reload", "");
+        const std::string albumDir = s.cfgDir + "/album";
+        writeAlbumShot(albumDir, "shot_02.jpg", kAlbumFixture_shot_02, kAlbumFixture_shot_02_size);
+        const std::string albumId = "album:" + albumDir + "/shot_02.jpg";
+        std::string cfg = makeCfg("aurora", "auto", "ru", 0);
+        cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + albumId + "\"");
+        {
+            std::ofstream f(s.cfgDir + "/config.json", std::ios::binary | std::ios::trunc);
+            f << cfg;
+        }
+        s.boot();
+        s.shot("wp_05_reloaded_album_wallpaper");
+        const std::string saved = readCfgText(s.cfgDir);
+        std::printf("[wallpapers] reload_saved=%d\n", static_cast<int>(saved.find("album:") != std::string::npos));
+    }
+    {
+        // Empty gallery message.
+        Session s("wp_empty", makeCfg("aurora", "auto", "ru", 0));
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(14, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(14, 0.02f);
+        s.press(Btn::Next);
+        s.settle(14, 0.02f);
+        s.shot("wp_06_picker_gallery_empty");
+    }
+    {
+        // Touch flow: tap the gallery action button, then tap the second built-in tile (Dusk).
+        Session s("wp_touch", makeCfg("aurora", "auto", "ru", 0));
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(14, 0.02f);
+        s.tap(1120.0f, 375.0f);
+        s.settle(16, 0.02f);
+        s.shot("wp_07_touch_picker_open");
+        s.tap(504.0f, 260.0f);
+        s.settle(20, 0.02f);
+        s.shot("wp_08_touch_picked");
+        const std::string cfg = readCfgText(s.cfgDir);
+        std::printf("[wallpapers] touch_dusk=%d\n", static_cast<int>(cfg.find("\"wallpaper\": \"dusk\"") != std::string::npos));
+    }
+    {
+        // Win98 theme: accent row only shows solid classic colours (Classic -> Teal), no gradients.
+        Session s("wp_w98", makeCfg("win98", "auto", "ru", 0));
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(14, 0.02f);
+        s.tap(1155.0f, 271.0f); // accent Classic -> Teal
+        s.settle(10, 0.02f);
+        s.shot("wp_09_win98_accent_teal");
+        const std::string cfg = readCfgText(s.cfgDir);
+        std::printf("[wallpapers] win98_teal=%d\n", static_cast<int>(cfg.find("\"accent\": \"teal\"") != std::string::npos));
     }
 }
 
@@ -930,6 +1233,9 @@ int main(int argc, char **argv) {
     if (want("profiles")) scnProfiles();
     if (want("toolspec")) scnToolsSpec();
     if (want("touchspec")) scnTouchSpec();
+    if (want("review")) scnReview();
+    if (want("dndspec")) scnDndSpec();
+    if (want("wallpapers")) scnWallpapers();
     if (want("honest")) scnHonestUnknown();
     if (want("corrupt")) scnCorruptConfig();
 

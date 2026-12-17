@@ -30,6 +30,10 @@ inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, R
                        float t0 = 0.0f, float t1 = 1.0f) {
     if (w <= 0.0f || h <= 0.0f) return;
     if (top.a == 0 && bottom.a == 0) return;
+    if (gUiStyle.flatFills) {
+        c.fillRoundRect(x, y, w, h, r, top.a > 0 ? top : bottom);
+        return;
+    }
     r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
     const float y0 = y + t0 * h, y1 = y + t1 * h;
     const float span = std::max(1.0f, y1 - y0);
@@ -48,6 +52,7 @@ inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, R
 
 // Soft radial glow clipped to a rounded rectangle.
 inline void roundGlow(Canvas &c, float x, float y, float w, float h, float r, float gx, float gy, float gr, RGBA color) {
+    if (gUiStyle.flatGlow) return;
     if (w <= 0.0f || h <= 0.0f || color.a == 0 || gr <= 0.0f) return;
     r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
     const float cx = x + w * 0.5f, cy = y + h * 0.5f, hw = w * 0.5f, hh = h * 0.5f;

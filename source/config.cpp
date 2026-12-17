@@ -360,8 +360,9 @@ static bool knownAccent(const std::string &s) {
            s == "rose";
 }
 static bool knownWallpaper(const std::string &s) {
+    if (s.rfind("album:", 0) == 0) return s.size() > 8 && s.size() < 512;
     return s == "aurora" || s == "dusk" || s == "ocean" || s == "ember" || s == "forest" || s == "mono" ||
-           s == "socoma" || s == "win98" || s == "macos" || s == "psp";
+           s == "socoma" || s == "win98" || s == "macos" || s == "psp" || s == "winclouds" || s == "winteal";
 }
 
 static std::string getStr(const json &j, const char *key, const std::string &def) {

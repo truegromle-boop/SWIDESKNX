@@ -11,6 +11,19 @@
 namespace {
 
 void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RGBA top, RGBA bottom, RGBA shadow) {
+    const ThemeChrome chrome = gActivePalette ? gActivePalette->chrome : ThemeChrome::Glass;
+    if (chrome == ThemeChrome::Win98) {
+        // Classic gray Windows 98 dialog with a 3D bevel.
+        c.fillRect(x, y, w, h, rgb(192, 192, 192));
+        const RGBA hi = rgb(255, 255, 255), mid = rgb(223, 223, 223);
+        const RGBA lo = rgb(64, 64, 64), midLo = rgb(128, 128, 128);
+        c.fillRect(x, y, w, 2.0f, hi); c.fillRect(x, y, 2.0f, h, hi);
+        c.fillRect(x, y + h - 2.0f, w, 2.0f, lo); c.fillRect(x + w - 2.0f, y, 2.0f, h, lo);
+        c.fillRect(x + 2.0f, y + 2.0f, w - 4.0f, 1.0f, mid); c.fillRect(x + 2.0f, y + 2.0f, 1.0f, h - 4.0f, mid);
+        c.fillRect(x + 2.0f, y + h - 3.0f, w - 4.0f, 1.0f, midLo);
+        c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
+        return;
+    }
     c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
     c.fillRoundRect(x, y, w, h, r, bottom);
     ui::roundVGrad(c, x, y, w, h, r, top, bottom);
@@ -19,7 +32,13 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
                    rgba255(255, 255, 255, 22), rgba255(255, 255, 255, 0), 0.0f, 1.0f);
 }
 
-void drawScrim(Canvas &c, RGBA col) { c.fillRect(0, 0, App::kW, App::kH, col); }
+void drawScrim(Canvas &c, RGBA col) {
+    if (gActivePalette) {
+        if (gActivePalette->chrome == ThemeChrome::Win98) col = rgba255(0, 0, 0, 118);
+        else if (gActivePalette->chrome == ThemeChrome::Socoma) col = rgba255(0, 0, 0, 152);
+    }
+    c.fillRect(0, 0, App::kW, App::kH, col);
+}
 
 std::string versionLabel(const std::string &version) {
     if (version.empty()) return "";
@@ -96,9 +115,184 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::AddWidgets: drawAddWidgetsOverlay(c); break;
     case Overlay::Power: drawPowerOverlay(c); break;
     case Overlay::Diagnostics: drawDiagnosticsOverlay(c); break;
+    case Overlay::Wallpapers: drawWallpapersOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Wallpaper picker (built-in wallpapers + gallery screenshots)
+// ---------------------------------------------------------------------------
+
+void App::drawWallpapersOverlay(Canvas &c) {
+    drawScrim(c, rgba255(4, 7, 16, 150));
+    addHit("wp:outside", 0.0f, 0.0f, kW, kH);
+    const float pw = 1136.0f, ph = 530.0f;
+    const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
+    drawGlass(c, px, py, pw, ph, 28.0f, true, true);
+    addHit("wp:panel", px, py, pw, ph);
+
+    std::string currentWp = "aurora";
+    std::string deskName = tr("Основной", "Default");
+    if (!config_.desktops.empty()) {
+        const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+        currentWp = config_.desktops[static_cast<size_t>(di)].wallpaper;
+        deskName = config_.desktops[static_cast<size_t>(di)].name;
+    }
+
+    TextStyle ts{FontWeight::SemiBold, 23.0f, pal_.text};
+    textVL(c, px + 32.0f, py + 18.0f, 34.0f, ts, tr("Обои стола", "Desktop wallpaper"));
+    TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
+    const std::string subLine = std::string(tr("Стол: ", "Desktop: ")) + deskName + " · " +
+                                tr("встроенные обои и скриншоты из галереи", "built-in wallpapers and gallery screenshots");
+    textVL(c, px + 32.0f, py + 52.0f, 22.0f, sub, text_.ellipsize(pw - 64.0f - 330.0f, sub, subLine));
+
+    // Tabs (top right).
+    std::string tabLabels[2];
+    tabLabels[0] = std::string(tr("Встроенные", "Built-in")) + " " + std::to_string(wallpaperDefs().size());
+    tabLabels[1] = tr("Галерея", "Gallery");
+    if (!wpicker_.shots.empty()) tabLabels[1] += " " + std::to_string(wpicker_.shots.size());
+    TextStyle tabTs{FontWeight::SemiBold, 13.5f, pal_.text};
+    const float tabH = 34.0f, tabY = py + 24.0f;
+    float tabW[2], tabX[2];
+    float right = px + pw - 32.0f;
+    for (int t = 1; t >= 0; --t) {
+        tabW[t] = text_.width(tabTs, tabLabels[t]) + 34.0f;
+        tabX[t] = right - tabW[t];
+        right = tabX[t] - 8.0f;
+    }
+    for (int t = 0; t < 2; ++t) {
+        const bool active = (wpicker_.tab == t);
+        if (active) {
+            ui::roundVGrad(c, tabX[t], tabY, tabW[t], tabH, tabH * 0.5f, pal_.accent, pal_.accent2);
+            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
+                pal_.chrome == ThemeChrome::Socoma)
+                c.strokeRoundRect(tabX[t] + 0.5f, tabY + 0.5f, tabW[t] - 1.0f, tabH - 1.0f, tabH * 0.5f - 0.5f, 1.0f,
+                                  rgba255(255, 255, 255, 80));
+            TextStyle ats = tabTs;
+            ats.color = pal_.onAccent;
+            textVC(c, tabX[t] + tabW[t] * 0.5f, tabY, tabH, ats, tabLabels[t]);
+        } else {
+            c.fillRoundRect(tabX[t], tabY, tabW[t], tabH, tabH * 0.5f, pal_.chip);
+            c.strokeRoundRect(tabX[t] + 0.5f, tabY + 0.5f, tabW[t] - 1.0f, tabH - 1.0f, tabH * 0.5f - 0.5f, 1.0f,
+                              pal_.stroke);
+            TextStyle its = tabTs;
+            its.color = pal_.textDim;
+            textVC(c, tabX[t] + tabW[t] * 0.5f, tabY, tabH, its, tabLabels[t]);
+        }
+        addHit("wp:tab:" + std::to_string(t), tabX[t], tabY, tabW[t], tabH);
+    }
+    c.fillRect(px + 28.0f, py + 86.0f, pw - 56.0f, 1.0f, pal_.stroke);
+
+    const int tab = std::clamp(wpicker_.tab, 0, 1);
+    const int count = tab == 0 ? static_cast<int>(wallpaperDefs().size())
+                               : static_cast<int>(wpicker_.shots.size());
+    const float contentY = py + 102.0f;
+    const float gapX = 16.0f, gapY = 14.0f;
+    const float cw = (pw - 64.0f - gapX * 3.0f) / 4.0f;
+    const float prevH = 144.0f;
+    const float tileH = prevH + 26.0f;
+    const float fp = focusPhase();
+
+    if (tab == 1 && count == 0) {
+        const float cx = px + pw * 0.5f;
+        const float cy = contentY + 132.0f;
+        c.fillCircle(cx, cy, 36.0f, alphaOf(pal_.accent, 26));
+        c.strokeCircle(cx, cy, 36.0f, 1.4f, alphaOf(pal_.accent, 110));
+        drawIcon(c, Icon::Folder, cx, cy, 32.0f, pal_.accent);
+        TextStyle ets{FontWeight::SemiBold, 17.0f, pal_.text};
+        textVC(c, cx, cy + 52.0f, 26.0f, ets, tr("В галерее пока нет скриншотов", "No screenshots in the gallery yet"));
+        TextStyle eds{FontWeight::Regular, 13.5f, pal_.textDim};
+        textVC(c, cx, cy + 82.0f, 22.0f, eds,
+               tr("Сделайте скриншот кнопкой Capture и выберите его здесь.", "Take a screenshot with the Capture button, then pick it here."));
+        TextStyle eps{FontWeight::Regular, 12.5f, pal_.textFaint};
+        textVC(c, cx, cy + 106.0f, 20.0f, eps, "sdmc:/Nintendo/Album");
+    } else if (count > 0) {
+        const int topRow = std::clamp(wpicker_.topRow[tab], 0, std::max(0, (count + 3) / 4 - 2));
+        for (int i = topRow * 4; i < count && i < (topRow + 2) * 4; ++i) {
+            const int col = i % 4;
+            const int vrow = i / 4 - topRow;
+            const float x = px + 32.0f + static_cast<float>(col) * (cw + gapX);
+            const float y = contentY + static_cast<float>(vrow) * (tileH + gapY);
+            const bool focused = (i == wpicker_.focus[tab]);
+            std::string itemId, itemName;
+            if (tab == 0) {
+                const WallpaperDef &w = wallpaperDefs()[static_cast<size_t>(i)];
+                itemId = w.id;
+                itemName = ru() ? w.nameRu : w.nameEn;
+            } else {
+                const AlbumScreenshot &sh = wpicker_.shots[static_cast<size_t>(i)];
+                itemId = "album:" + sh.path;
+                itemName = sh.name;
+            }
+            const bool selected = (itemId == currentWp);
+            if (focused) {
+                c.softShadow(x - 2.0f, y - 2.0f, cw + 4.0f, prevH + 4.0f, 16.0f, 16.0f, 3.0f,
+                             alphaOf(pal_.accent, static_cast<uint8_t>(std::clamp(120.0f * fp, 0.0f, 255.0f))));
+            }
+            const float rad = 14.0f;
+            if (tab == 0) {
+                drawWallpaperPreview(c, itemId, x, y, cw, prevH, rad, 1.0f);
+            } else {
+                const uint8_t tstate = static_cast<size_t>(i) < wpicker_.thumbState.size()
+                                           ? wpicker_.thumbState[static_cast<size_t>(i)]
+                                           : 3;
+                if (tstate == 2 && static_cast<size_t>(i) < wpicker_.thumbs.size() &&
+                    wpicker_.thumbs[static_cast<size_t>(i)].valid()) {
+                    c.drawImageCover(wpicker_.thumbs[static_cast<size_t>(i)], x, y, cw, prevH, rad, 1.0f);
+                } else {
+                    c.fillRoundRect(x, y, cw, prevH, rad, alphaOf(pal_.text, 18));
+                    if (tstate == 0) {
+                        drawSpinner(c, x + cw * 0.5f, y + prevH * 0.5f - 8.0f, 12.0f, 3.0f, animTime_ * 5.0f,
+                                    pal_.textDim);
+                        TextStyle lt{FontWeight::Medium, 12.5f, pal_.textDim};
+                        textVC(c, x + cw * 0.5f, y + prevH * 0.5f + 14.0f, 20.0f, lt, tr("Загрузка…", "Loading…"));
+                    } else {
+                        drawIcon(c, Icon::Warning, x + cw * 0.5f, y + prevH * 0.5f - 10.0f, 22.0f, pal_.textFaint);
+                        TextStyle lt{FontWeight::Medium, 12.5f, pal_.textDim};
+                        textVC(c, x + cw * 0.5f, y + prevH * 0.5f + 14.0f, 20.0f, lt,
+                               tr("Нет превью", "No preview"));
+                    }
+                }
+            }
+            if (focused) {
+                c.strokeRoundRect(x - 2.0f, y - 2.0f, cw + 4.0f, prevH + 4.0f, 16.0f, 2.6f, pal_.accent);
+            } else if (selected) {
+                c.strokeRoundRect(x + 0.5f, y + 0.5f, cw - 1.0f, prevH - 1.0f, rad - 0.5f, 2.0f, pal_.accent);
+            } else {
+                c.strokeRoundRect(x + 0.5f, y + 0.5f, cw - 1.0f, prevH - 1.0f, rad - 0.5f, 1.0f, pal_.strokeStrong);
+            }
+            if (selected) {
+                const float bx = x + cw - 18.0f, by = y + 18.0f;
+                c.fillCircle(bx, by, 12.5f, pal_.accent);
+                c.strokeCircle(bx, by, 12.5f, 1.2f, rgba255(255, 255, 255, 90));
+                drawIcon(c, Icon::Check, bx, by, 13.0f, pal_.onAccent);
+            }
+            TextStyle nts{focused ? FontWeight::SemiBold : FontWeight::Medium, 14.0f, pal_.text};
+            const float lh = text_.lineHeight(nts.weight, nts.size);
+            text_.drawEllipsized(c, x + 2.0f, y + prevH + 6.0f + (20.0f - lh) * 0.5f, cw - 4.0f, nts, itemName);
+            addHit("wp:tile:" + std::to_string(i), x, y, cw, tileH);
+        }
+        const int totalRows = (count + 3) / 4;
+        if (totalRows > 2) {
+            TextStyle pts{FontWeight::Medium, 12.0f, pal_.textFaint};
+            const std::string page = std::to_string(topRow + 1) + "–" + std::to_string(std::min(totalRows, topRow + 2)) +
+                                     " / " + std::to_string(totalRows);
+            textVR(c, px + pw - 34.0f, contentY + 2.0f * (tileH + gapY) + 2.0f, 18.0f, pts, page);
+        }
+    }
+
+    const float hy = py + ph - 41.0f;
+    float hx = px + 32.0f;
+    drawKeyHint(c, hx, hy, "A", tr("Выбрать", "Select"));
+    hx += keyHintWidth("A", tr("Выбрать", "Select")) + 18.0f;
+    drawKeyHint(c, hx, hy, "L/R", tr("Вкладка", "Tab"));
+    hx += keyHintWidth("L/R", tr("Вкладка", "Tab")) + 18.0f;
+    drawKeyHint(c, hx, hy, "D-Pad", tr("Выбор", "Navigate"));
+    hx += keyHintWidth("D-Pad", tr("Выбор", "Navigate")) + 18.0f;
+    drawKeyHint(c, hx, hy, "B", tr("Закрыть", "Close"));
+    addHit("wp:close", px + 20.0f, py + ph - 58.0f, 440.0f, 48.0f);
 }
 
 // ---------------------------------------------------------------------------

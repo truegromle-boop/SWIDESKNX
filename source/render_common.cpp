@@ -278,37 +278,50 @@ void App::drawBackground(Canvas &c) {
 // ---------------------------------------------------------------------------
 
 void App::drawTopBar(Canvas &c) {
-    // Brand pill.
-    TextStyle bs;
-    bs.weight = FontWeight::SemiBold;
-    bs.size = 20.0f;
-    bs.color = pal_.text;
-    const float brandTw = text_.width(bs, "DeskNX");
-    const float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
-    drawGlass(c, 24, 14, brandW, 48, 24, false, true);
-    ui::roundVGrad(c, 38, 22, 32, 32, 10, pal_.accent, pal_.accent2);
-    c.strokeRoundRect(38.5f, 22.5f, 31, 31, 9.5f, 1.0f, alphaOf(rgb(255, 255, 255), 70));
-    TextStyle ds;
-    ds.weight = FontWeight::Bold;
-    ds.size = 19.0f;
-    ds.color = pal_.onAccent;
-    textVC(c, 54, 22, 32, ds, "D");
-    textVL(c, 80, 14, 48, bs, "DeskNX");
+    // Profile chip on the left (replaces the old DeskNX brand pill).
+    drawGlass(c, 24.0f, 14.0f, 214.0f, 48.0f, 24.0f, false, true);
+    const ConsoleProfile *sp = selectedProfile();
+    const float ax = 50.0f, ay = 38.0f;
+    if (sp) {
+        if (sp->avatarValid && sp->avatar.valid()) {
+            c.drawImageCover(sp->avatar, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, 1.0f);
+            c.strokeCircle(ax, ay, 16.5f, 1.2f, alphaOf(pal_.text, 70));
+        } else {
+            ui::roundVGrad(c, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, pal_.accent, pal_.accent2);
+            std::string initial = "?";
+            auto cps = utf8Decode(sp->nickname);
+            if (!cps.empty()) {
+                uint32_t cp = cps.front();
+                if (cp >= 'a' && cp <= 'z') cp = cp - 'a' + 'A';
+                else if (cp >= 0x0430 && cp <= 0x044F) cp = cp - 0x0430 + 0x0410;
+                initial = utf8Encode(cp);
+            }
+            TextStyle its{FontWeight::Bold, 14.5f, pal_.onAccent};
+            textVC(c, ax, ay - 10.5f, 21.0f, its, initial);
+        }
+        TextStyle ps;
+        ps.weight = FontWeight::SemiBold;
+        ps.size = 14.5f;
+        ps.color = pal_.text;
+        textVL(c, 74.0f, 14.0f, 48.0f, ps, text_.ellipsize(150.0f, ps, sp->nickname));
+    } else {
+        c.fillCircle(ax, ay, 16.0f, alphaOf(pal_.textDim, 60));
+        drawIcon(c, Icon::Sparkles, ax, ay, 17.0f, pal_.textDim);
+        TextStyle ps{FontWeight::Medium, 14.0f, pal_.textDim};
+        textVL(c, 74.0f, 14.0f, 48.0f, ps, tr("Профиль", "Profile"));
+    }
 
-    // Quick tools: settings, gallery, controllers and the tools menu.
-    const Icon toolIcons[4] = {Icon::Settings, Icon::Folder, Icon::Gamepad, Icon::More};
-    for (int i = 0; i < 4; ++i) {
-        const float bx = 184.0f + static_cast<float>(i) * 48.0f;
-        const bool active = (i == 0 && screen_ == Screen::Settings && overlay_ == Overlay::None) ||
-                            (i == 3 && (overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
-                                        overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
-                                        overlay_ == Overlay::Diagnostics));
+    // Quick shortcuts on the right: system gallery, controllers, DeskNX settings.
+    const Icon toolIcons[3] = {Icon::Folder, Icon::Gamepad, Icon::Settings};
+    for (int i = 0; i < 3; ++i) {
+        const float bx = 800.0f + static_cast<float>(i) * 52.0f;
+        const bool active = (i == 2 && screen_ == Screen::Settings && overlay_ == Overlay::None);
         drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 14.0f, active, true);
         if (active) c.strokeRoundRect(bx + 1.0f, 17.0f, 42.0f, 42.0f, 13.0f, 1.6f, pal_.accent);
         drawIcon(c, toolIcons[i], bx + 22.0f, 38.0f, 20.0f, active ? pal_.accent : pal_.text);
     }
 
-    // Center pill.
+    // Center pill: desktop switcher on the desktop, section title elsewhere.
     const float cx = kW * 0.5f, pillW = 280.0f, pillX = cx - pillW * 0.5f, pillY = 13.0f, pillH = 50.0f;
     drawGlass(c, pillX, pillY, pillW, pillH, 25, false, true);
     if (screen_ == Screen::Desktop) {
@@ -318,8 +331,8 @@ void App::drawTopBar(Canvas &c) {
             const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
             const float by = pillY + pillH * 0.5f;
             const bool can = n > 1;
-            c.fillCircle(bx, by, 14.0f, rgba255(255, 255, 255, 18));
-            c.strokeCircle(bx, by, 14.0f, 1.0f, alphaOf(rgb(255, 255, 255), 30));
+            c.fillCircle(bx, by, 14.0f, rgba255(255, 255, 255, pal_.dark ? 18 : 70));
+            c.strokeCircle(bx, by, 14.0f, 1.0f, alphaOf(pal_.text, 50));
             drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 15.0f,
                      can ? pal_.text : pal_.textFaint);
         }
@@ -341,7 +354,7 @@ void App::drawTopBar(Canvas &c) {
                     ui::roundVGrad(c, px, py, activeW, dotW, 2.0f, pal_.accent, pal_.accent2);
                     px += activeW + gap;
                 } else {
-                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, rgba255(255, 255, 255, 82));
+                    c.fillRoundRect(px, py, dotW, dotW, 2.0f, alphaOf(pal_.text, 110));
                     px += dotW + gap;
                 }
             }
@@ -365,38 +378,6 @@ void App::drawTopBar(Canvas &c) {
         textVR(c, pillX + pillW - 16.0f, pillY, pillH, ss, text_.ellipsize(84.0f, ss, sub));
     }
 
-    // Profile pill.
-    drawGlass(c, 792.0f, 14.0f, 166.0f, 48.0f, 24.0f, false, true);
-    const ConsoleProfile *sp = selectedProfile();
-    const float ax = 816.0f, ay = 38.0f;
-    if (sp) {
-        if (sp->avatarValid && sp->avatar.valid()) {
-            c.drawImageCover(sp->avatar, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, 1.0f);
-        } else {
-            ui::roundVGrad(c, ax - 15.0f, ay - 15.0f, 30.0f, 30.0f, 15.0f, pal_.accent, pal_.accent2);
-            std::string initial = "?";
-            auto cps = utf8Decode(sp->nickname);
-            if (!cps.empty()) {
-                uint32_t cp = cps.front();
-                if (cp >= 'a' && cp <= 'z') cp = cp - 'a' + 'A';
-                else if (cp >= 0x0430 && cp <= 0x044F) cp = cp - 0x0430 + 0x0410;
-                initial = utf8Encode(cp);
-            }
-            TextStyle its{FontWeight::Bold, 14.0f, pal_.onAccent};
-            textVC(c, ax, ay - 10.0f, 20.0f, its, initial);
-        }
-        TextStyle ps;
-        ps.weight = FontWeight::SemiBold;
-        ps.size = 13.5f;
-        ps.color = pal_.text;
-        textVL(c, 838.0f, 14.0f, 48.0f, ps, text_.ellipsize(108.0f, ps, sp->nickname));
-    } else {
-        c.fillCircle(ax, ay, 14.0f, alphaOf(pal_.textDim, 60));
-        drawIcon(c, Icon::Sparkles, ax, ay, 15.0f, pal_.textDim);
-        TextStyle ps{FontWeight::Medium, 13.0f, pal_.textDim};
-        textVL(c, 838.0f, 14.0f, 48.0f, ps, tr("Профиль", "Profile"));
-    }
-
     // Time + date pill.
     drawGlass(c, 970.0f, 14.0f, 148.0f, 48.0f, 24.0f, false, true);
     TextStyle ts;
@@ -410,7 +391,7 @@ void App::drawTopBar(Canvas &c) {
     dt.color = pal_.textDim;
     textVR(c, 1102.0f, 14.0f, 48.0f, dt, formatDateShort(now_));
 
-    // System pill.
+    // System status pill.
     drawGlass(c, 1130.0f, 14.0f, 126.0f, 48.0f, 24.0f, false, true);
     const float sy = 38.0f;
     const RGBA wifiCol = sysInfo_.netConnected ? pal_.accent : pal_.textFaint;
@@ -426,17 +407,12 @@ void App::drawTopBar(Canvas &c) {
                                 : "—";
     textVL(c, 1210.0f, 14.0f, 48.0f, ps, pct);
 }
+
 void App::addTopBarHits() {
-    TextStyle bs;
-    bs.weight = FontWeight::SemiBold;
-    bs.size = 20.0f;
-    const float brandTw = text_.width(bs, "DeskNX");
-    const float brandW = 14.0f + 32.0f + 10.0f + brandTw + 18.0f;
-    addHit("dock:desktop", 24, 14, brandW, 48);
-    addHit("top:settings", 184.0f, 16.0f, 44.0f, 44.0f);
-    addHit("top:gallery", 232.0f, 16.0f, 44.0f, 44.0f);
-    addHit("top:pads", 280.0f, 16.0f, 44.0f, 44.0f);
-    addHit("top:tools", 328.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:profile", 24.0f, 14.0f, 214.0f, 48.0f);
+    addHit("top:gallery", 800.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:pads", 852.0f, 16.0f, 44.0f, 44.0f);
+    addHit("top:settings", 904.0f, 16.0f, 44.0f, 44.0f);
     if (screen_ == Screen::Desktop) {
         const float pillW = 280.0f, pillH = 50.0f, pillY = 13.0f;
         const float pillX = kW * 0.5f - pillW * 0.5f;
@@ -447,7 +423,6 @@ void App::addTopBarHits() {
             addHit(side == 0 ? "top:prevdesk" : "top:nextdesk", bx - 20.0f, by - 20.0f, 40.0f, 40.0f);
         }
     }
-    addHit("top:profile", 792.0f, 14.0f, 166.0f, 48.0f);
 }
 
 void App::drawTopBarCached(Canvas &c) {
@@ -496,8 +471,7 @@ void App::drawTopBarCached(Canvas &c) {
         key += '|';
         key += std::to_string(settingsSection_);
     }
-    key += (overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings || overlay_ == Overlay::AddWidgets ||
-            overlay_ == Overlay::Power || overlay_ == Overlay::Diagnostics) ? "|t1" : "|t0";
+    key += (overlay_ == Overlay::None) ? "|on" : "|ov";
     if (!topbarCacheValid_ || topbarCacheKey_ != key || topbarCache_.w != c.w) {
         if (topbarCache_.w != c.w || topbarCache_.h != 112) topbarCache_.resize(c.w, 112);
         topbarCache_.clear(RGBA{0, 0, 0, 0});
@@ -533,24 +507,27 @@ void App::drawDock(Canvas &c) {
         const char *ru;
         const char *en;
         Icon icon;
-        bool active;
         const char *action;
     };
     static const Tab tabs[4] = {
-        {"Стол", "Desktop", Icon::Home, false, "dock:desktop"},
-        {"Библиотека", "Library", Icon::Library, false, "dock:library"},
-        {"Столы", "Desktops", Icon::Layers, false, "dock:desktops"},
-        {"Настройки", "Settings", Icon::Settings, false, "dock:settings"},
+        {"Стол", "Desktop", Icon::Home, "dock:desktop"},
+        {"Библиотека", "Library", Icon::Library, "dock:library"},
+        {"Столы", "Desktops", Icon::Layers, "dock:desktops"},
+        {"Инструменты", "Tools", Icon::More, "dock:tools"},
     };
     const float tabW = 124.0f, gap = 4.0f, padX = 10.0f, h = 50.0f;
     const float w = 4.0f * tabW + 3.0f * gap + 2.0f * padX;
     const float x = (kW - w) * 0.5f, y = 634.0f;
     drawGlass(c, x, y, w, h, 25, false, true);
+    const bool toolsOverlay = overlay_ == Overlay::Tools || overlay_ == Overlay::QuickSettings ||
+                              overlay_ == Overlay::AddWidgets || overlay_ == Overlay::Power ||
+                              overlay_ == Overlay::Diagnostics;
     for (int i = 0; i < 4; ++i) {
         bool active = false;
-        if (i == 0) active = (screen_ == Screen::Desktop);
-        else if (i == 1) active = (screen_ == Screen::Library);
-        else if (i == 3) active = (screen_ == Screen::Settings);
+        if (i == 0) active = (screen_ == Screen::Desktop && overlay_ == Overlay::None);
+        else if (i == 1) active = (screen_ == Screen::Library && overlay_ == Overlay::None);
+        else if (i == 2) active = (overlay_ == Overlay::DesktopManager);
+        else if (i == 3) active = toolsOverlay;
         float tx = x + padX + static_cast<float>(i) * (tabW + gap);
         float ty = y + 5.0f, th = h - 10.0f;
         const std::string label = ru() ? tabs[i].ru : tabs[i].en;
@@ -563,8 +540,10 @@ void App::drawDock(Canvas &c) {
         float gcy = ty + th * 0.5f;
         if (active) {
             ui::roundVGrad(c, tx, ty, tabW, th, th * 0.5f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
-                              alphaOf(rgb(255, 255, 255), 80));
+            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
+                pal_.chrome == ThemeChrome::Socoma)
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
+                                  alphaOf(rgb(255, 255, 255), 80));
             drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.0f, pal_.onAccent);
             ts.color = pal_.onAccent;
             textVL(c, gx + 26.0f, ty, th, ts, label);
@@ -574,9 +553,11 @@ void App::drawDock(Canvas &c) {
             textVL(c, gx + 26.0f, ty, th, ts, label);
         }
         if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
-            c.softShadow(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 12.0f, 2.0f,
-                         alphaOf(pal_.accent, 110));
-            c.strokeRoundRect(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 2.2f, pal_.accent);
+            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
+                pal_.chrome == ThemeChrome::Socoma)
+                c.softShadow(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 12.0f, 2.0f,
+                             alphaOf(pal_.accent, 110));
+            c.strokeRoundRect(tx - 1.5f, ty - 1.5f, tabW + 3.0f, th + 3.0f, th * 0.5f + 1.5f, 2.2f, pal_.accent);
         }
         addHit(tabs[i].action, tx, ty - 4.0f, tabW, th + 8.0f);
     }
@@ -673,12 +654,12 @@ void App::drawToast(Canvas &c) {
 void App::render(Canvas &canvas) {
     const bool trace = renderTrace_;
     hits_.clear();
-    drawBackground(canvas);
-    if (trace) LOG_INFO("render: background done");
-    switch (screen_) {
-    case Screen::Desktop: renderDesktop(canvas); break;
-    case Screen::Library: renderLibrary(canvas); break;
-    case Screen::Settings: renderSettings(canvas); break;
+    if (screen_ == Screen::Desktop) {
+        renderDesktop(canvas); // handles cached background + cards
+    } else {
+        drawBackground(canvas);
+        if (screen_ == Screen::Library) renderLibrary(canvas);
+        else renderSettings(canvas);
     }
     if (trace) LOG_INFO("render: screen done");
     drawTopBarCached(canvas);
@@ -692,7 +673,6 @@ void App::render(Canvas &canvas) {
     if (overlay_ == Overlay::None || overlay_ == Overlay::DesktopManager) drawToast(canvas);
     if (trace) LOG_INFO("render: toast done");
     if (launching_ || overlay_ == Overlay::Launching) drawLaunchingOverlay(canvas);
-    blendTransition(canvas);
     if (trace) {
         LOG_INFO("render: first frame complete hits=%zu", hits_.size());
         renderTrace_ = false;

@@ -272,7 +272,13 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         bot = pal_.widgetBot;
     }
     top.a = bot.a = 255;
-    if (pal_.retroBevel) {
+    if (pal_.chrome == ThemeChrome::Socoma) {
+        // SOCOMA (Apple-style): frosted dark system widget card with a soft hairline.
+        RGBA fill = accent ? top : pal_.widgetTop;
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, fill);
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.0f,
+                          accent ? rgba255(255, 255, 255, 82) : rgba255(255, 255, 255, 30));
+    } else if (pal_.retroBevel) {
         c.fillRect(r.x, r.y, r.w, r.h, top);
         c.fillRect(r.x, r.y, r.w, 2.0f, rgb(255, 255, 255));
         c.fillRect(r.x, r.y, 2.0f, r.h, rgb(255, 255, 255));
@@ -452,10 +458,6 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             const float bigSize = largeW ? 52.0f : 42.0f;
             TextStyle bigTs{FontWeight::Bold, bigSize, ink};
             textVL(c, leftX, cTop - 4.0f, cH + 8.0f, bigTs, timeStr);
-            if (largeW) {
-                TextStyle secTs{FontWeight::Medium, 14.0f, dim};
-                textVL(c, leftX + text_.width(bigTs, timeStr) + 10.0f, cTop + cH * 0.5f + 6.0f, 22.0f, secTs, secOnly);
-            }
             TextStyle dts{FontWeight::SemiBold, 15.0f, ink};
             dts.color.a = 228;
             textVR(c, rightX, cTop + 4.0f, 24.0f, dts, dateS);
@@ -464,9 +466,6 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             if (largeW) {
                 TextStyle yts{FontWeight::Regular, 12.0f, dim};
                 textVR(c, rightX, cTop + 54.0f, 20.0f, yts, yr);
-            } else if (now_.valid) {
-                TextStyle sts{FontWeight::Regular, 11.5f, dim};
-                textVR(c, rightX, cTop + 52.0f, 18.0f, sts, secOnly + tr(" сек", " sec"));
             }
         } else if (tall) {
             // Portrait widget: compact clock header + month calendar.
@@ -488,10 +487,6 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             textVL(c, leftX + 2.0f, cTop + 80.0f, 20.0f, wts, wd);
             TextStyle yts{FontWeight::Regular, 12.5f, dim};
             textVL(c, leftX + 2.0f, cTop + 102.0f, 20.0f, yts, yr);
-            if (now_.valid) {
-                TextStyle secTs{FontWeight::SemiBold, 13.0f, dim};
-                textVL(c, leftX + 2.0f, cTop + 126.0f, 20.0f, secTs, tr("секунды: ", "seconds: ") + secOnly);
-            }
             const float calX = leftX + 188.0f;
             const float calW = rightX - calX;
             drawMonthCalendar(calX, cTop - 2.0f, calW, std::max(140.0f, cBot - cTop + 2.0f), 17.5f, 15.5f);
@@ -504,9 +499,9 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
             textVL(c, leftX + 2.0f, cTop + 82.0f, 20.0f, wts, wd);
             TextStyle yts{FontWeight::Regular, 12.0f, dim};
             textVL(c, leftX + 2.0f, cTop + 104.0f, 20.0f, yts, yr);
-            float rad = 46.0f;
-            float ccx = r.x + r.w - 22.0f - rad;
-            float ccy = cTop + cH * 0.64f;
+            float rad = 58.0f;
+            float ccx = r.x + r.w - 24.0f - rad;
+            float ccy = cTop + cH * 0.56f;
             drawAnalogClock(c, ccx, ccy, rad, now_, ink, accentCol, track);
         }
         break;
@@ -521,222 +516,322 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         const std::string pctText = known ? std::to_string(pct) + "%" : "—";
         const std::string status = !known ? tr("Недоступно", "Unavailable")
                                           : (sysInfo_.charging ? tr("Зарядка", "Charging")
-                                                               : (pct >= 100 ? tr("Заряжено", "Fully charged")
-                                                                             : tr("От аккумулятора", "On battery")));
-        auto drawJoyRows = [&](float x, float y, float w, float rowH, float labelSize, bool withState, float gap) {
-            joyconRow(true, x, y, w, rowH, labelSize, withState);
-            joyconRow(false, x, y + rowH + gap, w, rowH, labelSize, withState);
-        };
-        if (compactW) {
-            float rad = 30.0f, th = 7.0f;
-            float cx = r.cx(), cy = cTop + 32.0f;
-            drawRing(c, cx, cy, rad, t, th, track, ringFill);
-            TextStyle ts{FontWeight::SemiBold, 16.0f, ink};
-            textVC(c, cx, cy - 11.0f, 22.0f, ts, pctText);
-            const float rowY = cTop + 68.0f;
-            if (sysInfo_.joyconLeft.connected || sysInfo_.joyconRight.connected) {
-                joyconRow(true, leftX, rowY, innerW, 15.0f, 10.5f, false);
-                joyconRow(false, leftX, rowY + 17.0f, innerW, 15.0f, 10.5f, false);
+                                                               : (pct >= 100 ? tr("Полностью заряжено", "Fully charged")
+                                                                             : tr("От батареи", "On battery")));
+        const bool haveJoy = sysInfo_.joyconLeft.connected || sysInfo_.joyconRight.connected;
+        const std::string powerSrc = !known ? std::string() : (sysInfo_.charging ? tr("Питание: сеть", "Power: adapter")
+                                                                                 : tr("Питание: батарея", "Power: battery"));
+        auto drawJoyList = [&](float x, float y, float w, float rowH, float labelSize, bool withState, float gap) {
+            if (haveJoy) {
+                joyconRow(true, x, y, w, rowH, labelSize, withState);
+                joyconRow(false, x, y + rowH + gap, w, rowH, labelSize, withState);
             } else {
-                TextStyle jts{FontWeight::Regular, 10.5f, dim};
-                textVC(c, cx, rowY + 4.0f, 16.0f, jts, tr("Joy-Con не подключены", "No Joy-Con attached"));
+                TextStyle jts{FontWeight::Regular, std::max(10.0f, labelSize - 0.5f), dim};
+                textVL(c, x, y, rowH + gap + rowH, jts, tr("Joy-Con не подключены", "No Joy-Con attached"));
             }
-        } else if (wide) {
-            float rad = 38.0f, th = 9.0f;
-            float cx = r.x + 20.0f + rad, cy = cTop + cH * 0.5f;
-            drawRing(c, cx, cy, rad, t, th, track, ringFill);
-            TextStyle pts{FontWeight::SemiBold, 16.0f, ink};
-            textVC(c, cx, cy - 11.0f, 22.0f, pts, pctText);
-            float tx = cx + rad + 22.0f;
-            TextStyle bigTs{FontWeight::Bold, largeW ? 34.0f : 30.0f, ink};
-            textVL(c, tx, cTop + 2.0f, 40.0f, bigTs, pctText);
-            TextStyle sts{FontWeight::Regular, 13.0f, dim};
-            textVL(c, tx, cTop + 42.0f, 22.0f, sts, ell(status, sts, largeW ? 170.0f : 120.0f));
-            const float jx = largeW ? rightX - 170.0f : rightX - 105.0f;
-            drawJoyRows(jx, cTop + 14.0f, largeW ? 170.0f : 105.0f, 22.0f, 11.5f, largeW, 10.0f);
-            if (largeW) {
-                TextStyle ets{FontWeight::Regular, 12.0f, dim};
-                textVL(c, jx, cTop + 68.0f, 18.0f, ets,
-                       known ? (sysInfo_.charging ? tr("Питание: адаптер", "Power: adapter")
-                                                  : tr("Питание: батарея", "Power: battery"))
-                             : "");
+        };
+        const int cw = card.w, chh = card.h;
+        if (chh == 1) {
+            if (cw == 1) {
+                drawRing(c, r.cx(), cTop + 25.0f, 24.0f, t, 6.0f, track, ringFill);
+                TextStyle pts{FontWeight::SemiBold, 15.5f, ink};
+                textVC(c, r.cx(), cTop + 14.0f, 22.0f, pts, pctText);
+                TextStyle sts{FontWeight::Regular, 10.2f, dim};
+                textVC(c, r.cx(), cTop + 51.0f, 14.0f, sts, ell(status, sts, innerW));
+                if (haveJoy) {
+                    joyconRow(true, leftX, cTop + 68.0f, innerW, 13.0f, 9.5f, false);
+                    joyconRow(false, leftX, cTop + 83.0f, innerW, 13.0f, 9.5f, false);
+                } else {
+                    TextStyle jts{FontWeight::Regular, 10.0f, dim};
+                    textVC(c, r.cx(), cTop + 74.0f, 16.0f, jts, tr("Joy-Con: —", "Joy-Con: —"));
+                }
+            } else if (cw == 2) {
+                const float rad = 32.0f, cx = leftX + rad, cy = cTop + cH * 0.5f;
+                drawRing(c, cx, cy, rad, t, 8.0f, track, ringFill);
+                TextStyle pts{FontWeight::SemiBold, 15.0f, ink};
+                textVC(c, cx, cy - 10.0f, 20.0f, pts, pctText);
+                const float tx = cx + rad + 16.0f;
+                TextStyle bigTs{FontWeight::Bold, 28.0f, ink};
+                textVL(c, tx, cTop + 2.0f, 36.0f, bigTs, pctText);
+                TextStyle sts{FontWeight::Regular, 12.0f, dim};
+                textVL(c, tx, cTop + 42.0f, 20.0f, sts, ell(status, sts, 118.0f));
+                const float jx = rightX - 136.0f;
+                if (haveJoy) {
+                    joyconRow(true, jx, cTop + 25.0f, 136.0f, 20.0f, 10.5f, false);
+                    joyconRow(false, jx, cTop + 53.0f, 136.0f, 20.0f, 10.5f, false);
+                } else {
+                    TextStyle jts{FontWeight::Regular, 11.0f, dim};
+                    textVR(c, rightX, cTop + 38.0f, 22.0f, jts, tr("Joy-Con не подключены", "No Joy-Con attached"));
+                }
+            } else {
+                const float rad = 34.0f, cx = leftX + rad, cy = cTop + cH * 0.5f;
+                drawRing(c, cx, cy, rad, t, 9.0f, track, ringFill);
+                TextStyle pts{FontWeight::SemiBold, 15.5f, ink};
+                textVC(c, cx, cy - 10.0f, 21.0f, pts, pctText);
+                const float tx = cx + rad + 18.0f;
+                TextStyle bigTs{FontWeight::Bold, 32.0f, ink};
+                textVL(c, tx, cTop + 1.0f, 40.0f, bigTs, pctText);
+                TextStyle sts{FontWeight::Regular, 12.8f, dim};
+                textVL(c, tx, cTop + 44.0f, 20.0f, sts, ell(status, sts, 154.0f));
+                const float jx = rightX - 196.0f;
+                if (haveJoy) {
+                    joyconRow(true, jx, cTop + 24.0f, 196.0f, 22.0f, 11.5f, true);
+                    joyconRow(false, jx, cTop + 54.0f, 196.0f, 22.0f, 11.5f, true);
+                } else {
+                    TextStyle jts{FontWeight::Regular, 11.5f, dim};
+                    textVR(c, rightX, cTop + 40.0f, 22.0f, jts, tr("Joy-Con не подключены", "No Joy-Con attached"));
+                }
             }
-        } else if (tall) {
-            float rad = 90.0f, th = 16.0f;
-            float cx = r.cx(), cy = cTop + cH * 0.30f;
-            drawRing(c, cx, cy, rad, t, th, track, ringFill);
-            TextStyle pts{FontWeight::Bold, 44.0f, ink};
-            textVC(c, cx, cy - 30.0f, 60.0f, pts, pctText);
-            TextStyle sts{FontWeight::Medium, 15.0f, dim};
-            textVC(c, cx, cy + rad + 16.0f, 24.0f, sts, status);
-            const float panelY = cy + rad + 54.0f;
-            TextStyle cap{FontWeight::SemiBold, 12.0f, dim};
-            textVL(c, leftX, panelY, 20.0f, cap, tr("Заряд консоли", "Console battery"));
-            drawBar(c, leftX, panelY + 24.0f, innerW, 10.0f, t, track, fillCol);
-            const float jy = panelY + 54.0f;
-            TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
-            textVL(c, leftX, jy, 20.0f, jh, "Joy-Con");
-            drawJoyRows(leftX, jy + 26.0f, innerW, 26.0f, 13.0f, true, 12.0f);
-        } else if (largeW) {
-            float rad = 82.0f, th = 15.0f;
-            float cx = r.x + 28.0f + rad, cy = cTop + cH * 0.44f;
-            drawRing(c, cx, cy, rad, t, th, track, ringFill);
-            TextStyle pts{FontWeight::Bold, 42.0f, ink};
-            textVC(c, cx, cy - 28.0f, 56.0f, pts, pctText);
-            TextStyle sts{FontWeight::Medium, 15.0f, dim};
-            textVC(c, cx, cy + rad + 16.0f, 24.0f, sts, ell(status, sts, rad * 2.0f + 40.0f));
-            float px = r.x + r.w * 0.47f;
-            float pw = rightX - px;
-            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
-            textVL(c, px, cTop + 6.0f, 20.0f, cap, tr("Аккумулятор консоли", "Console battery"));
-            drawBar(c, px, cTop + 32.0f, pw, 10.0f, t, track, fillCol);
-            TextStyle vts{FontWeight::Medium, 13.0f, dim};
-            textVL(c, px, cTop + 48.0f, 20.0f, vts, known ? pctText + " · " + status : tr("Данные недоступны", "Data unavailable"));
-            TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
-            textVL(c, px, cTop + 86.0f, 20.0f, jh, "Joy-Con");
-            drawJoyRows(px, cTop + 112.0f, pw, 26.0f, 13.5f, true, 12.0f);
-            TextStyle note{FontWeight::Regular, 12.0f, dim};
-            textVL(c, px, cTop + 182.0f, 20.0f, note,
-                   tr("Заряд Joy-Con показан по 4 сегментам", "Joy-Con charge shown in 4 segments"));
-        } else {
-            float rad = 72.0f, th = 14.0f;
-            float cx = r.cx(), cy = cTop + cH * 0.36f;
-            drawRing(c, cx, cy, rad, t, th, track, ringFill);
-            TextStyle pts{FontWeight::Bold, 36.0f, ink};
-            textVC(c, cx, cy - 24.0f, 48.0f, pts, pctText);
-            TextStyle sts{FontWeight::Medium, 14.5f, dim};
-            textVC(c, cx, cy + rad + 14.0f, 24.0f, sts, status);
-            const float jy = cBot - 58.0f;
+        } else if (chh == 2 && cw == 2) {
+            const float rad = 70.0f, cx = r.cx(), cy = cTop + 86.0f;
+            drawRing(c, cx, cy, rad, t, 13.0f, track, ringFill);
+            TextStyle pts{FontWeight::Bold, 32.0f, ink};
+            textVC(c, cx, cy - 24.0f, 44.0f, pts, pctText);
+            TextStyle sts{FontWeight::Medium, 14.0f, dim};
+            textVC(c, cx, cy + rad + 12.0f, 22.0f, sts, ell(status, sts, innerW));
+            const float jy = cBot - 76.0f;
             TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
             textVL(c, leftX, jy, 18.0f, jh, "Joy-Con");
-            drawJoyRows(leftX, jy + 22.0f, innerW, 18.0f, 12.0f, true, 8.0f);
+            drawJoyList(leftX, jy + 26.0f, innerW, 20.0f, 12.0f, true, 4.0f);
+        } else if (chh == 2 && cw == 3) {
+            const float rad = 76.0f, cx = leftX + rad, cy = cTop + cH * 0.43f;
+            drawRing(c, cx, cy, rad, t, 14.0f, track, ringFill);
+            TextStyle pts{FontWeight::Bold, 34.0f, ink};
+            textVC(c, cx, cy - 25.0f, 46.0f, pts, pctText);
+            TextStyle sts{FontWeight::Medium, 14.5f, dim};
+            textVC(c, cx, cy + rad + 12.0f, 22.0f, sts, ell(status, sts, rad * 2.0f + 30.0f));
+            const float px = r.x + r.w * 0.43f, pw = rightX - px;
+            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, px, cTop + 4.0f, 20.0f, cap, tr("Батарея консоли", "Console battery"));
+            drawBar(c, px, cTop + 28.0f, pw, 10.0f, t, track, fillCol);
+            TextStyle vts{FontWeight::Medium, 13.0f, dim};
+            textVL(c, px, cTop + 44.0f, 20.0f, vts, known ? pctText + " · " + status : tr("Данные недоступны", "Data unavailable"));
+            TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, px, cTop + 88.0f, 20.0f, jh, "Joy-Con");
+            drawJoyList(px, cTop + 114.0f, pw, 22.0f, 13.0f, true, 8.0f);
+            if (!powerSrc.empty()) {
+                TextStyle nts{FontWeight::Regular, 12.0f, dim};
+                textVL(c, px, cTop + 184.0f, 20.0f, nts, powerSrc);
+            }
+        } else {
+            // 2x3 portrait: large ring, console bar and Joy-Con details.
+            const float rad = 92.0f, cx = r.cx(), cy = cTop + 102.0f;
+            drawRing(c, cx, cy, rad, t, 16.0f, track, ringFill);
+            TextStyle pts{FontWeight::Bold, 42.0f, ink};
+            textVC(c, cx, cy - 30.0f, 58.0f, pts, pctText);
+            TextStyle sts{FontWeight::Medium, 16.0f, dim};
+            textVC(c, cx, cy + rad + 14.0f, 24.0f, sts, status);
+            const float sy = cTop + cH * 0.55f;
+            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, leftX, sy, 20.0f, cap, tr("Батарея консоли", "Console battery"));
+            drawBar(c, leftX, sy + 24.0f, innerW, 11.0f, t, track, fillCol);
+            TextStyle vts{FontWeight::Medium, 13.0f, dim};
+            textVL(c, leftX, sy + 42.0f, 20.0f, vts, known ? pctText + " · " + status : tr("Данные недоступны", "Data unavailable"));
+            TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, leftX, sy + 84.0f, 20.0f, jh, "Joy-Con");
+            drawJoyList(leftX, sy + 110.0f, innerW, 24.0f, 12.5f, true, 6.0f);
+            if (!powerSrc.empty()) {
+                TextStyle nts{FontWeight::Regular, 12.0f, dim};
+                textVL(c, leftX, sy + 178.0f, 20.0f, nts, powerSrc);
+            }
         }
         break;
     }
     case WidgetKind::Memory: {
         const bool known = sysInfo_.memoryKnown && sysInfo_.memTotal > 0;
-        float t = known ? std::clamp(static_cast<float>(static_cast<double>(sysInfo_.memUsed) /
-                                                        static_cast<double>(sysInfo_.memTotal)),
-                                     0.0f, 1.0f)
-                        : 0.0f;
-        int pct = known ? static_cast<int>(std::lround(t * 100.0)) : 0;
-        std::string pctText = known ? std::to_string(pct) + "%" : "—";
-        std::string detail = known ? (formatSize(sysInfo_.memUsed) + " " + tr("из", "of") + " " + formatSize(sysInfo_.memTotal))
-                                   : tr("Данные недоступны", "Data unavailable");
-        std::string freeText = known ? formatSize(sysInfo_.memTotal > sysInfo_.memUsed ? sysInfo_.memTotal - sysInfo_.memUsed : 0)
-                                     : "—";
-        if (compactW) {
-            TextStyle bigTs{FontWeight::Bold, 26.0f, ink};
-            textVC(c, r.cx(), cTop + 4.0f, 34.0f, bigTs, pctText);
-            drawBar(c, r.x + 18.0f, cTop + 44.0f, r.w - 36.0f, 8.0f, t, track, fillCol);
-            TextStyle dts{FontWeight::Regular, 11.5f, dim};
-            textVC(c, r.cx(), cTop + 58.0f, 20.0f, dts, ell(detail, dts, r.w - 32.0f));
-        } else if (wide) {
-            const float blockH = 92.0f;
-            float off = std::max(0.0f, (cH - blockH) * 0.5f);
-            TextStyle bigTs{FontWeight::Bold, largeW ? 38.0f : 34.0f, ink};
-            textVL(c, leftX, cTop + off, 44.0f, bigTs, pctText);
-            drawBar(c, leftX, cTop + off + 48.0f, innerW, 9.0f, t, track, fillCol);
-            TextStyle dts{FontWeight::Medium, 13.5f, dim};
-            std::string memLine = detail;
-            if (largeW) memLine += std::string(" · ") + tr("свободно ", "free ") + freeText;
-            textVL(c, leftX, cTop + off + 64.0f, 22.0f, dts, ell(memLine, dts, innerW));
-        } else if (tall || largeW) {
-            float pctSize = tall ? 62.0f : 64.0f;
-            float pctH = pctSize * 1.24f;
-            float barH = largeW ? 14.0f : 13.0f;
-            TextStyle bigTs{FontWeight::Bold, pctSize, ink};
-            textVL(c, leftX, cTop + 6.0f, pctH, bigTs, pctText);
-            float barY = cTop + 8.0f + pctH + 8.0f;
-            drawBar(c, leftX, barY, innerW, barH, t, track, fillCol);
+        const float t = known ? std::clamp(static_cast<float>(static_cast<double>(sysInfo_.memUsed) /
+                                                                static_cast<double>(sysInfo_.memTotal)),
+                                           0.0f, 1.0f)
+                              : 0.0f;
+        const int pct = known ? static_cast<int>(std::lround(t * 100.0)) : 0;
+        const std::string pctText = known ? std::to_string(pct) + "%" : "—";
+        const std::string usedText = known ? formatSize(sysInfo_.memUsed) : tr("Недоступно", "Unavailable");
+        const std::string freeText = known ? formatSize(sysInfo_.memTotal > sysInfo_.memUsed ? sysInfo_.memTotal - sysInfo_.memUsed : 0) : "—";
+        const std::string totalText = known ? formatSize(sysInfo_.memTotal) : "—";
+        const std::string detail = known ? usedText + " " + tr("из", "of") + " " + totalText : tr("Данные недоступны", "Data unavailable");
+        const int cw = card.w, chh = card.h;
+        if (chh == 1) {
+            if (cw == 1) {
+                TextStyle bigTs{FontWeight::Bold, 23.0f, ink};
+                textVC(c, r.cx(), cTop + 2.0f, 30.0f, bigTs, pctText);
+                drawBar(c, leftX, cTop + 36.0f, innerW, 8.0f, t, track, fillCol);
+                TextStyle dts{FontWeight::Regular, 10.6f, dim};
+                textVC(c, r.cx(), cTop + 51.0f, 17.0f, dts, ell(detail, dts, innerW));
+                TextStyle fts{FontWeight::Regular, 10.2f, dim};
+                textVC(c, r.cx(), cTop + 68.0f, 16.0f, fts, ell(tr("Свободно: ", "Free: ") + freeText, fts, innerW));
+            } else if (cw == 2) {
+                TextStyle bigTs{FontWeight::Bold, 30.0f, ink};
+                textVL(c, leftX, cTop + 1.0f, 38.0f, bigTs, pctText);
+                TextStyle dts{FontWeight::Regular, 13.0f, dim};
+                textVR(c, rightX, cTop + 8.0f, 22.0f, dts, ell(detail, dts, innerW - 104.0f));
+                drawBar(c, leftX, cTop + 44.0f, innerW, 10.0f, t, track, fillCol);
+                TextStyle fts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, leftX, cTop + 62.0f, 20.0f, fts, ell(tr("Свободно: ", "Free: ") + freeText, fts, innerW));
+            } else {
+                TextStyle bigTs{FontWeight::Bold, 38.0f, ink};
+                textVL(c, leftX, cTop - 2.0f, 50.0f, bigTs, pctText);
+                const float mx = leftX + 128.0f;
+                drawBar(c, mx, cTop + 13.0f, 212.0f, 11.0f, t, track, fillCol);
+                TextStyle dts{FontWeight::Medium, 13.0f, dim};
+                textVL(c, mx, cTop + 34.0f, 22.0f, dts, ell(detail, dts, 212.0f));
+                TextStyle fts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, mx, cTop + 62.0f, 20.0f, fts, ell(tr("Свободно: ", "Free: ") + freeText, fts, 212.0f));
+                TextStyle lts{FontWeight::Regular, 12.5f, dim};
+                const float lx = rightX - 128.0f;
+                textVR(c, rightX, cTop + 16.0f, 20.0f, lts, tr("Занято: ", "Used: ") + usedText);
+                textVR(c, rightX, cTop + 44.0f, 20.0f, lts, tr("Лимит: ", "Limit: ") + totalText);
+                (void)lx;
+            }
+        } else if (chh == 2 && cw == 2) {
+            TextStyle bigTs{FontWeight::Bold, 56.0f, ink};
+            textVL(c, leftX, cTop + 4.0f, 68.0f, bigTs, pctText);
+            drawBar(c, leftX, cTop + 86.0f, innerW, 14.0f, t, track, fillCol);
+            TextStyle dts{FontWeight::Medium, 14.0f, dim};
+            textVL(c, leftX, cTop + 108.0f, 22.0f, dts, ell(detail, dts, innerW));
+            const float rowY = cTop + 154.0f;
+            TextStyle lts{FontWeight::Regular, 13.0f, dim};
+            TextStyle vts{FontWeight::Medium, 13.0f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("Занято", "Used"), usedText, lts, vts);
+            infoRow(leftX, rowY + 28.0f, innerW, 22.0f, tr("Свободно", "Free"), freeText, lts, vts);
+        } else if (chh == 2 && cw == 3) {
+            TextStyle bigTs{FontWeight::Bold, 60.0f, ink};
+            textVL(c, leftX, cTop + 2.0f, 72.0f, bigTs, pctText);
+            drawBar(c, leftX, cTop + 82.0f, innerW, 16.0f, t, track, fillCol);
             TextStyle dts{FontWeight::Medium, 14.5f, dim};
-            textVL(c, leftX, barY + barH + 12.0f, 24.0f, dts, ell(detail, dts, innerW));
-            const float rowY = barY + barH + 48.0f;
+            textVL(c, leftX, cTop + 106.0f, 22.0f, dts, ell(detail, dts, innerW));
+            const float rowY = cTop + 144.0f;
             TextStyle lts{FontWeight::Regular, 13.5f, dim};
             TextStyle vts{FontWeight::Medium, 13.5f, ink};
-            infoRow(leftX, rowY, innerW, 22.0f, tr("Занято", "Used"), known ? formatSize(sysInfo_.memUsed) : "—", lts, vts);
-            infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Свободно", "Free"), freeText, lts, vts);
-            infoRow(leftX, rowY + 52.0f, innerW, 22.0f, tr("Всего", "Total"), known ? formatSize(sysInfo_.memTotal) : "—", lts, vts);
-            if (tall) {
-                // A second visual gauge gives the taller widget extra value.
-                TextStyle cap{FontWeight::SemiBold, 12.0f, dim};
-                textVL(c, leftX, cBot - 74.0f, 20.0f, cap, tr("Использование памяти", "Memory usage"));
-                drawBar(c, leftX, cBot - 46.0f, innerW, 12.0f, t, track, fillCol);
-            }
+            infoRow(leftX, rowY, innerW, 22.0f, tr("Занято", "Used"), usedText, lts, vts);
+            infoRow(leftX, rowY + 28.0f, innerW, 22.0f, tr("Свободно", "Free"), freeText, lts, vts);
+            infoRow(leftX, rowY + 56.0f, innerW, 22.0f, tr("Лимит процесса", "Process limit"), totalText, lts, vts);
         } else {
-            float pctSize = 50.0f;
-            float pctH = pctSize * 1.24f;
-            float barH = 12.0f;
-            float blockH = pctH + 18.0f + barH + 12.0f + 24.0f;
-            float off = std::max(0.0f, (cH - blockH) * 0.42f);
-            TextStyle bigTs{FontWeight::Bold, pctSize, ink};
-            textVL(c, leftX, cTop + off, pctH, bigTs, pctText);
-            float barY = cTop + off + pctH + 14.0f;
-            drawBar(c, leftX, barY, innerW, barH, t, track, fillCol);
+            // 2x3 portrait: ring gauge, usage bar and detailed rows.
+            const float rad = 72.0f, cx = r.cx(), cy = cTop + 86.0f;
+            drawRing(c, cx, cy, rad, t, 14.0f, track, fillCol);
+            TextStyle pts{FontWeight::Bold, 34.0f, ink};
+            textVC(c, cx, cy - 24.0f, 46.0f, pts, pctText);
             TextStyle dts{FontWeight::Medium, 14.0f, dim};
-            textVL(c, leftX, barY + barH + 10.0f, 24.0f, dts, ell(detail, dts, innerW));
-            TextStyle fts{FontWeight::Regular, 13.0f, dim};
-            textVL(c, leftX, barY + barH + 38.0f, 22.0f, fts, ell(tr("Свободно: ", "Free: ") + freeText, fts, innerW));
+            textVC(c, cx, cy + rad + 14.0f, 22.0f, dts, ell(detail, dts, innerW));
+            drawBar(c, leftX, cTop + 214.0f, innerW, 14.0f, t, track, fillCol);
+            const float rowY = cTop + 258.0f;
+            TextStyle lts{FontWeight::Regular, 13.5f, dim};
+            TextStyle vts{FontWeight::Medium, 13.5f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("Занято", "Used"), usedText, lts, vts);
+            infoRow(leftX, rowY + 32.0f, innerW, 22.0f, tr("Свободно", "Free"), freeText, lts, vts);
+            infoRow(leftX, rowY + 64.0f, innerW, 22.0f, tr("Лимит процесса", "Process limit"), totalText, lts, vts);
+            TextStyle note{FontWeight::Regular, 12.0f, dim};
+            textVL(c, leftX, cBot - 26.0f, 18.0f, note,
+                   tr("Фактически выделено процессу (malloc)", "Actually allocated to the process (malloc)"));
         }
         break;
     }
     case WidgetKind::Storage: {
         const bool known = sysInfo_.storageKnown && sysInfo_.sdTotal > 0;
-        float usedT = known ? 1.0f - std::clamp(static_cast<float>(static_cast<double>(sysInfo_.sdFree) /
-                                                                  static_cast<double>(sysInfo_.sdTotal)),
-                                                0.0f, 1.0f)
-                            : 0.0f;
+        const float usedT = known ? 1.0f - std::clamp(static_cast<float>(static_cast<double>(sysInfo_.sdFree) /
+                                                                        static_cast<double>(sysInfo_.sdTotal)),
+                                                      0.0f, 1.0f)
+                                  : 0.0f;
         const uint64_t usedBytes = known && sysInfo_.sdTotal >= sysInfo_.sdFree ? sysInfo_.sdTotal - sysInfo_.sdFree : 0;
         const int usedPct = known ? static_cast<int>(std::lround(usedT * 100.0)) : 0;
         const int freePct = known ? 100 - usedPct : 0;
-        std::string bigText = known ? formatSize(sysInfo_.sdFree) : "—";
-        std::string detail = known ? (tr("Свободно из ", "Free of ") + formatSize(sysInfo_.sdTotal))
-                                   : tr("SD-карта недоступна", "SD card unavailable");
+        const std::string bigText = known ? formatSize(sysInfo_.sdFree) : "—";
+        const std::string detail = known ? (tr("Свободно из ", "Free of ") + formatSize(sysInfo_.sdTotal))
+                                         : tr("SD-карта недоступна", "SD card unavailable");
         const bool lowSpace = known && sysInfo_.sdTotal > 0 && (sysInfo_.sdFree * 100u / sysInfo_.sdTotal) < 8u;
-        if (compactW) {
-            TextStyle bigTs{FontWeight::Bold, 23.0f, ink};
-            textVC(c, r.cx(), cTop + 6.0f, 34.0f, bigTs, ell(bigText, bigTs, r.w - 32.0f));
-            drawBar(c, r.x + 18.0f, cTop + 46.0f, r.w - 36.0f, 8.0f, usedT, track, fillCol);
-            TextStyle dts{FontWeight::Regular, 11.5f, dim};
-            textVC(c, r.cx(), cTop + 60.0f, 20.0f, dts,
-                   known ? ell(tr("свободно · ", "free · ") + std::to_string(freePct) + "%", dts, r.w - 28.0f)
-                         : tr("Недоступно", "Unavailable"));
-        } else if (wide) {
-            const float blockH = 80.0f;
-            float off = std::max(0.0f, (cH - blockH) * 0.5f);
-            TextStyle bigTs{FontWeight::Bold, largeW ? 34.0f : 30.0f, ink};
-            textVL(c, leftX, cTop + off, 40.0f, bigTs, ell(bigText, bigTs, innerW));
-            drawBar(c, leftX, cTop + off + 42.0f, innerW, 9.0f, usedT, track, fillCol);
-            TextStyle dts{FontWeight::Medium, 13.5f, dim};
-            std::string d = detail;
-            if (largeW && known) d += std::string(" · ") + tr("занято ", "used ") + formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)";
-            textVL(c, leftX, cTop + off + 57.0f, 22.0f, dts, ell(d, dts, innerW));
-        } else {
-            float bigSize = tall ? 54.0f : (largeW ? 54.0f : 40.0f);
-            float bigH = bigSize * 1.28f;
-            float barH = tall || largeW ? 14.0f : 12.0f;
-            float blockH = bigH + 16.0f + barH + 12.0f + 24.0f;
-            float off = std::max(0.0f, (cH - blockH) * 0.34f);
-            TextStyle bigTs{FontWeight::Bold, bigSize, ink};
-            textVL(c, leftX, cTop + off, bigH, bigTs, ell(bigText, bigTs, innerW));
-            float barY = cTop + off + bigH + 12.0f;
-            drawBar(c, leftX, barY, innerW, barH, usedT, track, fillCol);
+        const int cw = card.w, chh = card.h;
+        if (chh == 1) {
+            if (cw == 1) {
+                TextStyle bigTs{FontWeight::Bold, 21.0f, ink};
+                textVC(c, r.cx(), cTop + 2.0f, 28.0f, bigTs, ell(bigText, bigTs, innerW));
+                drawBar(c, leftX, cTop + 34.0f, innerW, 8.0f, usedT, track, fillCol);
+                TextStyle dts{FontWeight::Regular, 10.6f, dim};
+                textVC(c, r.cx(), cTop + 49.0f, 17.0f, dts,
+                       known ? ell(tr("Свободно ", "Free ") + std::to_string(freePct) + "%", dts, innerW)
+                             : tr("Недоступно", "Unavailable"));
+                TextStyle fts{FontWeight::Regular, 10.0f, dim};
+                textVC(c, r.cx(), cTop + 67.0f, 16.0f, fts, known ? ell(detail, fts, innerW) : "");
+            } else if (cw == 2) {
+                TextStyle bigTs{FontWeight::Bold, 28.0f, ink};
+                textVL(c, leftX, cTop + 1.0f, 38.0f, bigTs, ell(bigText, bigTs, 140.0f));
+                TextStyle dts{FontWeight::Regular, 13.0f, dim};
+                textVR(c, rightX, cTop + 8.0f, 22.0f, dts, ell(detail, dts, innerW - 152.0f));
+                drawBar(c, leftX, cTop + 44.0f, innerW, 10.0f, usedT, track, fillCol);
+                TextStyle fts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, leftX, cTop + 62.0f, 20.0f, fts, known ? tr("Свободно ", "Free ") + std::to_string(freePct) + "%" : "—");
+                if (known) textVR(c, rightX, cTop + 62.0f, 20.0f, fts, tr("Занято ", "Used ") + std::to_string(usedPct) + "%");
+            } else {
+                TextStyle bigTs{FontWeight::Bold, 34.0f, ink};
+                textVL(c, leftX, cTop - 1.0f, 44.0f, bigTs, ell(bigText, bigTs, 160.0f));
+                TextStyle dts{FontWeight::Medium, 13.5f, dim};
+                textVR(c, rightX, cTop + 6.0f, 22.0f, dts, ell(detail, dts, innerW - 176.0f));
+                drawBar(c, leftX, cTop + 46.0f, innerW, 12.0f, usedT, track, fillCol);
+                TextStyle fts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, leftX, cTop + 66.0f, 20.0f, fts, known ? tr("Свободно ", "Free ") + std::to_string(freePct) + "%" : "—");
+                textVR(c, rightX, cTop + 66.0f, 20.0f, fts,
+                       known ? tr("Занято ", "Used ") + formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)" : "—");
+            }
+        } else if (chh == 2 && cw == 2) {
+            TextStyle bigTs{FontWeight::Bold, 48.0f, ink};
+            textVL(c, leftX, cTop + 4.0f, 60.0f, bigTs, ell(bigText, bigTs, innerW));
+            drawBar(c, leftX, cTop + 72.0f, innerW, 14.0f, usedT, track, fillCol);
             TextStyle dts{FontWeight::Medium, 14.0f, dim};
-            textVL(c, leftX, barY + barH + 10.0f, 24.0f, dts, ell(detail, dts, innerW));
-            if (largeW || tall) {
-                const float rowY = barY + barH + 44.0f;
-                TextStyle lts{FontWeight::Regular, 13.5f, dim};
-                TextStyle vts{FontWeight::Medium, 13.5f, ink};
-                infoRow(leftX, rowY, innerW, 22.0f, tr("Свободно", "Free"), known ? formatSize(sysInfo_.sdFree) + " (" + std::to_string(freePct) + "%)" : "—", lts, vts);
-                infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Занято", "Used"), known ? formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)" : "—", lts, vts);
-                infoRow(leftX, rowY + 52.0f, innerW, 22.0f, tr("Всего", "Total"), known ? formatSize(sysInfo_.sdTotal) : "—", lts, vts);
-                if (lowSpace) {
-                    TextStyle wts{FontWeight::SemiBold, 13.0f, pal_.warning};
-                    textVL(c, leftX, rowY + 82.0f, 22.0f, wts, tr("Мало свободного места на SD-карте", "Low free space on the SD card"));
-                }
-            } else if (known) {
-                TextStyle fts{FontWeight::Regular, 13.0f, dim};
-                textVL(c, leftX, barY + barH + 40.0f, 22.0f, fts, ell(tr("Занято: ", "Used: ") + formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)", fts, innerW));
+            textVL(c, leftX, cTop + 94.0f, 22.0f, dts, ell(detail, dts, innerW));
+            const float rowY = cTop + 138.0f;
+            TextStyle lts{FontWeight::Regular, 13.0f, dim};
+            TextStyle vts{FontWeight::Medium, 13.0f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("Свободно", "Free"), known ? formatSize(sysInfo_.sdFree) + " (" + std::to_string(freePct) + "%)" : "—", lts, vts);
+            infoRow(leftX, rowY + 28.0f, innerW, 22.0f, tr("Занято", "Used"), known ? formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)" : "—", lts, vts);
+            infoRow(leftX, rowY + 56.0f, innerW, 22.0f, tr("Всего", "Total"), known ? formatSize(sysInfo_.sdTotal) : "—", lts, vts);
+            if (lowSpace) {
+                TextStyle wts{FontWeight::SemiBold, 12.5f, pal_.warning};
+                textVL(c, leftX, cBot - 24.0f, 20.0f, wts, tr("Мало свободного места на SD-карте", "Low free space on the SD card"));
+            }
+        } else if (chh == 2 && cw == 3) {
+            TextStyle bigTs{FontWeight::Bold, 54.0f, ink};
+            textVL(c, leftX, cTop + 2.0f, 66.0f, bigTs, ell(bigText, bigTs, 260.0f));
+            TextStyle dts{FontWeight::Medium, 14.0f, dim};
+            textVR(c, rightX, cTop + 14.0f, 22.0f, dts, ell(detail, dts, innerW - 280.0f));
+            drawBar(c, leftX, cTop + 76.0f, innerW, 16.0f, usedT, track, fillCol);
+            const float rowY = cTop + 116.0f;
+            TextStyle lts{FontWeight::Regular, 13.5f, dim};
+            TextStyle vts{FontWeight::Medium, 13.5f, ink};
+            const float colW = innerW * 0.5f - 12.0f;
+            infoRow(leftX, rowY, colW, 22.0f, tr("Свободно", "Free"), known ? formatSize(sysInfo_.sdFree) : "—", lts, vts);
+            infoRow(leftX, rowY + 30.0f, colW, 22.0f, tr("Занято", "Used"), known ? formatSize(usedBytes) : "—", lts, vts);
+            infoRow(leftX, rowY + 60.0f, colW, 22.0f, tr("Всего", "Total"), known ? formatSize(sysInfo_.sdTotal) : "—", lts, vts);
+            const float px = leftX + innerW * 0.54f, pw = rightX - px;
+            TextStyle pcts{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, px, rowY, 20.0f, pcts, tr("Свободно ", "Free ") + std::to_string(freePct) + "%");
+            drawBar(c, px, rowY + 24.0f, pw, 10.0f, 1.0f - usedT, track, accentCol);
+            textVL(c, px, rowY + 44.0f, 20.0f, pcts, tr("Занято ", "Used ") + std::to_string(usedPct) + "%");
+            drawBar(c, px, rowY + 68.0f, pw, 10.0f, usedT, track, fillCol);
+            if (lowSpace) {
+                TextStyle wts{FontWeight::SemiBold, 12.5f, pal_.warning};
+                textVL(c, leftX, cBot - 24.0f, 20.0f, wts, tr("Мало свободного места на SD-карте", "Low free space on the SD card"));
+            }
+        } else {
+            // 2x3 portrait storage overview.
+            TextStyle bigTs{FontWeight::Bold, 56.0f, ink};
+            textVL(c, leftX, cTop + 6.0f, 68.0f, bigTs, ell(bigText, bigTs, innerW));
+            TextStyle dts{FontWeight::Medium, 14.5f, dim};
+            textVL(c, leftX, cTop + 78.0f, 22.0f, dts, ell(detail, dts, innerW));
+            drawBar(c, leftX, cTop + 114.0f, innerW, 16.0f, usedT, track, fillCol);
+            const float rowY = cTop + 160.0f;
+            TextStyle lts{FontWeight::Regular, 13.5f, dim};
+            TextStyle vts{FontWeight::Medium, 13.5f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("Свободно", "Free"), known ? formatSize(sysInfo_.sdFree) + " (" + std::to_string(freePct) + "%)" : "—", lts, vts);
+            infoRow(leftX, rowY + 32.0f, innerW, 22.0f, tr("Занято", "Used"), known ? formatSize(usedBytes) + " (" + std::to_string(usedPct) + "%)" : "—", lts, vts);
+            infoRow(leftX, rowY + 64.0f, innerW, 22.0f, tr("Всего", "Total"), known ? formatSize(sysInfo_.sdTotal) : "—", lts, vts);
+            const float by = rowY + 116.0f;
+            TextStyle pcts{FontWeight::SemiBold, 13.0f, dim};
+            textVL(c, leftX, by, 20.0f, pcts, tr("Свободно ", "Free ") + std::to_string(freePct) + "%");
+            drawBar(c, leftX, by + 26.0f, innerW, 11.0f, 1.0f - usedT, track, accentCol);
+            textVL(c, leftX, by + 48.0f, 20.0f, pcts, tr("Занято ", "Used ") + std::to_string(usedPct) + "%");
+            drawBar(c, leftX, by + 74.0f, innerW, 11.0f, usedT, track, fillCol);
+            if (lowSpace) {
+                TextStyle wts{FontWeight::SemiBold, 13.0f, pal_.warning};
+                textVL(c, leftX, cBot - 26.0f, 20.0f, wts, tr("Мало свободного места на SD-карте", "Low free space on the SD card"));
             }
         }
         break;
@@ -745,100 +840,116 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         const bool known = sysInfo_.netKnown;
         const bool online = known && sysInfo_.netConnected;
         RGBA iconCol = online ? accentCol : (light || accent ? dim : pal_.textFaint);
-        std::string state = !known ? tr("Недоступно", "Unavailable")
-                                   : (online ? tr("В сети", "Online") : tr("Нет подключения", "Offline"));
+        std::string state = !known ? tr("Недоступно", "Unavailable") : (online ? tr("В сети", "Online") : tr("Нет сети", "Offline"));
         std::string sub = online ? (sysInfo_.ip.empty() ? tr("Подключено", "Connected") : sysInfo_.ip)
                                  : (!known ? tr("Состояние сети неизвестно", "Network state unknown")
                                            : tr("Проверьте подключение Wi-Fi", "Check the Wi-Fi connection"));
-        const std::string connType = sysInfo_.netType == 1 ? "Wi-Fi" : (sysInfo_.netType == 2 ? tr("Проводное", "Ethernet") : tr("Неизвестно", "Unknown"));
+        const std::string connType = sysInfo_.netType == 1 ? "Wi-Fi" : (sysInfo_.netType == 2 ? tr("Ethernet", "Ethernet") : tr("Неизвестно", "Unknown"));
         const int strength = online ? std::clamp(sysInfo_.wifiStrength, 0, 3) : 0;
         auto drawWifi = [&](float cx, float cy, float size) {
             drawIcon(c, Icon::Wifi, cx, cy, size, iconCol);
             if (known && !online) c.line(cx - size * 0.42f, cy + size * 0.42f, cx + size * 0.42f, cy - size * 0.42f, 2.2f, pal_.danger);
         };
-        if (compactW) {
-            drawWifi(r.cx(), cTop + 20.0f, 32.0f);
-            TextStyle sts{FontWeight::SemiBold, 12.5f, online ? ink : dim};
-            textVC(c, r.cx(), cTop + 42.0f, 20.0f, sts, ell(state, sts, r.w - 24.0f));
-            if (online && !sysInfo_.ip.empty()) {
-                TextStyle ipTs{FontWeight::Regular, 10.5f, dim};
-                textVC(c, r.cx(), cTop + 62.0f, 18.0f, ipTs, ell(sub, ipTs, r.w - 24.0f));
-            }
-        } else if (wide) {
-            drawWifi(leftX + 22.0f, cTop + cH * 0.5f, 42.0f);
-            float tx = leftX + 62.0f;
-            TextStyle bigTs{FontWeight::SemiBold, 22.0f, online ? ink : dim};
-            textVL(c, tx, cTop + 6.0f, 30.0f, bigTs, ell(state, bigTs, largeW ? 210.0f : (rightX - tx)));
-            TextStyle sts{FontWeight::Regular, 13.5f, dim};
-            textVL(c, tx, cTop + 42.0f, 22.0f, sts, ell(sub, sts, largeW ? 210.0f : (rightX - tx)));
-            if (largeW) {
-                const float bx = rightX - 124.0f;
-                signalBars(bx, cTop + cH * 0.36f, strength, iconCol, track, 1.2f);
-                TextStyle nts{FontWeight::Regular, 12.0f, dim};
-                textVR(c, rightX, cTop + 18.0f, 20.0f, nts, connType + " · " + std::to_string(strength) + "/3");
-                TextStyle its{FontWeight::Regular, 12.0f, dim};
-                textVR(c, rightX, cTop + 48.0f, 20.0f, its, online ? tr("Сигнал: ", "Signal: ") + std::to_string(strength) + "/3" : "");
-            }
-        } else if (tall || largeW) {
-            const float circleR = largeW ? 58.0f : 62.0f;
-            const float cx = largeW ? r.x + 20.0f + circleR : r.cx();
-            const float cy = largeW ? cTop + cH * 0.30f : cTop + std::min(cH * 0.30f, circleR + 28.0f);
-            c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
-            c.strokeCircle(cx, cy, circleR, 1.4f, track);
-            drawWifi(cx, cy, circleR * 1.05f);
-            if (largeW) {
-                const float tx = cx + circleR + 24.0f;
-                TextStyle sts{FontWeight::SemiBold, 24.0f, online ? ink : dim};
-                textVL(c, tx, cTop + 8.0f, 32.0f, sts, ell(state, sts, rightX - tx));
-                TextStyle subTs{FontWeight::Regular, 14.0f, dim};
-                textVL(c, tx, cTop + 44.0f, 22.0f, subTs, ell(sub, subTs, rightX - tx));
-                signalBars(tx, cTop + 92.0f, strength, iconCol, track, 1.4f);
-                TextStyle nts{FontWeight::Medium, 13.0f, dim};
-                textVL(c, tx + 36.0f, cTop + 80.0f, 22.0f, nts, tr("Сигнал: ", "Signal: ") + std::to_string(strength) + "/3 · " + connType);
-                const float rowY = cTop + cH * 0.62f;
-                TextStyle lts{FontWeight::Regular, 13.5f, dim};
-                TextStyle vts{FontWeight::Medium, 13.5f, ink};
-                infoRow(leftX, rowY, innerW, 22.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
-                infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Тип подключения", "Connection"), online ? connType : "—", lts, vts);
-                infoRow(leftX, rowY + 52.0f, innerW, 22.0f, tr("Wi-Fi", "Wi-Fi"), sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+        const int cw = card.w, chh = card.h;
+        if (chh == 1) {
+            if (cw == 1) {
+                drawWifi(r.cx(), cTop + 20.0f, 30.0f);
+                TextStyle sts{FontWeight::SemiBold, 12.5f, online ? ink : dim};
+                textVC(c, r.cx(), cTop + 40.0f, 20.0f, sts, ell(state, sts, innerW));
+                if (online && !sysInfo_.ip.empty()) {
+                    TextStyle ipTs{FontWeight::Regular, 10.5f, dim};
+                    textVC(c, r.cx(), cTop + 62.0f, 18.0f, ipTs, ell(sub, ipTs, innerW));
+                }
+            } else if (cw == 2) {
+                drawWifi(leftX + 20.0f, cTop + cH * 0.5f, 36.0f);
+                const float tx = leftX + 54.0f;
+                TextStyle bigTs{FontWeight::SemiBold, 20.0f, online ? ink : dim};
+                textVL(c, tx, cTop + 8.0f, 28.0f, bigTs, ell(state, bigTs, 170.0f));
+                TextStyle sts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, tx, cTop + 40.0f, 22.0f, sts, ell(sub, sts, 170.0f));
+                const float bx = rightX - 112.0f;
+                signalBars(bx, cTop + 36.0f, strength, iconCol, track, 1.0f);
+                TextStyle nts{FontWeight::Regular, 11.5f, dim};
+                textVR(c, rightX, cTop + 14.0f, 20.0f, nts, online ? connType : "");
             } else {
-                TextStyle sts{FontWeight::SemiBold, 23.0f, online ? ink : dim};
-                textVC(c, cx, cy + circleR + 14.0f, 32.0f, sts, ell(state, sts, innerW));
-                TextStyle subTs{FontWeight::Regular, 14.0f, dim};
-                textVC(c, cx, cy + circleR + 44.0f, 22.0f, subTs, ell(sub, subTs, innerW));
-                const float rowY = cy + circleR + 88.0f;
-                TextStyle lts{FontWeight::Regular, 13.5f, dim};
-                TextStyle vts{FontWeight::Medium, 13.5f, ink};
-                infoRow(leftX, rowY, innerW, 22.0f, tr("Тип подключения", "Connection"), online ? connType : "—", lts, vts);
-                infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
-                signalBars(rightX - 34.0f, rowY + 37.0f, strength, iconCol, track, 0.9f);
+                drawWifi(leftX + 22.0f, cTop + cH * 0.5f, 42.0f);
+                const float tx = leftX + 62.0f;
+                TextStyle bigTs{FontWeight::SemiBold, 22.0f, online ? ink : dim};
+                textVL(c, tx, cTop + 6.0f, 30.0f, bigTs, ell(state, bigTs, 190.0f));
+                TextStyle sts{FontWeight::Regular, 13.5f, dim};
+                textVL(c, tx, cTop + 40.0f, 22.0f, sts, ell(sub, sts, 200.0f));
+                const float bx = rightX - 190.0f;
+                signalBars(bx, cTop + 36.0f, strength, iconCol, track, 1.15f);
+                TextStyle nts{FontWeight::Regular, 12.0f, dim};
+                textVL(c, bx + 30.0f, cTop + 10.0f, 20.0f, nts, online ? connType + " · " + std::to_string(strength) + "/3" : connType);
+                textVL(c, bx + 30.0f, cTop + 44.0f, 20.0f, nts,
+                       std::string("Wi-Fi: ") + (sysInfo_.wirelessEnabled ? tr("вкл", "on") : tr("выкл", "off")));
             }
-        } else {
-            float circleR = 46.0f;
-            float cx = r.cx(), cy = cTop + std::min(cH * 0.30f, circleR + 22.0f);
+        } else if (chh == 2 && cw == 2) {
+            const float circleR = 48.0f, cx = r.cx(), cy = cTop + 62.0f;
             c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
             c.strokeCircle(cx, cy, circleR, 1.4f, track);
-            drawWifi(cx, cy, circleR * 1.05f);
-            TextStyle sts{FontWeight::SemiBold, 21.0f, online ? ink : dim};
-            textVC(c, cx, cy + circleR + 12.0f, 32.0f, sts, ell(state, sts, innerW));
-            TextStyle subTs{FontWeight::Regular, 14.0f, dim};
-            textVC(c, cx, cy + circleR + 40.0f, 22.0f, subTs, ell(sub, subTs, innerW));
-            const float rowY = cy + circleR + 80.0f;
+            drawWifi(cx, cy, circleR * 1.02f);
+            TextStyle sts{FontWeight::SemiBold, 22.0f, online ? ink : dim};
+            textVC(c, cx, cTop + 120.0f, 30.0f, sts, ell(state, sts, innerW));
+            TextStyle subTs{FontWeight::Regular, 13.5f, dim};
+            textVC(c, cx, cTop + 152.0f, 22.0f, subTs, ell(sub, subTs, innerW));
+            const float rowY = cTop + 190.0f;
             TextStyle lts{FontWeight::Regular, 13.0f, dim};
             TextStyle vts{FontWeight::Medium, 13.0f, ink};
-            infoRow(leftX, rowY, innerW, 20.0f, tr("Тип", "Type"), online ? connType : "—", lts, vts);
-            infoRow(leftX, rowY + 24.0f, innerW, 20.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
-            signalBars(rightX - 32.0f, rowY + 34.0f, strength, iconCol, track, 0.85f);
+            infoRow(leftX, rowY, innerW, 20.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 26.0f, innerW, 20.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(leftX, rowY + 52.0f, innerW, 20.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+        } else if (chh == 2 && cw == 3) {
+            const float circleR = 60.0f, cx = leftX + circleR, cy = cTop + 74.0f;
+            c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
+            c.strokeCircle(cx, cy, circleR, 1.4f, track);
+            drawWifi(cx, cy, circleR * 1.03f);
+            const float tx = cx + circleR + 24.0f;
+            TextStyle sts{FontWeight::SemiBold, 24.0f, online ? ink : dim};
+            textVL(c, tx, cTop + 6.0f, 32.0f, sts, ell(state, sts, rightX - tx));
+            TextStyle subTs{FontWeight::Regular, 14.0f, dim};
+            textVL(c, tx, cTop + 42.0f, 22.0f, subTs, ell(sub, subTs, rightX - tx));
+            signalBars(tx, cTop + 96.0f, strength, iconCol, track, 1.35f);
+            TextStyle nts{FontWeight::Medium, 13.0f, dim};
+            textVL(c, tx + 36.0f, cTop + 84.0f, 22.0f, nts, tr("Сигнал: ", "Signal: ") + std::to_string(strength) + "/3 · " + connType);
+            const float rowY = cTop + 146.0f;
+            TextStyle lts{FontWeight::Regular, 13.5f, dim};
+            TextStyle vts{FontWeight::Medium, 13.5f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
+            infoRow(leftX, rowY + 26.0f, innerW, 22.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 52.0f, innerW, 22.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(leftX, rowY + 78.0f, innerW, 22.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+        } else {
+            const float circleR = 68.0f, cx = r.cx(), cy = cTop + 82.0f;
+            c.fillCircle(cx, cy, circleR, alphaOf(ink, light || accent ? 18 : 24));
+            c.strokeCircle(cx, cy, circleR, 1.4f, track);
+            drawWifi(cx, cy, circleR * 1.03f);
+            TextStyle sts{FontWeight::SemiBold, 24.0f, online ? ink : dim};
+            textVC(c, cx, cTop + 166.0f, 32.0f, sts, ell(state, sts, innerW));
+            TextStyle subTs{FontWeight::Regular, 14.0f, dim};
+            textVC(c, cx, cTop + 200.0f, 22.0f, subTs, ell(sub, subTs, innerW));
+            const float rowY = cTop + 246.0f;
+            TextStyle lts{FontWeight::Regular, 13.5f, dim};
+            TextStyle vts{FontWeight::Medium, 13.5f, ink};
+            infoRow(leftX, rowY, innerW, 22.0f, tr("IP-адрес", "IP address"), online && !sysInfo_.ip.empty() ? sysInfo_.ip : "—", lts, vts);
+            infoRow(leftX, rowY + 32.0f, innerW, 22.0f, tr("Подключение", "Connection"), online ? connType : "—", lts, vts);
+            infoRow(leftX, rowY + 64.0f, innerW, 22.0f, tr("Сигнал", "Signal"), online ? std::to_string(strength) + "/3" : "—", lts, vts);
+            infoRow(leftX, rowY + 96.0f, innerW, 22.0f, "Wi-Fi", sysInfo_.wirelessEnabled ? tr("включён", "enabled") : tr("выключен", "disabled"), lts, vts);
+            TextStyle note{FontWeight::Regular, 12.0f, dim};
+            textVL(c, leftX, cBot - 26.0f, 18.0f, note, tr("Состояние сетевого сервиса консоли", "Console network service state"));
         }
         break;
     }
     case WidgetKind::Controllers: {
         const bool known = sysInfo_.controllersKnown;
-        int count = std::max(0, sysInfo_.controllerCount);
-        std::string num = known ? std::to_string(count) : "—";
-        std::string label = !known ? tr("Недоступно", "Unavailable")
-                                   : (count == 0 ? tr("Нет контроллеров", "No controllers")
-                                                 : (ru() ? ruControllersLabel(count) : "controllers connected"));
+        const int count = std::max(0, sysInfo_.controllerCount);
+        const std::string num = known ? std::to_string(count) : "—";
+        const std::string label = !known ? tr("Недоступно", "Unavailable")
+                                         : (count == 0 ? tr("Нет контроллеров", "No controllers")
+                                                       : (ru() ? ruControllersLabel(count) : "controllers connected"));
+        const bool haveJoy = sysInfo_.joyconLeft.connected || sysInfo_.joyconRight.connected;
+        const std::string shortLabel = known ? (count == 0 ? tr("нет", "none") : tr("подключено", "connected")) : tr("Недоступно", "Unavailable");
         auto powerRow = [&](const ControllerPower &cp, float x, float y, float w, float h, float ts) {
             TextStyle nts{FontWeight::Medium, ts, ink};
             const float nameW = w * 0.56f;
@@ -852,77 +963,140 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                 textVR(c, x + w, y, h, nt, "—");
             }
         };
-        if (compactW) {
-            TextStyle bigTs{FontWeight::Bold, 28.0f, ink};
-            textVC(c, r.cx(), cTop + 4.0f, 36.0f, bigTs, num);
-            TextStyle lts{FontWeight::Regular, 11.0f, dim};
-            textVC(c, r.cx(), cTop + 42.0f, 18.0f, lts,
-                   known ? (count == 0 ? tr("нет", "none") : tr("подключено", "connected")) : tr("Недоступно", "Unavailable"));
-            if (known && !sysInfo_.controllerNames.empty()) {
-                TextStyle nts{FontWeight::Regular, 11.0f, dim};
-                textVC(c, r.cx(), cTop + 64.0f, 18.0f, nts, ell(sysInfo_.controllerNames, nts, r.w - 28.0f));
-            }
-        } else if (wide) {
-            float numSize = largeW ? 40.0f : 34.0f;
-            float numH = numSize * 1.24f;
-            bool hasNames = known && !sysInfo_.controllerNames.empty();
-            float blockH = numH + 4.0f + 22.0f + (hasNames ? 22.0f : 0.0f);
-            float off = std::max(0.0f, (cH - blockH) * 0.5f);
-            TextStyle bigTs{FontWeight::Bold, numSize, ink};
-            textVL(c, leftX, cTop + off, numH, bigTs, num);
-            TextStyle lts{FontWeight::Medium, 14.0f, dim};
-            textVL(c, leftX, cTop + off + numH + 2.0f, 22.0f, lts, ell(label, lts, largeW ? 250.0f : innerW));
-            if (hasNames) {
-                TextStyle nts{FontWeight::Regular, 13.0f, dim};
-                textVL(c, leftX, cTop + off + numH + 26.0f, 22.0f, nts, ell(sysInfo_.controllerNames, nts, largeW ? 250.0f : innerW));
-            }
-            if (largeW && known && !sysInfo_.controllerPower.empty()) {
-                const float px = rightX - 190.0f;
-                powerRow(sysInfo_.controllerPower[0], px, cTop + 16.0f, 190.0f, 22.0f, 12.0f);
-                if (sysInfo_.controllerPower.size() > 1)
-                    powerRow(sysInfo_.controllerPower[1], px, cTop + 44.0f, 190.0f, 22.0f, 12.0f);
-            }
-        } else if (tall || largeW) {
-            float numSize = tall ? 54.0f : 48.0f;
-            float numH = numSize * 1.24f;
-            TextStyle bigTs{FontWeight::Bold, numSize, ink};
-            textVL(c, leftX, cTop + 4.0f, numH, bigTs, num);
-            TextStyle lts{FontWeight::Medium, 14.5f, dim};
-            textVL(c, leftX, cTop + 8.0f + numH, 22.0f, lts, ell(label, lts, innerW));
-            const float listY = cTop + 8.0f + numH + 36.0f;
-            if (known && !sysInfo_.controllerPower.empty()) {
-                float ry = listY;
-                const size_t maxRows = tall ? 4 : 3;
-                for (size_t i = 0; i < sysInfo_.controllerPower.size() && i < maxRows; ++i) {
-                    powerRow(sysInfo_.controllerPower[i], leftX, ry, innerW, 26.0f, 13.5f);
-                    ry += 32.0f;
+        const int cw = card.w, chh = card.h;
+        if (chh == 1) {
+            if (cw == 1) {
+                TextStyle bigTs{FontWeight::Bold, 27.0f, ink};
+                textVC(c, r.cx(), cTop + 1.0f, 34.0f, bigTs, num);
+                TextStyle lts{FontWeight::Regular, 10.5f, dim};
+                textVC(c, r.cx(), cTop + 35.0f, 16.0f, lts,
+                       known ? (count == 0 ? tr("нет", "none") : tr("подключено", "connected")) : tr("Недоступно", "Unavailable"));
+                if (haveJoy) {
+                    joyconRow(true, leftX, cTop + 58.0f, innerW, 14.0f, 9.5f, false);
+                    joyconRow(false, leftX, cTop + 74.0f, innerW, 14.0f, 9.5f, false);
+                } else if (known && !sysInfo_.controllerNames.empty()) {
+                    TextStyle nts{FontWeight::Regular, 10.5f, dim};
+                    textVC(c, r.cx(), cTop + 64.0f, 18.0f, nts, ell(sysInfo_.controllerNames, nts, innerW));
                 }
-            } else if (known && !sysInfo_.controllerNames.empty()) {
-                TextStyle nts{FontWeight::Regular, 13.5f, dim};
-                textVL(c, leftX, listY, 22.0f, nts, ell(sysInfo_.controllerNames, nts, innerW));
+            } else if (cw == 2) {
+                TextStyle bigTs{FontWeight::Bold, 32.0f, ink};
+                textVL(c, leftX, cTop + 1.0f, 40.0f, bigTs, num);
+                TextStyle lts{FontWeight::Medium, 11.5f, dim};
+                textVL(c, leftX, cTop + 42.0f, 18.0f, lts, ell(shortLabel, lts, 108.0f));
+                const float px = leftX + 116.0f, pw = rightX - px;
+                if (known && !sysInfo_.controllerPower.empty()) {
+                    const int rows = std::min<int>(2, static_cast<int>(sysInfo_.controllerPower.size()));
+                    for (int i = 0; i < rows; ++i)
+                        powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 16.0f + static_cast<float>(i) * 28.0f, pw, 22.0f, 11.5f);
+                    if (static_cast<int>(sysInfo_.controllerPower.size()) > rows) {
+                        TextStyle mts{FontWeight::Regular, 11.0f, dim};
+                        textVR(c, rightX, cTop + 66.0f, 18.0f, mts, "+" + std::to_string(static_cast<int>(sysInfo_.controllerPower.size()) - rows));
+                    }
+                } else {
+                    TextStyle nts{FontWeight::Regular, 12.5f, dim};
+                    textVL(c, px, cTop + 30.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
+                }
+            } else {
+                TextStyle bigTs{FontWeight::Bold, 36.0f, ink};
+                textVL(c, leftX, cTop + 1.0f, 44.0f, bigTs, num);
+                TextStyle lts{FontWeight::Medium, 12.5f, dim};
+                textVL(c, leftX, cTop + 46.0f, 20.0f, lts, ell(shortLabel, lts, 148.0f));
+                const float px = leftX + 120.0f, pw = 232.0f;
+                if (known && !sysInfo_.controllerPower.empty()) {
+                    const int rows = std::min<int>(3, static_cast<int>(sysInfo_.controllerPower.size()));
+                    for (int i = 0; i < rows; ++i)
+                        powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 6.0f + static_cast<float>(i) * 26.0f, pw, 20.0f, 11.5f);
+                } else {
+                    TextStyle nts{FontWeight::Regular, 12.5f, dim};
+                    textVL(c, px, cTop + 30.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
+                }
+                const float jx = rightX - 176.0f;
+                if (haveJoy) {
+                    joyconRow(true, jx, cTop + 24.0f, 176.0f, 22.0f, 11.5f, true);
+                    joyconRow(false, jx, cTop + 54.0f, 176.0f, 22.0f, 11.5f, true);
+                } else {
+                    TextStyle jts{FontWeight::Regular, 11.5f, dim};
+                    textVR(c, rightX, cTop + 40.0f, 22.0f, jts, "Joy-Con: —");
+                }
             }
-            if (tall) {
-                const float jy = cBot - 92.0f;
-                TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
-                textVL(c, leftX, jy, 20.0f, jh, "Joy-Con");
-                joyconRow(true, leftX, jy + 24.0f, innerW, 22.0f, 12.5f, true);
-                joyconRow(false, leftX, jy + 52.0f, innerW, 22.0f, 12.5f, true);
+        } else if (chh == 2 && cw == 2) {
+            TextStyle bigTs{FontWeight::Bold, 54.0f, ink};
+            textVL(c, leftX, cTop + 2.0f, 66.0f, bigTs, num);
+            TextStyle lts{FontWeight::Medium, 13.5f, dim};
+            textVL(c, leftX, cTop + 68.0f, 22.0f, lts, ell(label, lts, innerW));
+            if (known && !sysInfo_.controllerPower.empty()) {
+                const int rows = std::min<int>(3, static_cast<int>(sysInfo_.controllerPower.size()));
+                for (int i = 0; i < rows; ++i)
+                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], leftX, cTop + 104.0f + static_cast<float>(i) * 28.0f, innerW, 22.0f, 12.5f);
+            } else {
+                TextStyle nts{FontWeight::Regular, 13.0f, dim};
+                textVL(c, leftX, cTop + 110.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, innerW));
             }
-        } else {
-            float numSize = 48.0f;
-            float numH = numSize * 1.24f;
-            TextStyle bigTs{FontWeight::Bold, numSize, ink};
-            textVL(c, leftX, cTop + 4.0f, numH, bigTs, num);
-            TextStyle lts{FontWeight::Medium, 14.0f, dim};
-            textVL(c, leftX, cTop + 8.0f + numH, 22.0f, lts, ell(label, lts, innerW));
-            const float jy = cTop + 8.0f + numH + 42.0f;
+            const float jy = cBot - 72.0f;
             TextStyle jh{FontWeight::SemiBold, 12.0f, dim};
             textVL(c, leftX, jy, 18.0f, jh, "Joy-Con");
-            joyconRow(true, leftX, jy + 24.0f, innerW, 20.0f, 12.0f, true);
-            joyconRow(false, leftX, jy + 50.0f, innerW, 20.0f, 12.0f, true);
+            if (haveJoy) {
+                joyconRow(true, leftX, jy + 24.0f, innerW, 18.0f, 12.0f, true);
+                joyconRow(false, leftX, jy + 44.0f, innerW, 18.0f, 12.0f, true);
+            } else {
+                TextStyle jts{FontWeight::Regular, 11.5f, dim};
+                textVL(c, leftX, jy + 28.0f, 20.0f, jts, tr("Не подключены", "Not connected"));
+            }
+        } else if (chh == 2 && cw == 3) {
+            TextStyle bigTs{FontWeight::Bold, 58.0f, ink};
+            textVL(c, leftX, cTop + 2.0f, 72.0f, bigTs, num);
+            TextStyle lts{FontWeight::Medium, 14.0f, dim};
+            textVL(c, leftX, cTop + 74.0f, 22.0f, lts, ell(label, lts, 190.0f));
+            const float jh = cTop + 116.0f;
+            TextStyle jhts{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, leftX, jh, 20.0f, jhts, "Joy-Con");
+            if (haveJoy) {
+                joyconRow(true, leftX, jh + 28.0f, 190.0f, 24.0f, 13.0f, true);
+                joyconRow(false, leftX, jh + 58.0f, 190.0f, 24.0f, 13.0f, true);
+            } else {
+                TextStyle jts{FontWeight::Regular, 12.0f, dim};
+                textVL(c, leftX, jh + 30.0f, 22.0f, jts, tr("Не подключены", "Not connected"));
+            }
+            const float px = r.x + r.w * 0.43f, pw = rightX - px;
+            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, px, cTop + 4.0f, 20.0f, cap, tr("Контроллеры и заряд", "Controllers and charge"));
+            if (known && !sysInfo_.controllerPower.empty()) {
+                const int rows = std::min<int>(4, static_cast<int>(sysInfo_.controllerPower.size()));
+                for (int i = 0; i < rows; ++i)
+                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], px, cTop + 32.0f + static_cast<float>(i) * 32.0f, pw, 24.0f, 13.0f);
+            } else {
+                TextStyle nts{FontWeight::Regular, 13.0f, dim};
+                textVL(c, px, cTop + 38.0f, 22.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, pw));
+            }
+        } else {
+            TextStyle bigTs{FontWeight::Bold, 58.0f, ink};
+            textVL(c, leftX, cTop + 4.0f, 72.0f, bigTs, num);
+            TextStyle lts{FontWeight::Medium, 15.0f, dim};
+            textVL(c, leftX, cTop + 76.0f, 22.0f, lts, ell(label, lts, innerW));
+            TextStyle cap{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, leftX, cTop + 116.0f, 20.0f, cap, tr("Контроллеры", "Controllers"));
+            if (known && !sysInfo_.controllerPower.empty()) {
+                const int rows = std::min<int>(4, static_cast<int>(sysInfo_.controllerPower.size()));
+                for (int i = 0; i < rows; ++i)
+                    powerRow(sysInfo_.controllerPower[static_cast<size_t>(i)], leftX, cTop + 144.0f + static_cast<float>(i) * 36.0f, innerW, 26.0f, 14.0f);
+            } else {
+                TextStyle nts{FontWeight::Regular, 13.5f, dim};
+                textVL(c, leftX, cTop + 148.0f, 24.0f, nts, ell(known ? (sysInfo_.controllerNames.empty() ? tr("Нет данных", "No data") : sysInfo_.controllerNames) : tr("Недоступно", "Unavailable"), nts, innerW));
+            }
+            const float jy = cBot - 86.0f;
+            TextStyle jh{FontWeight::SemiBold, 12.5f, dim};
+            textVL(c, leftX, jy, 20.0f, jh, "Joy-Con");
+            if (haveJoy) {
+                joyconRow(true, leftX, jy + 28.0f, innerW, 22.0f, 13.0f, true);
+                joyconRow(false, leftX, jy + 56.0f, innerW, 22.0f, 13.0f, true);
+            } else {
+                TextStyle jts{FontWeight::Regular, 12.5f, dim};
+                textVL(c, leftX, jy + 30.0f, 22.0f, jts, tr("Не подключены", "Not connected"));
+            }
         }
         break;
     }
+
     default:
         break;
     }
@@ -969,8 +1143,7 @@ std::string App::widgetSpriteKey(const Card &card, const LibraryItem *it, const 
         k += config_.clock24 ? "|c24" : "|c12";
         k += now_.valid ? "|t" : "|t0";
         k += std::to_string(now_.year) + "." + std::to_string(now_.month) + "." + std::to_string(now_.day) + "." +
-             std::to_string(now_.wday) + "." + std::to_string(now_.hour) + "." + std::to_string(now_.minute) + "." +
-             std::to_string(now_.second);
+             std::to_string(now_.wday) + "." + std::to_string(now_.hour) + "." + std::to_string(now_.minute);
     } else if (kind == WidgetKind::Battery) {
         k += sysInfo_.batteryKnown ? "|b1" : "|b0";
         k += std::to_string(sysInfo_.batteryPercent);
@@ -1049,8 +1222,8 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     const bool unavailable = !it || (!pending && !it->available);
 
     if (isWidget) {
-        const bool cacheable = !held && !invalid && !editMode_ && !(focused && focusAnimActive_) &&
-                               !cardMorphing(card.itemId);
+        // The whole desktop scene is cached, so per-widget sprites would only duplicate memory.
+        const bool cacheable = false;
         if (cacheable) {
             const std::string key = widgetSpriteKey(card, it, r, focused);
             auto kit = widgetSprites_.find(key);
@@ -1193,17 +1366,23 @@ void App::drawEditGuide(Canvas &c) {
             c.strokeRoundRect(cr.x + 0.5f, cr.y + 0.5f, cr.w - 1.0f, cr.h - 1.0f, 19.5f, 1.2f, rgba255(255, 255, 255, 36));
         }
     }
-    if (heldCard_ >= 0 && heldCard_ < static_cast<int>(d.cards.size())) {
-        const Card &card = d.cards[static_cast<size_t>(heldCard_)];
-        RectF orig = cellRect(heldOrigCol_, heldOrigRow_, card.w, card.h);
-        c.fillRoundRect(orig.x, orig.y, orig.w, orig.h, 20.0f, rgba255(255, 255, 255, 26));
-        c.strokeRoundRect(orig.x + 1.0f, orig.y + 1.0f, orig.w - 2.0f, orig.h - 2.0f, 19.0f, 2.0f, rgba255(255, 255, 255, 96));
+    if (heldCard_ >= 0) {
+        const bool sameDesk = (heldOrigDesktop_ < 0 || heldOrigDesktop_ == static_cast<int>(config_.activeDesktop));
+        const Card &card = (sameDesk && heldCard_ < static_cast<int>(d.cards.size())) ? d.cards[static_cast<size_t>(heldCard_)] : heldSnapshot_;
+        if (sameDesk) {
+            RectF orig = cellRect(heldOrigCol_, heldOrigRow_, card.w, card.h);
+            c.fillRoundRect(orig.x, orig.y, orig.w, orig.h, 20.0f, alphaOf(pal_.text, pal_.dark ? 26 : 40));
+            c.strokeRoundRect(orig.x + 1.0f, orig.y + 1.0f, orig.w - 2.0f, orig.h - 2.0f, 19.0f, 2.0f,
+                              alphaOf(pal_.text, 120));
+        }
+        const int ignoreIdx = sameDesk ? heldCard_ : -1;
+        const bool dup = !sameDesk && findCardIndex(d, card.itemId) >= 0;
         RectF cur = cellRect(editCursorCol_, editCursorRow_, card.w, card.h);
-        bool fits = cardFits(d, editCursorCol_, editCursorRow_, card.w, card.h, heldCard_);
+        bool fits = cardFits(d, editCursorCol_, editCursorRow_, card.w, card.h, ignoreIdx) && !dup;
         RGBA col = fits ? pal_.accent : pal_.danger;
         c.fillRoundRect(cur.x, cur.y, cur.w, cur.h, 20.0f, alphaOf(col, 46));
         c.strokeRoundRect(cur.x + 1.0f, cur.y + 1.0f, cur.w - 2.0f, cur.h - 2.0f, 19.0f, 2.5f, col);
-        drawDesktopCard(c, heldCard_, card, cur, 1.0f, true, true, !fits);
+        drawDesktopCard(c, 0, card, cur, 1.0f, true, true, !fits);
     } else {
         RectF cur = cellRect(editCursorCol_, editCursorRow_, 1, 1);
         c.fillRoundRect(cur.x, cur.y, cur.w, cur.h, 20.0f, alphaOf(pal_.accent, 36));
@@ -1215,7 +1394,7 @@ void App::drawEditGuide(Canvas &c) {
 // Desktop screen
 // ---------------------------------------------------------------------------
 
-void App::renderDesktop(Canvas &c) {
+void App::renderDesktopVisuals(Canvas &c) {
     if (config_.desktops.empty()) return;
     const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
     const Desktop &d = config_.desktops[static_cast<size_t>(di)];
@@ -1253,7 +1432,7 @@ void App::renderDesktop(Canvas &c) {
     } else {
         const int focus = deskFocusIndex_;
         for (int i = 0; i < static_cast<int>(d.cards.size()); ++i) {
-            if (editMode_ && i == heldCard_) continue;
+            if (editMode_ && heldCard_ >= 0 && i == heldCard_ && di == heldOrigDesktop_) continue;
             const Card &card = d.cards[static_cast<size_t>(i)];
             if (renderTrace_) {
                 LOG_INFO("render: desktop card %d begin id=%s type=%d col=%d row=%d %dx%d", i, card.itemId.c_str(),
@@ -1271,7 +1450,9 @@ void App::renderDesktop(Canvas &c) {
         }
         if (editMode_) drawEditGuide(c);
     }
+}
 
+void App::renderDesktopHitsAndHints(Canvas &c, const Desktop &d) {
     // Hit regions.
     if (editMode_) {
         for (int row = 0; row < kGridRows; ++row) {
@@ -1310,3 +1491,136 @@ void App::renderDesktop(Canvas &c) {
         drawHints(c, left, right);
     }
 }
+
+std::string App::desktopSceneCacheKey(int di) const {
+    std::string k;
+    k.reserve(1024);
+    auto add = [&](const std::string &v) { k += v; k += '|'; };
+    add(config_.theme);
+    add(config_.accent);
+    add(config_.language);
+    add(config_.wallpaperEffects ? "fx1" : "fx0");
+    add(std::to_string(di));
+    if (config_.desktops.empty()) return k;
+    const Desktop &d = config_.desktops[static_cast<size_t>(std::clamp(di, 0, static_cast<int>(config_.desktops.size()) - 1))];
+    add(d.wallpaper);
+    add(now_.valid ? "t1" : "t0");
+    add(std::to_string(now_.year) + "." + std::to_string(now_.month) + "." + std::to_string(now_.day) + "." +
+        std::to_string(now_.wday) + "." + std::to_string(now_.hour) + "." + std::to_string(now_.minute));
+    add(config_.clock24 ? "c24" : "c12");
+    add(sysInfo_.batteryKnown ? "b1" : "b0");
+    add(std::to_string(sysInfo_.batteryPercent));
+    add(sysInfo_.charging ? "ch1" : "ch0");
+    auto addJoy = [&](const JoyConPower &j) {
+        add(j.connected ? "j1" : "j0");
+        add(std::to_string(j.batteryLevel));
+        add(j.charging ? "jc1" : "jc0");
+    };
+    addJoy(sysInfo_.joyconLeft);
+    addJoy(sysInfo_.joyconRight);
+    add(sysInfo_.memoryKnown ? "m1" : "m0");
+    add(std::to_string(sysInfo_.memUsed) + "." + std::to_string(sysInfo_.memTotal));
+    add(sysInfo_.storageKnown ? "s1" : "s0");
+    add(std::to_string(sysInfo_.sdFree) + "." + std::to_string(sysInfo_.sdTotal));
+    add(sysInfo_.netKnown ? "n1" : "n0");
+    add(sysInfo_.netConnected ? "nc1" : "nc0");
+    add(sysInfo_.wirelessEnabled ? "w1" : "w0");
+    add(std::to_string(sysInfo_.wifiStrength) + "." + std::to_string(sysInfo_.netType) + "|" + sysInfo_.ip);
+    add(sysInfo_.controllersKnown ? "k1" : "k0");
+    add(std::to_string(sysInfo_.controllerCount) + "|" + sysInfo_.controllerNames);
+    for (const auto &cp : sysInfo_.controllerPower) {
+        add(cp.name + ":" + std::to_string(cp.batteryLevel) + (cp.charging ? "+" : "-"));
+    }
+    add(std::to_string(d.cards.size()));
+    for (const Card &card : d.cards) {
+        add(card.itemId);
+        add(std::to_string(card.col) + "," + std::to_string(card.row) + "," + std::to_string(card.w) + "," +
+            std::to_string(card.h));
+        add(card.snapshotTitle);
+        add(std::to_string(static_cast<int>(card.snapshotType)));
+        auto st = config_.items.find(card.itemId);
+        if (st != config_.items.end()) {
+            add(st->second.favorite ? "f1" : "f0");
+            add(st->second.cover);
+            add(st->second.customTitle);
+        } else {
+            add("f0"); add("auto"); add("");
+        }
+        const LibraryItem *it = nullptr;
+        auto iit = items_.find(card.itemId);
+        if (iit != items_.end()) it = &iit->second;
+        if (it) {
+            add(it->title);
+            add(it->author);
+            add(it->version);
+            add(std::to_string(static_cast<int>(it->type)));
+            add(it->available ? "a1" : "a0");
+            add(it->pending ? "p1" : "p0");
+            add(it->unavailableReason);
+            add(std::to_string(it->iconState));
+            add(it->icon.valid() ? "i1" : "i0");
+        } else {
+            add("noitem");
+        }
+    }
+    return k;
+}
+
+void App::drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const {
+    if (editMode_ || deskFocusIndex_ < 0 || deskFocusIndex_ >= static_cast<int>(d.cards.size())) return;
+    const Card &card = d.cards[static_cast<size_t>(deskFocusIndex_)];
+    const RectF r = cardScreenRect(card);
+    const float ph = focusPhase();
+    const uint8_t aGlow = static_cast<uint8_t>(std::clamp(52.0f * ph, 0.0f, 255.0f));
+    const uint8_t aRing = static_cast<uint8_t>(std::clamp(238.0f * ph, 0.0f, 255.0f));
+    const uint8_t aIn = static_cast<uint8_t>(std::clamp(74.0f * ph, 0.0f, 255.0f));
+    if (!gUiStyle.noShadows) {
+        c.strokeRoundRect(r.x - 2.5f, r.y - 2.5f, r.w + 5.0f, r.h + 5.0f, 22.5f, 5.0f, alphaOf(pal_.accent, aGlow));
+    }
+    c.strokeRoundRect(r.x - 0.5f, r.y - 0.5f, r.w + 1.0f, r.h + 1.0f, 20.5f, 2.8f, alphaOf(pal_.accent, aRing));
+    if (!gUiStyle.flatFills) {
+        c.strokeRoundRect(r.x + 2.5f, r.y + 2.5f, r.w - 5.0f, r.h - 5.0f, 17.5f, 1.0f, alphaOf(rgb(255, 255, 255), aIn));
+    }
+}
+
+void App::renderDesktop(Canvas &c) {
+    if (config_.desktops.empty()) return;
+    const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+    const Desktop &d = config_.desktops[static_cast<size_t>(di)];
+    const bool cacheAllowed = cardMorphs_.empty() && !d.cards.empty();
+    if (cacheAllowed) {
+        const std::string key = desktopSceneCacheKey(di);
+        if (!desktopSceneValid_ || desktopSceneKey_ != key || desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) {
+            if (desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) desktopSceneCache_.resize(c.w, c.h);
+            drawBackground(desktopSceneCache_);
+            const int savedFocus = deskFocusIndex_;
+            const bool savedEdit = editMode_;
+            deskFocusIndex_ = -1;
+            editMode_ = false;
+            renderDesktopVisuals(desktopSceneCache_);
+            deskFocusIndex_ = savedFocus;
+            editMode_ = savedEdit;
+            desktopSceneKey_ = key;
+            desktopSceneValid_ = true;
+        }
+        if (desktopSceneCache_.px.size() == c.px.size()) {
+            std::memcpy(c.px.data(), desktopSceneCache_.px.data(), c.px.size() * sizeof(RGBA));
+        } else {
+            desktopSceneCache_.resize(c.w, c.h);
+            drawBackground(desktopSceneCache_);
+            renderDesktopVisuals(desktopSceneCache_);
+            std::memcpy(c.px.data(), desktopSceneCache_.px.data(), c.px.size() * sizeof(RGBA));
+        }
+        if (editMode_) {
+            drawEditGuide(c);
+        } else if (overlay_ == Overlay::None) {
+            drawDesktopFocusHighlight(c, d);
+        }
+        renderDesktopHitsAndHints(c, d);
+        return;
+    }
+    drawBackground(c);
+    renderDesktopVisuals(c);
+    renderDesktopHitsAndHints(c, d);
+}
+

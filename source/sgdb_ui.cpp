@@ -271,7 +271,10 @@ void App::navigateSteamGrid(uint32_t p) {
 }
 
 void App::drawSteamGridOverlay(Canvas &c) {
-    c.fillRect(0.0f, 0.0f, kW, kH, rgba255(4, 7, 16, 178));
+    RGBA sgdbScrim = rgba255(4, 7, 16, 178);
+    if (pal_.chrome == ThemeChrome::Win98) sgdbScrim = rgba255(0, 0, 0, 118);
+    else if (pal_.chrome == ThemeChrome::Socoma) sgdbScrim = rgba255(0, 0, 0, 152);
+    c.fillRect(0.0f, 0.0f, kW, kH, sgdbScrim);
     const float px = 130.0f, py = 54.0f, pw = 1020.0f, ph = 612.0f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     addHit("sgdb:none", px, py, pw, ph);
@@ -324,12 +327,17 @@ void App::drawSteamGridOverlay(Canvas &c) {
             const int i = first + row;
             const float ry = listY + static_cast<float>(row) * 58.0f;
             const bool sel = (i == sgdb_.matchIndex);
-            c.fillRoundRect(px + 32.0f, ry, pw - 64.0f, 50.0f, 14.0f,
-                            sel ? rgba255(48, 58, 100, 210) : rgba255(255, 255, 255, 16));
+            const bool w98 = pal_.chrome == ThemeChrome::Win98;
+            const bool soc = pal_.chrome == ThemeChrome::Socoma;
+            RGBA rowFill;
+            if (sel) rowFill = w98 ? rgb(0, 0, 128) : (soc ? rgba255(58, 58, 60, 255) : rgba255(48, 58, 100, 210));
+            else rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : rgba255(255, 255, 255, 16));
+            c.fillRoundRect(px + 32.0f, ry, pw - 64.0f, 50.0f, 14.0f, rowFill);
             if (sel) c.strokeRoundRect(px + 32.5f, ry + 0.5f, pw - 65.0f, 49.0f, 13.5f, 1.6f, pal_.accent);
-            TextStyle nameTs{FontWeight::SemiBold, 16.0f, pal_.text};
+            const bool selW98 = sel && w98;
+            TextStyle nameTs{FontWeight::SemiBold, 16.0f, selW98 ? rgb(255, 255, 255) : pal_.text};
             textVL(c, px + 52.0f, ry, 50.0f, nameTs, text_.ellipsize(pw - 260.0f, nameTs, sgdb_.matches[static_cast<size_t>(i)].name));
-            TextStyle scoreTs{FontWeight::Regular, 13.0f, pal_.textDim};
+            TextStyle scoreTs{FontWeight::Regular, 13.0f, selW98 ? rgba255(224, 224, 224, 224) : pal_.textDim};
             int pct = static_cast<int>(std::lround(sgdb_.matches[static_cast<size_t>(i)].matchScore * 100.0f));
             textVR(c, px + pw - 52.0f, ry, 50.0f, scoreTs, std::to_string(pct) + "%");
             addHit("sgdb:match:" + std::to_string(i), px + 32.0f, ry, pw - 64.0f, 50.0f);
@@ -352,8 +360,12 @@ void App::drawSteamGridOverlay(Canvas &c) {
 
     const float prevX = px + 32.0f, prevY = contentY + 32.0f;
     const float prevW = 470.0f, prevH = 330.0f;
-    c.fillRoundRect(prevX, prevY, prevW, prevH, 18.0f, rgba255(8, 11, 22, 170));
-    c.strokeRoundRect(prevX + 0.5f, prevY + 0.5f, prevW - 1.0f, prevH - 1.0f, 17.5f, 1.0f, rgba255(255, 255, 255, 38));
+    RGBA prevFill = rgba255(8, 11, 22, 170);
+    RGBA prevStroke = rgba255(255, 255, 255, 38);
+    if (pal_.chrome == ThemeChrome::Win98) { prevFill = rgb(0, 0, 0); prevStroke = rgb(128, 128, 128); }
+    else if (pal_.chrome == ThemeChrome::Socoma) { prevFill = rgb(28, 28, 30); prevStroke = pal_.stroke; }
+    c.fillRoundRect(prevX, prevY, prevW, prevH, 18.0f, prevFill);
+    c.strokeRoundRect(prevX + 0.5f, prevY + 0.5f, prevW - 1.0f, prevH - 1.0f, 17.5f, 1.0f, prevStroke);
     if (sgdb_.preview.valid()) {
         const float scale = std::min((prevW - 24.0f) / static_cast<float>(sgdb_.preview.w),
                                      (prevH - 24.0f) / static_cast<float>(sgdb_.preview.h));

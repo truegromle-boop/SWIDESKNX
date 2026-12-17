@@ -124,6 +124,12 @@ struct ConsoleProfile {
     bool avatarValid = false;
 };
 
+// Nintendo Switch Album screenshot usable as a desktop wallpaper.
+struct AlbumScreenshot {
+    std::string path; // full path, e.g. sdmc:/Nintendo/Album/2026-12/20261216-1842.jpg
+    std::string name; // file name without extension
+};
+
 // SteamGridDB artwork picker support.
 struct SgdbMatch {
     uint64_t id = 0;
@@ -218,6 +224,16 @@ public:
     virtual SgdbSnapshot sgdbPoll() { return SgdbSnapshot{}; }
     virtual bool loadImageFile(const std::string &path, Image &out) {
         (void)path;
+        (void)out;
+        return false;
+    }
+    // Gallery (Nintendo Switch Album) screenshots for desktop wallpapers.
+    // listAlbumScreenshots returns entries newest first; loadAlbumScreenshot
+    // decodes a JPEG and scales it down to maxWidth (preserving aspect ratio).
+    virtual std::vector<AlbumScreenshot> listAlbumScreenshots() { return {}; }
+    virtual bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) {
+        (void)path;
+        (void)maxWidth;
         (void)out;
         return false;
     }

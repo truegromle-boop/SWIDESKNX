@@ -140,8 +140,12 @@ void App::drawProfilesOverlay(Canvas &c) {
         const float ry = listY + static_cast<float>(i) * (rowH + gap);
         const bool sel = (idx == profileIndex_);
         const bool active = (p.uid == config_.selectedProfileUid);
-        c.fillRoundRect(px + 30.0f, ry, pw - 60.0f, rowH, 18.0f,
-                        sel ? rgba255(48, 58, 100, 215) : alphaOf(pal_.text, pal_.dark ? 14 : 22));
+        const bool w98 = pal_.chrome == ThemeChrome::Win98;
+        const bool soc = pal_.chrome == ThemeChrome::Socoma;
+        RGBA rowFill;
+        if (sel) rowFill = w98 ? rgb(0, 0, 128) : (soc ? rgba255(58, 58, 60, 255) : rgba255(48, 58, 100, 215));
+        else rowFill = w98 ? rgb(223, 223, 223) : (soc ? rgba255(44, 44, 46, 235) : alphaOf(pal_.text, pal_.dark ? 14 : 22));
+        c.fillRoundRect(px + 30.0f, ry, pw - 60.0f, rowH, 18.0f, rowFill);
         if (sel) c.strokeRoundRect(px + 30.5f, ry + 0.5f, pw - 61.0f, rowH - 1.0f, 17.5f, 1.8f, pal_.accent);
         const float ax = px + 72.0f, ay = ry + rowH * 0.5f;
         if (p.avatarValid && p.avatar.valid()) {
@@ -160,9 +164,10 @@ void App::drawProfilesOverlay(Canvas &c) {
             TextStyle its{FontWeight::Bold, 18.0f, pal_.onAccent};
             textVC(c, ax, ay - 13.0f, 26.0f, its, initial);
         }
-        TextStyle nameTs{FontWeight::SemiBold, 18.0f, pal_.text};
+        const bool selW98 = sel && w98;
+        TextStyle nameTs{FontWeight::SemiBold, 18.0f, selW98 ? rgb(255, 255, 255) : pal_.text};
         textVL(c, px + 112.0f, ry + 8.0f, 26.0f, nameTs, text_.ellipsize(pw - 290.0f, nameTs, p.nickname));
-        TextStyle roleTs{FontWeight::Regular, 12.5f, pal_.textDim};
+        TextStyle roleTs{FontWeight::Regular, 12.5f, selW98 ? rgba255(224, 224, 224, 224) : pal_.textDim};
         textVL(c, px + 112.0f, ry + 35.0f, 20.0f, roleTs,
                active ? (applies ? tr("Выбран для запуска игр", "Selected for game launches")
                                  : tr("Выбранный профиль", "Selected profile"))

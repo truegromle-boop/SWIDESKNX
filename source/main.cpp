@@ -41,9 +41,14 @@ bool presentCanvas(Framebuffer &fb, const Canvas &canvas) {
     const size_t fbRowBytes = static_cast<size_t>(stride); // stride is bytes per row
     const size_t copyBytes = std::min(canvasRowBytes, fbRowBytes);
     if (copyBytes > 0) {
-        for (int y = 0; y < canvas.h; ++y) {
-            std::memcpy(dst + static_cast<size_t>(y) * fbRowBytes, src + static_cast<size_t>(y) * canvasRowBytes,
-                        copyBytes);
+        if (fbRowBytes == canvasRowBytes && copyBytes == canvasRowBytes) {
+            // Fast path: contiguous linear framebuffer — one copy for the whole screen.
+            std::memcpy(dst, src, canvasRowBytes * static_cast<size_t>(canvas.h));
+        } else {
+            for (int y = 0; y < canvas.h; ++y) {
+                std::memcpy(dst + static_cast<size_t>(y) * fbRowBytes, src + static_cast<size_t>(y) * canvasRowBytes,
+                            copyBytes);
+            }
         }
     }
     framebufferEnd(&fb);
@@ -112,14 +117,16 @@ int main(int argc, char **argv) {
     LOG_INFO("main: entering loop");
     bool appletAlive = true;
     u64 perfWindowStart = armGetSystemTick();
-    u64 perfSum = 0, perfMax = 0;
-    u32 perfFrames = 0;
+    u64 perfSum = 0, perfMax = 0, renderSum = 0, presentSum = 0;
+    u32 perfFrames = 0, perfRedraws = 0;
+    const u64 ticksPerFrame = std::max<u64>(1ull, tickFreq / 60ull);
+    u64 frameDeadline = armGetSystemTick() + ticksPerFrame;
     while ((appletAlive = appletMainLoop()) && !app.quitRequested()) {
         const u64 nowTick = armGetSystemTick();
         float dt = 1.0f / 60.0f;
         if (haveLast && nowTick > lastTick) {
             const double seconds = static_cast<double>(nowTick - lastTick) / static_cast<double>(tickFreq);
-            dt = static_cast<float>(seconds);
+            dt = static_cast<float>(std::min(seconds, 0.1));
         }
         haveLast = true;
         lastTick = nowTick;
@@ -127,21 +134,47 @@ int main(int argc, char **argv) {
 
         RawInput input = platform->pollInput();
         const bool redrawn = app.frame(canvas, input, dt);
-        if (redrawn) presentCanvas(fb, canvas);
+        const u64 afterFrame = armGetSystemTick();
+        u64 afterPresent = afterFrame;
+        if (redrawn) {
+            presentCanvas(fb, canvas);
+            afterPresent = armGetSystemTick();
+        }
         if (app.quitRequested()) break;
-        if (!redrawn) svcSleepThread(2000000ull);
-        const u64 frameDur = armGetSystemTick() - frameStart;
+
+        // Fixed 60 Hz pacing: renders and composites stay smooth and the idle loop
+        // no longer burns CPU at 500 wakeups per second.
+        if (afterPresent < frameDeadline) {
+            const u64 remainTicks = frameDeadline - afterPresent;
+            const u64 remainNs = (remainTicks * 1000000000ull) / tickFreq;
+            if (remainNs > 50000ull) svcSleepThread(static_cast<s64>(remainNs));
+        }
+        frameDeadline += ticksPerFrame;
+        const u64 afterSleep = armGetSystemTick();
+        if (frameDeadline < afterSleep) frameDeadline = afterSleep + ticksPerFrame;
+
+        const u64 frameDur = afterPresent - frameStart;
         ++perfFrames;
+        if (redrawn) ++perfRedraws;
         perfSum += frameDur;
+        renderSum += afterFrame - frameStart;
+        presentSum += afterPresent - afterFrame;
         if (frameDur > perfMax) perfMax = frameDur;
         if (nowTick - perfWindowStart >= tickFreq * 2ull && perfFrames > 0) {
-            LOG_INFO("main: perf frames=%u avg_ms=%.1f max_ms=%.1f", static_cast<unsigned>(perfFrames),
-                     static_cast<double>(perfSum) / static_cast<double>(perfFrames) * 1000.0 / static_cast<double>(tickFreq),
-                     static_cast<double>(perfMax) * 1000.0 / static_cast<double>(tickFreq));
+            const double toMs = 1000.0 / static_cast<double>(tickFreq);
+            LOG_INFO("main: perf frames=%u redraws=%u work_avg_ms=%.1f max_ms=%.1f render_avg_ms=%.1f present_avg_ms=%.1f",
+                     static_cast<unsigned>(perfFrames), static_cast<unsigned>(perfRedraws),
+                     static_cast<double>(perfSum) / static_cast<double>(perfFrames) * toMs,
+                     static_cast<double>(perfMax) * toMs,
+                     static_cast<double>(renderSum) / static_cast<double>(perfFrames) * toMs,
+                     static_cast<double>(presentSum) / static_cast<double>(perfFrames) * toMs);
             perfWindowStart = nowTick;
             perfSum = 0;
             perfMax = 0;
+            renderSum = 0;
+            presentSum = 0;
             perfFrames = 0;
+            perfRedraws = 0;
         }
     }
 

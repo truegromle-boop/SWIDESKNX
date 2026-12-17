@@ -146,19 +146,34 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             tmp.softShadow(x, y + 4.0f, kCardW, kCardH, radius, 10.0f, 1.0f, pal_.shadow);
         }
 
-        // Card base.
-        RGBA top = selected ? rgba255(30, 36, 66, 248) : rgba255(23, 28, 52, 244);
-        RGBA bot = selected ? rgba255(12, 16, 32, 250) : rgba255(11, 14, 28, 248);
+        // Card base (theme-aware; Win98 uses classic gray, SOCOMA flat dark).
+        const bool win98Card = pal_.chrome == ThemeChrome::Win98;
+        RGBA top, bot;
+        if (win98Card) {
+            top = bot = rgb(192, 192, 192);
+        } else if (pal_.chrome == ThemeChrome::Socoma) {
+            top = bot = selected ? rgb(44, 44, 46) : rgb(28, 28, 30);
+        } else {
+            top = selected ? rgba255(30, 36, 66, 248) : rgba255(23, 28, 52, 244);
+            bot = selected ? rgba255(12, 16, 32, 250) : rgba255(11, 14, 28, 248);
+        }
         tmp.fillRoundRect(x, y, kCardW, kCardH, radius, rgba255(bot.r, bot.g, bot.b, 255));
         ui::roundVGrad(tmp, x, y, kCardW, kCardH, radius, top, bot);
         tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, radius - 0.5f, 1.0f,
-                            selected ? alphaOf(pal_.accent, 150) : rgba255(255, 255, 255, 36));
+                            selected ? pal_.accent : (win98Card ? rgb(128, 128, 128) : pal_.stroke));
 
         // Cover strip.
         const float cx0 = x + 6.0f, cy0 = y + 6.0f, cw = kCardW - 12.0f, ch = 74.0f, cr = 13.0f;
         if (it.type == ObjType::Widget) {
-            RGBA wt = mixc(rgb(22, 29, 60), pal_.accent, 0.26f);
-            RGBA wb = mixc(rgb(8, 11, 24), pal_.accent2, 0.22f);
+            RGBA wt, wb;
+            if (win98Card) {
+                wt = wb = rgb(0, 0, 128);
+            } else if (pal_.chrome == ThemeChrome::Socoma) {
+                wt = wb = rgb(44, 44, 46);
+            } else {
+                wt = mixc(rgb(22, 29, 60), pal_.accent, 0.26f);
+                wb = mixc(rgb(8, 11, 24), pal_.accent2, 0.22f);
+            }
             wt.a = wb.a = 255;
             tmp.fillRoundRect(cx0, cy0, cw, ch, cr, rgba255(wb.r, wb.g, wb.b, 255));
             ui::roundVGrad(tmp, cx0, cy0, cw, ch, cr, wt, wb);
@@ -235,7 +250,9 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         drawIcon(tmp, Icon::More, moreX, moreY, 14.0f, rgb(255, 255, 255, 235));
 
         // Title, subtitle, size.
-        TextStyle ts{FontWeight::SemiBold, 15.0f, unavailable ? rgba255(255, 255, 255, 175) : rgb(255, 255, 255)};
+        RGBA titleInk = win98Card ? (unavailable ? rgb(96, 96, 96) : rgb(0, 0, 0))
+                                  : (unavailable ? rgba255(255, 255, 255, 175) : rgb(255, 255, 255));
+        TextStyle ts{FontWeight::SemiBold, 15.0f, titleInk};
         text_.drawEllipsized(tmp, x + 14.0f, y + 87.0f, kCardW - 28.0f, ts, displayTitle(it));
         TextStyle ss{FontWeight::Regular, 12.0f, unavailable ? pal_.warning : pal_.textDim};
         std::string sub;
@@ -551,7 +568,14 @@ void App::renderLibrary(Canvas &c) {
         float w = 9.0f + tw + 5.0f + cw + 9.0f;
         if (active) {
             ui::roundVGrad(c, fx, chipY, w, chipH, 19.0f, pal_.accent, pal_.accent2);
-            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, rgba255(255, 255, 255, 80));
+            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
+                pal_.chrome == ThemeChrome::Socoma)
+                c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, rgba255(255, 255, 255, 80));
+        } else if (pal_.chrome == ThemeChrome::Win98) {
+            drawGlass(c, fx, chipY, w, chipH, 0.0f, false, false);
+        } else if (pal_.chrome == ThemeChrome::Socoma) {
+            c.fillRoundRect(fx, chipY, w, chipH, 19.0f, pal_.chip);
+            c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, pal_.stroke);
         } else {
             c.fillRoundRect(fx, chipY, w, chipH, 19.0f, alphaOf(pal_.text, pal_.dark ? 20 : 24));
             c.strokeRoundRect(fx + 0.5f, chipY + 0.5f, w - 1.0f, chipH - 1.0f, 18.5f, 1.0f, pal_.stroke);

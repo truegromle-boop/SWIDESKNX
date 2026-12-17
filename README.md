@@ -20,10 +20,18 @@ controls, atomic config persistence, and honest error/unavailable states.
 - UI flows, persistence, config recovery, launching logic, profiles, themes
   and failure states are covered by the host preview harness with simulated
   platform data.
-- Builds 1.2/1.3 add motion transitions, Reduced Motion, the Tools menu,
+- Builds 1.2/1.3 added motion transitions, Reduced Motion, the Tools menu,
   Quick Settings, the reworked Appearance/Workspace/System settings, touch
-  drag/swipe, and new themes/profiles. These are covered by the host harness
-  and cross-compiled; on-device smoke testing on HOS 23.5 is still recommended.
+  drag/swipe, and new themes/profiles.
+- **1.4.0** reworks performance and interaction based on a real-device log
+  (HOS 23.5.0): 60 Hz frame cap, static-buffer slide/fade transition
+  compositor, cached desktop scene, cache-first NRO discovery with a
+  time-budgeted scan, cached homebrew icons, real heap usage via `mallinfo()`,
+  full touch drag-and-drop with cross-desktop carry, redesigned top bar/dock,
+  all six widget sizes, authentic Win98/SOCOMA/macOS theming, solid
+  theme-scoped accents, gallery-screenshot wallpapers, and a five-item Tools
+  menu. Covered by the host harness and cross-compiled; on-device smoke testing
+  on HOS 23.5 is still recommended.
 
 ## Features
 
@@ -55,53 +63,81 @@ controls, atomic config persistence, and honest error/unavailable states.
   Storage, Network (connection type, IP, Wi-Fi signal) and Controllers
   (per-controller battery). Readings are shown as “Unavailable” rather than
   fabricated when a service is missing.
-- **Motion & focus.** Short, purposeful transitions explain state changes:
-  crossfades for screen, desktop, theme and overlay/menu appearance; animated
-  focus rings; card resize/move morphs; wallpaper fades; toast fades. Focus is
-  reachable with a controller across cards/widgets, the top bar (Up from the
-  top row) and the dock (Down from the bottom row / last settings row).
-  **Animations** can be switched off completely, and a separate **Reduced
-  Motion** mode shortens transitions, halves focus growth and keeps every
-  state clear without large movement. Decorative wallpaper glows/ribbons have
-  their own toggle.
-- **Themes.** Aurora, Sunset, Mint, Mono, **SOCOMA** (flat technical panels,
-  grid wallpaper, cyan accents), **Windows 98** (classic teal desktop, flat
-  beveled gray chrome, navy title accents), **macOS** (light frosted rounded
-  panels and pastel wallpaper), and **PSP XMB** (dark blue wave/cross-media
-  inspired look). Each theme has a matching procedural wallpaper; accent
-  colours and per-desktop wallpapers remain selectable.
+- **Motion & focus.** The main loop is capped at 60 Hz. Transitions render the
+  target frame once and composite two pre-rendered buffers: a horizontal slide
+  for screen/desktop switches and a short crossfade for overlays, themes and
+  wallpapers (NEON blend on Switch, scalar fallback on host). The desktop scene
+  (wallpaper + unfocused cards) is cached, so focus rings and edit guides draw
+  as light overlays. Focus is reachable with a controller across cards/widgets,
+  the top bar (Up from the top row) and the dock (Down from the bottom row /
+  last settings row). **Animations** can be switched off completely, and a
+  separate **Reduced Motion** mode shortens transitions, halves focus growth
+  and keeps every state clear without large movement. Decorative wallpaper
+  glows/ribbons have their own toggle.
+- **Themes.** Each theme restyles the whole interface, not just the wallpaper:
+  - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
+    translucent surfaces, large continuous corners, `systemBlue` accent, solid
+    Apple system accent colours, neutral labels and an abstract dark wallpaper
+    with soft colour orbs.
+  - **Windows 98** — square flat beveled gray chrome, solid navy selection
+    (`#000080`), no gradients/shadows/glows on UI chrome and solid classic
+    colour accents (Classic, Teal, Olive, Purple, Maroon, Gray). Authentic
+    Windows-style wallpapers: **Fields** (Bliss-like rolling green hills with
+    clouds and sun, the theme default), **Clouds** (classic cloudy sky) and
+    **Classic** (solid `#008080` teal desktop).
+  - **macOS** — light frosted rounded panels, Apple system accent colours and
+    pastel wallpaper.
+  - **PSP XMB** — dark blue wave/cross-media inspired look.
+  - **Aurora, Sunset, Mint, Mono** — glass themes with gradient accent colours.
+  Each theme has a matching procedural wallpaper and the accent picker adapts
+  to the theme (solid Apple system colours for SOCOMA/macOS, classic solid
+  colours for Win98, gradient accents for the glass themes).
+- **Gallery wallpapers.** Appearance → “Wallpaper from gallery” opens a picker
+  with two tabs (Built-in wallpapers / Gallery screenshots). Gallery scans
+  `sdmc:/Nintendo/Album` recursively (JPG/JPEG), newest first, decodes one
+  thumbnail per frame (cached as raw RGBA under
+  `sdmc:/switch/DeskNX/cache/wallpapers/`) and sets the chosen screenshot as
+  the active desktop wallpaper (decoded at 960 px wide and cached in memory).
+  Wallpapers are stored per desktop; a missing file falls back to Aurora at
+  startup. Works with controller (L/R switches tabs, D-pad selects, A applies)
+  and touch.
 - **Console profiles.** The top-bar profile chip shows the active console
   account (avatar when available, otherwise an initial) and opens the profile
   picker listing all accounts from `accountListAllUsers`. The chosen profile is
   saved in config and used for game launches where the system allows it:
   - In **Album applet mode** on HOS 11.0+, DeskNX sends SAMS
     `RequestToLaunchApplication` (`0x20`) with the selected account UID.
-  - In **title-override (Application) mode**, retail HOS ignores launcher
-    account overrides; DeskNX tries the debug user-launch API and otherwise
-    falls back to a normal launch under the current user. The picker shows an
-    explicit notice in this mode so the selection is not misrepresented as
-    applied.
-- **Top bar shortcuts.** Gear opens DeskNX Settings (System section), folder
-  opens the system Album (`albumLaShowAllAlbumFiles`), gamepad opens the
-  system controller/Joy-Con applet (`hidLaShowControllerSupport`), and the
-  “…” button opens the Tools menu (also on L3). The top bar is controller-
-  focusable: press Up from the top row, move with Left/Right, confirm with A,
-  leave with Down or B. If an applet is refused in the current mode, a toast
-  explains it.
-- **Tools menu (L3 or “…”).** Eight cards with icon, title, short description
-  and availability state: Library, Recent, Favorites, Power (reboot, shutdown,
-  exit; sleep is intentionally omitted because an NRO cannot hold it — use the
-  Power button), Arrange / Edit, Add Widgets, Quick Settings and Runtime
-  Diagnostics. Gallery, Settings and Controllers are deliberately not
-  duplicated here; they live in the top bar.
+  - In **title-override (Application) mode**, DeskNX calls
+    `appletRequestLaunchApplicationWithUserAndArgumentForDebug` with the
+    chosen account UID (accepted with `rc=0` on HOS 23.5 in the 1.3.0 device
+    log) and falls back to a normal launch under the current user if the
+    system refuses it. The picker reports the selection as applied where the
+    launch path supports it.
+- **Top bar shortcuts.** The left pill is the profile chip (avatar/initial +
+  name; opens the profile picker). The centre pill is the active desktop with
+  previous/next arrows. Quick buttons on the right open the system Album
+  (`albumLaShowAllAlbumFiles`), the controller/Joy-Con applet
+  (`hidLaShowControllerSupport`) and DeskNX Settings (Appearance section),
+  followed by the clock and battery/network readout. The old brand plate and
+  the top “…” Tools button are gone. The top bar is controller-focusable:
+  press Up from the top row, move with Left/Right, confirm with A, leave with
+  Down or B. If an applet is refused in the current mode, a toast explains it.
+- **Dock and Tools menu (L3 or dock “Tools”).** The bottom dock has four tabs:
+  Desktop, Library, Desktops and Tools (Settings lives only in the top bar).
+  Tools contains the five essential functions: Power (reboot, shutdown, exit;
+  sleep is intentionally omitted because an NRO cannot hold it — use the
+  Power button), Arrange / Edit, Add Widgets, Quick Settings (theme,
+  wallpaper, animations, Reduced Motion, desktop manager, full Settings) and
+  Runtime Diagnostics.
 - **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
   Motion, Desktop manager entry and a shortcut to full Settings; every change
   applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
   switches are not available to apps, so no fake toggles are shown — a note
   points to the console System Settings instead.
-- **Settings.** Organised into Appearance (theme, accent, wallpaper, language,
-  animations, Reduced Motion, wallpaper effects, 24-hour clock, small live
-  previews and per-row descriptions), Workspace (desktop manager, rename/add/
+- **Settings.** Organised into Appearance (theme, theme-scoped accent,
+  wallpaper, wallpaper-from-gallery picker, language, animations, Reduced
+  Motion, wallpaper effects, 24-hour clock, small live previews and per-row
+  descriptions), Workspace (desktop manager, rename/add/
   delete, wrap desktops, anchored context panels, bottom key hints, fixed 6×3
   grid explanation), System (console/firmware/memory/SD, SteamGridDB key,
   Diagnostics, component summary, reset all settings), Controls guide and

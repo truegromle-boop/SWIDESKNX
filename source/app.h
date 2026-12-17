@@ -22,8 +22,9 @@ struct RectF {
 
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
-                     Tools, QuickSettings, AddWidgets, Power, Diagnostics };
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers };
 enum class FocusArea { Content, TopBar, Dock };
+enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, ResetAppearance, ResetAllSettings };
 
@@ -76,6 +77,15 @@ struct ConfirmState {
     bool showCancel = true;
     int focus = 1; // 0 = confirm, 1 = cancel
     Overlay returnTo = Overlay::None;
+};
+
+struct WallpaperPickerState {
+    int tab = 0;             // 0 built-in wallpapers, 1 gallery screenshots
+    int focus[2] = {0, 0};   // focused item index per tab
+    int topRow[2] = {0, 0};  // first visible row per tab (4 columns x 2 rows)
+    std::vector<AlbumScreenshot> shots;
+    std::vector<Image> thumbs;
+    std::vector<uint8_t> thumbState; // 0 pending, 2 loaded, 3 failed
 };
 
 struct Toast {
@@ -213,15 +223,28 @@ private:
     std::unordered_map<std::string, CardMorph> cardMorphs_;
     std::unordered_map<std::string, RectF> seenCardRects_;
     int seenCardDesktop_ = -1;
-    Canvas transitionCanvas_;
-    bool transitionActive_ = false;
-    float transitionT_ = 0.0f;
-    float transitionDur_ = 0.14f;
+    Canvas transOld_;
+    Canvas transNew_;
+    bool transActive_ = false;
+    TransitionKind transKind_ = TransitionKind::Fade;
+    int transDir_ = 1;
+    float transT_ = 0.0f;
+    float transDur_ = 0.16f;
+    TransitionKind pendingTransKind_ = TransitionKind::Fade;
+    int pendingTransDir_ = 1;
+    float pendingTransDur_ = 0.0f;
+    int pendingSlideDir_ = 1;
     bool hasRenderedFrame_ = false;
     int viewScreen_ = -1;
     int viewOverlay_ = -1;
     int viewDesktop_ = -1;
     std::string viewTheme_;
+    std::string viewWallpaper_;
+    std::string viewAccent_;
+    bool viewEffects_ = true;
+    Canvas desktopSceneCache_;
+    std::string desktopSceneKey_;
+    bool desktopSceneValid_ = false;
     float fps_ = 0.0f;
     float frameMs_ = 0.0f;
     // Touch gesture state.
@@ -231,6 +254,13 @@ private:
     float touchScrollAccum_ = 0.0f;
     bool editTouchDrag_ = false;
     bool editTouchMoved_ = false;
+    bool desktopTouchPending_ = false;
+    int desktopTouchIndex_ = -1;
+    float desktopTouchStartX_ = 0.0f, desktopTouchStartY_ = 0.0f;
+    float desktopTouchHold_ = 0.0f;
+    float touchEdgeCooldown_ = 0.0f;
+    int heldOrigDesktop_ = -1;
+    Card heldSnapshot_;
     std::string wpFrom_ = "aurora";
     std::string wpTo_ = "aurora";
     float wpFade_ = 1.0f;
@@ -247,6 +277,7 @@ private:
     MenuState menu_;
     ConfirmState confirm_;
     SgdbUiState sgdb_;
+    WallpaperPickerState wpicker_;
     std::string inspectId_;
     std::string errorTitle_, errorMessage_;
     Overlay errorReturn_ = Overlay::None;
@@ -333,6 +364,12 @@ private:
     void editPickOrDrop();
     void editCancelHeld();
     void editMoveHeld(int dx, int dy);
+    void beginHeldCard(int index);
+    bool dropHeldCard();
+    void switchDesktopWhileHolding(int delta, bool wrap);
+    void updateHeldDragFromTouch(float x, float y, bool allowEdgeSwitch);
+    int desktopCardAtPoint(float x, float y) const;
+    void editCellAtPoint(float x, float y, int &col, int &row) const;
     void navigateDesktop(uint32_t pressed);
     void activateDesktop();
     void removeFocusedCard();
@@ -361,8 +398,15 @@ private:
     void navigateSettings(uint32_t pressed);
     void changeSetting(int delta);
     void activateSetting();
+    void applyThemeSelection(const std::string &themeId);
     void changeTheme(int delta);
     void changeWallpaper(int delta);
+    void setDesktopWallpaper(const std::string &id);
+    void ensureAlbumWallpapersLoaded();
+    void openWallpaperPicker();
+    void navigateWallpaperPicker(uint32_t pressed);
+    void updateWallpaperThumbs();
+    void drawWallpapersOverlay(Canvas &c);
     void changeAccent(int delta);
     void changeLanguage(int delta);
     void toggleAnimations();
@@ -378,8 +422,9 @@ private:
     float motionDuration(float base) const;
     float focusPhase() const;
     void bumpFocus();
-    void maybeStartTransition(Canvas &canvas);
-    void blendTransition(Canvas &canvas);
+    bool detectStateChanges();
+    void compositeTransition(Canvas &canvas, float t);
+    void copyCanvasBuffer(Canvas &dst, const Canvas &src);
     void updateCardMorphs(float dt);
     void trackCardGeometry();
     RectF morphRectFor(const std::string &itemId, const RectF &target) const;
@@ -494,6 +539,10 @@ private:
     void drawBatteryGlyph(Canvas &c, float x, float cy, float scale, bool known, int percent, bool charging);
 
     void renderDesktop(Canvas &c);
+    void renderDesktopVisuals(Canvas &c);
+    void renderDesktopHitsAndHints(Canvas &c, const Desktop &d);
+    std::string desktopSceneCacheKey(int di) const;
+    void drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const;
     RectF cellRect(int col, int row, int w, int h) const;
     RectF cardScreenRect(const Card &card, float grow = 0.0f) const;
     void drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r, float opacity, bool focused, bool held, bool invalid);

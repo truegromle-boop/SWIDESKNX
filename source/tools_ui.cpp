@@ -4,22 +4,8 @@
 
 namespace {
 
-constexpr int kToolCount = 8;
-constexpr int kToolCols = 4;
-
-int countFavorites(const Config &cfg) {
-    int n = 0;
-    for (const auto &kv : cfg.items)
-        if (kv.second.favorite) ++n;
-    return n;
-}
-
-int countRecent(const Config &cfg) {
-    int n = 0;
-    for (const auto &kv : cfg.items)
-        if (kv.second.lastPlayed > 0) ++n;
-    return n;
-}
+constexpr int kToolCount = 5;
+constexpr int kToolCols = 5;
 
 } // namespace
 
@@ -29,23 +15,13 @@ void App::openTools() {
     focusArea_ = FocusArea::Content;
     editMode_ = false;
     heldCard_ = -1;
-    bumpFocus();
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
     dirty_ = true;
 }
 
-std::string App::toolCardState(int index) const {
-    switch (index) {
-    case 1: {
-        const int n = countRecent(config_);
-        return n > 0 ? (std::to_string(n) + (ru() ? " зап." : " items")) : tr("Пока пусто", "No launches yet");
-    }
-    case 2: {
-        const int n = countFavorites(config_);
-        return n > 0 ? (std::to_string(n) + (ru() ? " шт." : " items")) : tr("Пока пусто", "None yet");
-    }
-    case 5: return tr("Доступно", "Available");
-    default: return tr("Доступно", "Available");
-    }
+std::string App::toolCardState(int) const {
+    return tr("Доступно", "Available");
 }
 
 void App::navigateTools(uint32_t p) {
@@ -58,14 +34,9 @@ void App::navigateTools(uint32_t p) {
         activateToolCard(toolsFocus_);
         return;
     }
-    int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
-    int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
-    if (dx || dy) {
-        int row = toolsFocus_ / kToolCols;
-        int col = toolsFocus_ % kToolCols;
-        if (dx) col = std::clamp(col + dx, 0, kToolCols - 1);
-        if (dy) row = std::clamp(row + dy, 0, kToolCount / kToolCols - 1);
-        const int nf = row * kToolCols + col;
+    const int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    if (dx) {
+        const int nf = std::clamp(toolsFocus_ + dx, 0, kToolCount - 1);
         if (nf != toolsFocus_) {
             toolsFocus_ = nf;
             bumpFocus();
@@ -76,60 +47,23 @@ void App::navigateTools(uint32_t p) {
 
 void App::activateToolCard(int index) {
     switch (index) {
-    case 0: { // Library
-        overlay_ = Overlay::None;
-        if (config_.filter == "favorites" || config_.filter == "recent") {
-            config_.filter = "all";
-            rebuildVisible();
-            ensureGridVisible();
-            saveConfig();
-        }
-        screen_ = Screen::Library;
-        libFocus_ = LibFocus::Grid;
-        dirty_ = true;
-        return;
-    }
-    case 1: { // Recent
-        overlay_ = Overlay::None;
-        config_.filter = "recent";
-        rebuildVisible();
-        ensureGridVisible();
-        libScrollRow_ = static_cast<float>(libScrollTargetRow_);
-        saveConfig();
-        screen_ = Screen::Library;
-        libFocus_ = LibFocus::Grid;
-        dirty_ = true;
-        return;
-    }
-    case 2: { // Favorites
-        overlay_ = Overlay::None;
-        config_.filter = "favorites";
-        rebuildVisible();
-        ensureGridVisible();
-        libScrollRow_ = static_cast<float>(libScrollTargetRow_);
-        saveConfig();
-        screen_ = Screen::Library;
-        libFocus_ = LibFocus::Grid;
-        dirty_ = true;
-        return;
-    }
-    case 3: // Power
+    case 0: // Power
         openPowerMenu();
         return;
-    case 4: // Arrange / Edit
+    case 1: // Arrange / Edit
         overlay_ = Overlay::None;
         screen_ = Screen::Desktop;
         focusArea_ = FocusArea::Content;
         if (!editMode_) enterEditMode();
         dirty_ = true;
         return;
-    case 5: // Add Widgets
+    case 2: // Add Widgets
         openAddWidgets();
         return;
-    case 6: // Quick Settings
+    case 3: // Quick Settings
         openQuickSettings();
         return;
-    case 7: // Runtime Diagnostics
+    case 4: // Runtime Diagnostics
         openDiagnostics();
         return;
     default:
@@ -145,7 +79,8 @@ void App::openQuickSettings() {
     overlay_ = Overlay::QuickSettings;
     quickSettingsFocus_ = 0;
     focusArea_ = FocusArea::Content;
-    bumpFocus();
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
     dirty_ = true;
 }
 
@@ -272,7 +207,8 @@ void App::openAddWidgets() {
     overlay_ = Overlay::AddWidgets;
     addWidgetsFocus_ = 0;
     focusArea_ = FocusArea::Content;
-    bumpFocus();
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
     dirty_ = true;
 }
 
@@ -312,7 +248,8 @@ void App::openPowerMenu() {
     overlay_ = Overlay::Power;
     powerFocus_ = 0;
     focusArea_ = FocusArea::Content;
-    bumpFocus();
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
     dirty_ = true;
 }
 

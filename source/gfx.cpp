@@ -225,6 +225,7 @@ void Canvas::fillHGradient(float x, float y, float w, float h, RGBA left, RGBA r
 }
 
 void Canvas::softShadow(float x, float y, float w, float h, float r, float blur, float spread, RGBA color) {
+    if (gUiStyle.noShadows) return;
     if (color.a == 0 || blur <= 0.0f) return;
     r = std::clamp(r * gUiStyle.cornerScale, 0.0f, std::min(w, h) * 0.5f);
     const float pad = blur + spread + 2.0f;
@@ -307,7 +308,7 @@ void Canvas::drawImageCover(const Image &img, float x, float y, float w, float h
     float srcH = h / scale;
     float srcX0 = (static_cast<float>(img.w) - srcW) * 0.5f;
     float srcY0 = (static_cast<float>(img.h) - srcH) * 0.5f;
-    radius = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
+    radius = std::clamp(radius * gUiStyle.cornerScale, 0.0f, std::min(w, h) * 0.5f);
 
     int bx0 = std::max(0, static_cast<int>(std::floor(x)));
     int by0 = std::max(0, static_cast<int>(std::floor(y)));

@@ -2,6 +2,7 @@
 #include "log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -54,6 +55,7 @@ bool App::init() {
     loadInitialConfig();
     platform_.setLanguage(config_.language);
     applyPalette();
+    ensureAlbumWallpapersLoaded();
     loadProfiles();
     LOG_INFO("app: config ready desktops=%zu active=%d firstRun=%d language=%s theme=%s", config_.desktops.size(),
              config_.activeDesktop, config_.firstRun ? 1 : 0, config_.language.c_str(), config_.theme.c_str());
@@ -152,10 +154,17 @@ bool App::loadInitialConfig() {
 
 void App::applyPalette() {
     pal_ = makePalette(config_.theme, config_.accent);
+    gActivePalette = &pal_;
+    const bool flat = pal_.chrome == ThemeChrome::Win98;
     gUiStyle.cornerScale = pal_.cornerScale;
+    gUiStyle.flatFills = flat;
+    gUiStyle.noShadows = flat;
+    gUiStyle.flatGlow = flat;
+    gUiStyle.chrome = static_cast<int>(pal_.chrome);
     gWallpaperEffects = config_.wallpaperEffects;
     topbarCacheValid_ = false;
     bgCacheValid_ = false;
+    desktopSceneValid_ = false;
     widgetSprites_.clear();
 }
 
@@ -279,13 +288,22 @@ std::string App::themeName(const std::string &id) const {
 }
 
 std::string App::wallpaperName(const std::string &id) const {
+    if (isAlbumWallpaperId(id)) {
+        std::string p = id.substr(6);
+        const size_t slash = p.find_last_of('/');
+        std::string name = slash == std::string::npos ? p : p.substr(slash + 1);
+        const size_t dot = name.find_last_of('.');
+        if (dot != std::string::npos) name = name.substr(0, dot);
+        if (name.empty()) return tr("Скриншот", "Screenshot");
+        return name;
+    }
     for (const auto &w : wallpaperDefs())
         if (id == w.id) return ru() ? w.nameRu : w.nameEn;
     return wallpaperName("aurora");
 }
 
 std::string App::accentName(const std::string &id) const {
-    for (const auto &a : accentDefs())
+    for (const auto &a : accentDefsForTheme(config_.theme))
         if (id == a.id) return ru() ? a.nameRu : a.nameEn;
     return ru() ? "Авто" : "Auto";
 }
@@ -559,7 +577,15 @@ void App::updateScan(float dt) {
     };
 
     bool changed = false;
-    if (!scan_.gamesDone) {
+    const auto scanBudgetStart = std::chrono::steady_clock::now();
+    auto scanBudgetLeft = [&]() {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                                 std::chrono::steady_clock::now() - scanBudgetStart)
+                                 .count();
+        return elapsed < 3000;
+    };
+    int guard = 0;
+    while (!scan_.gamesDone && scanBudgetLeft() && guard++ < 256) {
         DiscoveredGame g;
         std::string gerr;
         ScanStepStatus st = platform_.scanGamesNext(g, gerr);
@@ -579,36 +605,37 @@ void App::updateScan(float dt) {
             if (!gerr.empty()) scan_.gameErr = sanitizeUtf8(gerr, 160, true);
             changed = true;
             LOG_WARN("scan: games error: %s", scan_.gameErr.c_str());
+        } else {
+            // Working step already consumed its time slice.
+            break;
         }
     }
-    if (!scan_.hbDone) {
-        for (int i = 0; i < 12 && !scan_.hbDone; ++i) {
-            DiscoveredHomebrew h;
-            std::string herr;
-            ScanStepStatus st = platform_.scanHomebrewNext(h, herr);
-            if (st == ScanStepStatus::Item) {
-                if (mergeHomebrew(h)) {
-                    ++scan_.hbFound;
-                    changed = true;
-                }
-                ++scan_.done;
-            } else if (st == ScanStepStatus::Done) {
-                scan_.hbDone = true;
+    guard = 0;
+    while (!scan_.hbDone && scanBudgetLeft() && guard++ < 256) {
+        DiscoveredHomebrew h;
+        std::string herr;
+        ScanStepStatus st = platform_.scanHomebrewNext(h, herr);
+        if (st == ScanStepStatus::Item) {
+            if (mergeHomebrew(h)) {
+                ++scan_.hbFound;
                 changed = true;
-                LOG_INFO("scan: homebrew done ok=%d found=%d", scan_.hbOk ? 1 : 0, scan_.hbFound);
-                break;
-            } else if (st == ScanStepStatus::Error) {
-                scan_.hbDone = true;
-                scan_.hbOk = false;
-                if (!herr.empty()) scan_.hbErr = sanitizeUtf8(herr, 160, true);
-                changed = true;
-                LOG_WARN("scan: homebrew error: %s", scan_.hbErr.c_str());
-                break;
-            } else {
-                // Working: small chunk processed without an item. Yield after
-                // one chunk so input and rendering stay responsive.
-                if (i >= 1) break;
             }
+            ++scan_.done;
+        } else if (st == ScanStepStatus::Done) {
+            scan_.hbDone = true;
+            changed = true;
+            LOG_INFO("scan: homebrew done ok=%d found=%d", scan_.hbOk ? 1 : 0, scan_.hbFound);
+            break;
+        } else if (st == ScanStepStatus::Error) {
+            scan_.hbDone = true;
+            scan_.hbOk = false;
+            if (!herr.empty()) scan_.hbErr = sanitizeUtf8(herr, 160, true);
+            changed = true;
+            LOG_WARN("scan: homebrew error: %s", scan_.hbErr.c_str());
+            break;
+        } else {
+            // One directory chunk per step; budget decides whether another fits.
+            continue;
         }
     }
 
@@ -729,7 +756,13 @@ void App::updateIcons(float dt) {
         }
         add(libSelectedId_);
     }
-    for (const std::string &id : needed) {
+    const size_t nowCount = needed.size();
+    // Prefetch icons for other desktops quietly so switching desktops doesn't decode on demand.
+    for (size_t di = 0; di < config_.desktops.size(); ++di) {
+        for (const Card &card : config_.desktops[di].cards) add(card.itemId);
+    }
+    for (size_t ni = 0; ni < needed.size(); ++ni) {
+        const std::string &id = needed[ni];
         LibraryItem *li = item(id);
         if (!li || li->type == ObjType::Widget || !li->available || li->iconState != 0) continue;
         Image icon;
@@ -746,7 +779,7 @@ void App::updateIcons(float dt) {
             li->iconState = 3;
         }
         iconCooldown_ = 0;
-        dirty_ = true;
+        if (ni < nowCount) dirty_ = true;
         return;
     }
 }
@@ -933,31 +966,66 @@ void App::addNav(uint32_t held, float dt, uint32_t &pressed) {
 void App::handleInput(const RawInput &input, float dt) {
     uint32_t pressed = 0;
     addNav(input.held, dt, pressed);
+    if (touchEdgeCooldown_ > 0.0f) touchEdgeCooldown_ = std::max(0.0f, touchEdgeCooldown_ - dt);
 
-    // Touch gestures: library grid taps are deferred until release so a vertical
-    // swipe can scroll instead of activating a card. Desktop edit mode arms a
-    // drag after picking up a tile; releasing on a free cell drops it there.
+    // Touch gestures:
+    //  - desktop cards defer tap activation to release and support long-press / drag
+    //    straight into edit mode, plus edge switching while carrying a tile;
+    //  - library grid taps are deferred so vertical swipes can scroll;
+    //  - edit mode supports direct drag-and-drop from any point on a tile.
     if (input.touchDown) {
         touchTapPending_ = false;
         touchDragging_ = false;
         touchScrollAccum_ = 0.0f;
+        desktopTouchPending_ = false;
+        desktopTouchIndex_ = -1;
+        desktopTouchHold_ = 0.0f;
         editTouchDrag_ = false;
         editTouchMoved_ = false;
-        const bool libGridTouch = overlay_ == Overlay::None && screen_ == Screen::Library &&
-                                  libFocus_ != LibFocus::Toolbar && input.touchX >= 65.0f && input.touchX <= 795.0f &&
-                                  input.touchY >= 152.0f && input.touchY <= 612.0f;
-        if (libGridTouch) {
+        const bool contentTouch = input.touchY >= 90.0f && input.touchY <= 628.0f;
+        if (overlay_ == Overlay::None && screen_ == Screen::Library && libFocus_ != LibFocus::Toolbar &&
+            input.touchX >= 65.0f && input.touchX <= 795.0f && input.touchY >= 152.0f && input.touchY <= 612.0f) {
             touchTapPending_ = true;
             touchPendingX_ = input.touchX;
             touchPendingY_ = input.touchY;
+        } else if (overlay_ == Overlay::None && screen_ == Screen::Desktop && contentTouch) {
+            if (editMode_) {
+                if (heldCard_ >= 0) {
+                    editTouchDrag_ = true;
+                    editTouchMoved_ = true;
+                    updateHeldDragFromTouch(input.touchX, input.touchY, true);
+                } else {
+                    const int cardIdx = desktopCardAtPoint(input.touchX, input.touchY);
+                    if (cardIdx >= 0) {
+                        beginHeldCard(cardIdx);
+                        editTouchDrag_ = true;
+                        editTouchMoved_ = false;
+                    } else {
+                        int col = 0, row = 0;
+                        editCellAtPoint(input.touchX, input.touchY, col, row);
+                        editCursorCol_ = col;
+                        editCursorRow_ = row;
+                        deskFocusIndex_ = cardAtCell(col, row);
+                        dirty_ = true;
+                    }
+                }
+            } else {
+                const int cardIdx = desktopCardAtPoint(input.touchX, input.touchY);
+                if (cardIdx >= 0) {
+                    desktopTouchPending_ = true;
+                    desktopTouchIndex_ = cardIdx;
+                    desktopTouchStartX_ = input.touchX;
+                    desktopTouchStartY_ = input.touchY;
+                    desktopTouchHold_ = 0.0f;
+                } else {
+                    handleTap(input.touchX, input.touchY);
+                }
+            }
         } else {
             handleTap(input.touchX, input.touchY);
-            if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
-                editTouchDrag_ = true;
-                editTouchMoved_ = false;
-            }
         }
     }
+
     if (input.touchHeld && touchTapPending_) {
         if (!touchDragging_) {
             if (std::fabs(input.touchX - touchPendingX_) > 14.0f || std::fabs(input.touchY - touchPendingY_) > 14.0f) {
@@ -977,44 +1045,63 @@ void App::handleInput(const RawInput &input, float dt) {
             }
         }
     }
-    if (input.touchHeld && editTouchDrag_ && overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ &&
-        heldCard_ >= 0 && !config_.desktops.empty()) {
-        Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-        if (heldCard_ < static_cast<int>(d.cards.size())) {
-            const Card &c = d.cards[static_cast<size_t>(heldCard_)];
-            int col = static_cast<int>(std::floor((input.touchX - 65.0f) / 194.0f));
-            int row = static_cast<int>(std::floor((input.touchY - 96.0f) / 178.0f));
-            col = std::clamp(col, 0, kGridCols - c.w);
-            row = std::clamp(row, 0, kGridRows - c.h);
-            if (col != editCursorCol_ || row != editCursorRow_) {
-                editCursorCol_ = col;
-                editCursorRow_ = row;
-                editTouchMoved_ = true;
-                dirty_ = true;
+
+    // Long-press or drag movement on a desktop tile starts edit mode and picks it up.
+    if (input.touchHeld && desktopTouchPending_) {
+        desktopTouchHold_ += dt;
+        const float dx = input.touchX - desktopTouchStartX_;
+        const float dy = input.touchY - desktopTouchStartY_;
+        if (desktopTouchHold_ >= 0.32f || std::fabs(dx) > 18.0f || std::fabs(dy) > 18.0f) {
+            const int idx = desktopTouchIndex_;
+            desktopTouchPending_ = false;
+            desktopTouchIndex_ = -1;
+            if (overlay_ == Overlay::None && screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
+                const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
+                    editMode_ = true;
+                    heldCard_ = -1;
+                    heldOrigDesktop_ = -1;
+                    beginHeldCard(idx);
+                    editTouchDrag_ = true;
+                    editTouchMoved_ = false;
+                    updateHeldDragFromTouch(input.touchX, input.touchY, true);
+                    dirty_ = true;
+                }
             }
         }
     }
+
+    if (input.touchHeld && editTouchDrag_ && overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ &&
+        heldCard_ >= 0) {
+        updateHeldDragFromTouch(input.touchX, input.touchY, true);
+    }
+
     if (input.touchUp) {
         if (touchTapPending_) {
             if (!touchDragging_) handleTap(touchPendingX_, touchPendingY_);
             touchTapPending_ = false;
             touchDragging_ = false;
         }
+        if (desktopTouchPending_) {
+            desktopTouchPending_ = false;
+            desktopTouchIndex_ = -1;
+            handleTap(desktopTouchStartX_, desktopTouchStartY_);
+        }
         if (editTouchDrag_) {
-            if (editTouchMoved_ && heldCard_ >= 0 && overlay_ == Overlay::None && screen_ == Screen::Desktop &&
-                editMode_ && !config_.desktops.empty()) {
-                Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-                if (heldCard_ < static_cast<int>(d.cards.size())) {
-                    const Card &c = d.cards[static_cast<size_t>(heldCard_)];
-                    if (editCursorCol_ != heldOrigCol_ || editCursorRow_ != heldOrigRow_) {
-                        if (cardFits(d, editCursorCol_, editCursorRow_, c.w, c.h, heldCard_)) {
-                            editPickOrDrop();
-                        } else {
-                            showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
-                            dirty_ = true;
-                        }
+            if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
+                const bool moved = editTouchMoved_ && (config_.activeDesktop != heldOrigDesktop_ ||
+                                                       editCursorCol_ != heldOrigCol_ || editCursorRow_ != heldOrigRow_);
+                if (moved) {
+                    if (!dropHeldCard()) {
+                        showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
+                        editCancelHeld();
                     }
+                } else {
+                    editCancelHeld();
                 }
+            } else {
+                heldCard_ = -1;
+                heldOrigDesktop_ = -1;
             }
             editTouchDrag_ = false;
             editTouchMoved_ = false;
@@ -1093,6 +1180,9 @@ void App::navigate(uint32_t p) {
             dirty_ = true;
         }
         return;
+    case Overlay::Wallpapers:
+        navigateWallpaperPicker(p);
+        return;
     case Overlay::None:
         break;
     }
@@ -1124,7 +1214,7 @@ void App::handleAction(const std::string &action) {
         if (screen_ != Screen::Settings) settingsReturn_ = screen_;
         overlay_ = Overlay::None;
         screen_ = Screen::Settings;
-        settingsSection_ = 2;
+        settingsSection_ = 0;
         settingsRow_ = 0;
         settingsTopRow_ = 0;
         settingsScroll_ = 0.0f;
@@ -1247,6 +1337,40 @@ void App::handleAction(const std::string &action) {
         }
         return;
     }
+    if (startsWith(action, "wp:")) {
+        if (action == "wp:outside" || action == "wp:close") {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        } else if (action == "wp:panel") {
+            return;
+        } else if (startsWith(action, "wp:tab:")) {
+            int t = 0;
+            if (parseIntStrict(action.substr(7), t) && (t == 0 || t == 1)) {
+                wpicker_.tab = t;
+                bumpFocus();
+                dirty_ = true;
+            }
+        } else if (startsWith(action, "wp:tile:")) {
+            int idx = 0;
+            if (parseIntStrict(action.substr(8), idx)) {
+                std::string chosen;
+                if (wpicker_.tab == 0) {
+                    if (idx >= 0 && idx < static_cast<int>(wallpaperDefs().size()))
+                        chosen = wallpaperDefs()[static_cast<size_t>(idx)].id;
+                } else if (idx >= 0 && idx < static_cast<int>(wpicker_.shots.size())) {
+                    chosen = "album:" + wpicker_.shots[static_cast<size_t>(idx)].path;
+                }
+                if (!chosen.empty()) {
+                    setDesktopWallpaper(chosen);
+                    const std::string name = wallpaperName(chosen);
+                    overlay_ = Overlay::None;
+                    dirty_ = true;
+                    showToast((ru() ? "Обои: " : "Wallpaper: ") + name, 0);
+                }
+            }
+        }
+        return;
+    }
     if (action == "sgdb:close" || action == "sgdb:back") {
         if (!sgdb_.busy) {
             overlay_ = Overlay::None;
@@ -1335,6 +1459,10 @@ void App::handleAction(const std::string &action) {
     if (action == "dock:desktops") {
         openDesktopScreen();
         openDesktopManager();
+        return;
+    }
+    if (action == "dock:tools") {
+        openTools();
         return;
     }
     if (action == "dock:settings") {
@@ -1497,10 +1625,7 @@ void App::handleAction(const std::string &action) {
         }
         if (stripInt(action, "set:theme:", v)) {
             if (v >= 0 && v < static_cast<int>(themeDefs().size())) {
-                config_.theme = themeDefs()[static_cast<size_t>(v)].id;
-                applyPalette();
-                saveConfig();
-                dirty_ = true;
+                applyThemeSelection(themeDefs()[static_cast<size_t>(v)].id);
             }
             return;
         }
@@ -1515,8 +1640,9 @@ void App::handleAction(const std::string &action) {
             return;
         }
         if (stripInt(action, "set:accent:", v)) {
-            if (v >= 0 && v < static_cast<int>(accentDefs().size())) {
-                config_.accent = accentDefs()[static_cast<size_t>(v)].id;
+            const auto &accents = accentDefsForTheme(config_.theme);
+            if (v >= 0 && v < static_cast<int>(accents.size())) {
+                config_.accent = accents[static_cast<size_t>(v)].id;
                 applyPalette();
                 saveConfig();
                 dirty_ = true;
@@ -1732,33 +1858,20 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     updateScan(dt);
-    updateIcons(dt);
+    if (!transActive_) updateIcons(dt);
     pollSteamGrid();
+    if (overlay_ == Overlay::Wallpapers && wpicker_.tab == 1) updateWallpaperThumbs();
 
     if (toast_.active) {
         toast_.age += dt;
         if (toast_.age >= toast_.ttl) {
             toast_.active = false;
             dirty_ = true;
-        } else if (toast_.age < 0.18f || toast_.age > toast_.ttl - 0.25f) {
-            dirty_ = true;
         }
     }
+    wpFade_ = 1.0f;
+    wpFrom_ = wpTo_;
 
-    if (wpFade_ < 1.0f) {
-        const float dur = motionDuration(0.34f);
-        if (dur <= 0.001f) {
-            wpFade_ = 1.0f;
-            wpFrom_ = wpTo_;
-        } else {
-            wpFade_ += dt / dur;
-            if (wpFade_ >= 1.0f) {
-                wpFade_ = 1.0f;
-                wpFrom_ = wpTo_;
-            }
-        }
-        dirty_ = true;
-    }
     if (focusAnimActive_) {
         float dur = motionDuration(0.13f);
         if (dur <= 0.001f) {
@@ -1771,7 +1884,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
                 focusAnimActive_ = false;
             }
         }
-        dirty_ = true;
+        if (!transActive_) dirty_ = true;
     }
     if (libScrollRow_ != static_cast<float>(libScrollTargetRow_)) {
         float speed = config_.animations ? (config_.reduceMotion ? 24.0f : 12.0f) : 1000.0f;
@@ -1799,18 +1912,13 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     trackCardGeometry();
-    maybeStartTransition(canvas);
-    if (transitionActive_) {
-        transitionT_ += dt / std::max(0.001f, transitionDur_);
-        if (transitionT_ >= 1.0f) {
-            transitionT_ = 1.0f;
-            transitionActive_ = false;
-        }
-        dirty_ = true;
-    }
+    const bool stateChanged = detectStateChanges();
+    const bool startAnim = stateChanged && hasRenderedFrame_ && config_.animations && pendingTransDur_ > 0.004f;
+    if (startAnim) copyCanvasBuffer(transOld_, canvas);
 
-    bool redrawn = false;
-    if (dirty_) {
+    const bool needsRender = dirty_ || stateChanged;
+    bool redrawn = needsRender;
+    if (needsRender) {
         if (!firstRenderLogged) {
             firstRenderLogged = true;
             LOG_INFO("app: first render begin screen=%d overlay=%d", static_cast<int>(screen_),
@@ -1819,12 +1927,34 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         hits_.clear();
         render(canvas);
         hasRenderedFrame_ = true;
+        if (startAnim) {
+            copyCanvasBuffer(transNew_, canvas);
+            transKind_ = pendingTransKind_;
+            transDir_ = pendingTransDir_;
+            transDur_ = pendingTransDur_;
+            transT_ = 0.0f;
+            transActive_ = true;
+        } else if (transActive_ && !stateChanged) {
+            copyCanvasBuffer(transNew_, canvas);
+        } else if (stateChanged) {
+            transActive_ = false;
+        }
         dirty_ = false;
-        redrawn = true;
         if (!firstRenderDone) {
             firstRenderDone = true;
             LOG_INFO("app: first render done");
         }
+    }
+    if (transActive_) {
+        transT_ += dt / std::max(0.001f, transDur_);
+        if (transT_ >= 1.0f) {
+            transT_ = 1.0f;
+            transActive_ = false;
+            copyCanvasBuffer(canvas, transNew_);
+        } else {
+            compositeTransition(canvas, transT_);
+        }
+        redrawn = true;
     }
 
     if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();

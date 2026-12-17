@@ -4,28 +4,26 @@
 
 std::vector<std::string> App::topBarFocusItems() const {
     std::vector<std::string> items;
-    items.push_back("top:settings");
-    items.push_back("top:gallery");
-    items.push_back("top:pads");
-    items.push_back("top:tools");
+    items.push_back("top:profile");
     if (screen_ == Screen::Desktop) {
         items.push_back("top:prevdesk");
         items.push_back("top:deskpill");
         items.push_back("top:nextdesk");
     }
-    items.push_back("top:profile");
+    items.push_back("top:gallery");
+    items.push_back("top:pads");
+    items.push_back("top:settings");
     return items;
 }
 
 RectF App::topBarItemRect(const std::string &action) const {
-    if (action == "top:settings") return RectF{184.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:gallery") return RectF{232.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:pads") return RectF{280.0f, 16.0f, 44.0f, 44.0f};
-    if (action == "top:tools") return RectF{328.0f, 16.0f, 44.0f, 44.0f};
+    if (action == "top:profile") return RectF{24.0f, 14.0f, 214.0f, 48.0f};
+    if (action == "top:gallery") return RectF{800.0f, 16.0f, 44.0f, 44.0f};
+    if (action == "top:pads") return RectF{852.0f, 16.0f, 44.0f, 44.0f};
+    if (action == "top:settings") return RectF{904.0f, 16.0f, 44.0f, 44.0f};
     if (action == "top:prevdesk") return RectF{504.0f, 18.0f, 40.0f, 40.0f};
     if (action == "top:deskpill") return RectF{500.0f, 13.0f, 280.0f, 50.0f};
     if (action == "top:nextdesk") return RectF{736.0f, 18.0f, 40.0f, 40.0f};
-    if (action == "top:profile") return RectF{792.0f, 14.0f, 166.0f, 48.0f};
     return RectF{};
 }
 
@@ -83,7 +81,7 @@ void App::navigateTopBar(uint32_t p) {
 }
 
 void App::navigateDock(uint32_t p) {
-    static const char *actions[4] = {"dock:desktop", "dock:library", "dock:desktops", "dock:settings"};
+    static const char *actions[4] = {"dock:desktop", "dock:library", "dock:desktops", "dock:tools"};
     if (p & (Btn::Back | Btn::Up)) {
         focusArea_ = FocusArea::Content;
         dirty_ = true;

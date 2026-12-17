@@ -126,6 +126,10 @@ public:
 // Global UI shape style applied by the drawing primitives (corner rounding).
 struct UiStyle {
     float cornerScale = 1.0f;
+    bool flatFills = false;   // Win98/SOCOMA: solid fills instead of gradients
+    bool noShadows = false;   // Win98/SOCOMA: no blurred drop shadows
+    bool flatGlow = false;    // Win98/SOCOMA: no radial glows
+    int chrome = 0;           // mirrors ThemeChrome
 };
 extern UiStyle gUiStyle;
 

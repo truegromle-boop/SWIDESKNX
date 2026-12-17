@@ -9,6 +9,7 @@
 #include "platform.h"
 #include "log.h"
 #include "model.h"
+#include "album_util.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbClient.hpp"
 
@@ -19,6 +20,7 @@
 #include <switch/applets/hid_la.h>
 #include <switch/applets/libapplet.h>
 #include <curl/curl.h>
+#include <malloc.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -47,7 +49,11 @@ constexpr const char *kGamesCachePath = "sdmc:/switch/DeskNX/cache/games.tsv";
 constexpr const char *kGamesCacheTmp = "sdmc:/switch/DeskNX/cache/games.tmp";
 constexpr const char *kNroCachePath = "sdmc:/switch/DeskNX/cache/nro-metadata.tsv";
 constexpr const char *kNroCacheTmp = "sdmc:/switch/DeskNX/cache/nro-metadata.tmp";
+constexpr const char *kNroFilesCachePath = "sdmc:/switch/DeskNX/cache/nro-files.tsv";
+constexpr const char *kNroFilesCacheTmp = "sdmc:/switch/DeskNX/cache/nro-files.tmp";
 constexpr const char *kCoversDir = "sdmc:/switch/DeskNX/covers";
+constexpr const char *kCacheWallpapersDir = "sdmc:/switch/DeskNX/cache/wallpapers";
+constexpr const char *kAlbumRoot = "sdmc:/Nintendo/Album";
 constexpr const char *kCoverPreviewPath = "sdmc:/switch/DeskNX/covers/_preview.img";
 constexpr const char *kCoverPreviewTmp = "sdmc:/switch/DeskNX/covers/_preview.tmp";
 constexpr size_t kMaxImageFileBytes = 16u * 1024u * 1024u;
@@ -87,6 +93,7 @@ void ensureCacheDirs() {
     if (!pathIsDirectory(kCacheDir)) mkdir(kCacheDir, 0777);
     if (!pathIsDirectory(kCacheIconsDir)) mkdir(kCacheIconsDir, 0777);
     if (!pathIsDirectory(kCoversDir)) mkdir(kCoversDir, 0777);
+    if (!pathIsDirectory(kCacheWallpapersDir)) mkdir(kCacheWallpapersDir, 0777);
 }
 
 std::string tsvClean(const std::string &s) {
@@ -119,11 +126,11 @@ std::string customCoverPathForItem(const std::string &itemId) {
     return std::string(kCoversDir) + "/" + hexTitleId(id) + ".img";
 }
 
-bool saveCachedIcon(const std::string &hexId, const unsigned char *data, size_t len) {
+bool saveCachedJpegPath(const std::string &filePath, const unsigned char *data, size_t len) {
     if (!data || len < 4 || len > kMaxIconBytes) return false;
     if (data[0] != 0xFF || data[1] != 0xD8) return false; // not a JPEG
     ensureCacheDirs();
-    FILE *f = std::fopen(iconCachePath(hexId).c_str(), "wb");
+    FILE *f = std::fopen(filePath.c_str(), "wb");
     if (!f) return false;
     bool ok = std::fwrite(data, 1, len, f) == len;
     if (ok) ok = std::fflush(f) == 0;
@@ -131,10 +138,27 @@ bool saveCachedIcon(const std::string &hexId, const unsigned char *data, size_t 
     return ok;
 }
 
-bool readCachedIcon(const std::string &hexId, Image &out) {
+bool readCachedJpegPath(const std::string &filePath, Image &out) {
     std::string bytes;
-    if (!readWholeFile(iconCachePath(hexId), bytes) || bytes.empty() || bytes.size() > kMaxIconBytes) return false;
+    if (!readWholeFile(filePath, bytes) || bytes.empty() || bytes.size() > kMaxIconBytes) return false;
     return decodeJpegImage(reinterpret_cast<const unsigned char *>(bytes.data()), static_cast<int>(bytes.size()), out);
+}
+
+bool saveCachedIcon(const std::string &hexId, const unsigned char *data, size_t len) {
+    return saveCachedJpegPath(iconCachePath(hexId), data, len);
+}
+
+bool readCachedIcon(const std::string &hexId, Image &out) {
+    return readCachedJpegPath(iconCachePath(hexId), out);
+}
+
+std::string homebrewIconCachePath(const std::string &path, u64 size, u64 mtime) {
+    u64 h = 1469598103934665603ull;
+    for (unsigned char ch : path) { h ^= ch; h *= 1099511628211ull; }
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "/hb_%016llx_%llx_%llx.jpg", static_cast<unsigned long long>(h),
+                  static_cast<unsigned long long>(size), static_cast<unsigned long long>(mtime));
+    return std::string(kCacheIconsDir) + buf;
 }
 
 u64 ticksToMs(u64 ticks) {
@@ -384,6 +408,69 @@ void readNroMeta(const std::string &path, u64 fileSize, const std::string &lang,
         out.iconSize = asset.icon.size;
     }
     std::fclose(f);
+}
+
+uint32_t fnv1a32(const std::string &s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+std::string albumThumbCachePath(const std::string &path, long long mtime, int maxW) {
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "/%08x_%llx_%d.rgba", fnv1a32(path), mtime, maxW);
+    return std::string(kCacheWallpapersDir) + buf;
+}
+
+bool loadCachedRawImage(const std::string &file, int expectW, Image &out) {
+    FILE *f = std::fopen(file.c_str(), "rb");
+    if (!f) return false;
+    char magic[4] = {};
+    uint32_t w = 0, h = 0;
+    bool ok = std::fread(magic, 1, 4, f) == 4 && std::fread(&w, sizeof(w), 1, f) == 1 &&
+              std::fread(&h, sizeof(h), 1, f) == 1 && std::memcmp(magic, "DNW1", 4) == 0 && w > 0 && h > 0 &&
+              w <= static_cast<uint32_t>(expectW) + 1 && w <= 2048 && h <= 2048;
+    if (!ok) {
+        std::fclose(f);
+        return false;
+    }
+    out.reset(static_cast<int>(w), static_cast<int>(h));
+    if (!out.valid()) {
+        std::fclose(f);
+        return false;
+    }
+    const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+    ok = std::fread(out.px.data(), 1, bytes, f) == bytes;
+    std::fclose(f);
+    if (!ok) out = Image{};
+    return ok;
+}
+
+bool saveCachedRawImage(const std::string &file, const Image &img) {
+    if (!img.valid()) return false;
+    ensureCacheDirs();
+    const std::string tmp = file + ".tmp";
+    FILE *f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return false;
+    const uint32_t w = static_cast<uint32_t>(img.w), h = static_cast<uint32_t>(img.h);
+    bool ok = std::fwrite("DNW1", 1, 4, f) == 4 && std::fwrite(&w, sizeof(w), 1, f) == 1 &&
+              std::fwrite(&h, sizeof(h), 1, f) == 1;
+    const size_t bytes = static_cast<size_t>(img.w) * static_cast<size_t>(img.h) * 4u;
+    if (ok) ok = std::fwrite(img.px.data(), 1, bytes, f) == bytes;
+    std::fclose(f);
+    if (!ok) {
+        remove(tmp.c_str());
+        return false;
+    }
+    remove(file.c_str());
+    if (rename(tmp.c_str(), file.c_str()) != 0) {
+        remove(tmp.c_str());
+        return false;
+    }
+    return true;
 }
 
 alignas(16) u8 gSgdbThreadStack[0x30000];
@@ -644,11 +731,13 @@ public:
             }
         }
 
-        // Process memory (honest: only if the kernel reports both values).
+        // Process memory: the kernel's UsedMemorySize reports the whole reserved applet
+        // pool (always ~3.1 GB). Use the allocator's real in-use bytes instead.
         {
-            u64 total = 0, used = 0;
-            if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) &&
-                R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) && total > 0) {
+            u64 total = 0;
+            if (R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) && total > 0) {
+                const struct mallinfo mi = mallinfo();
+                u64 used = static_cast<u64>(mi.uordblks) + static_cast<u64>(mi.hblkhd);
                 si.memoryKnown = true;
                 si.memTotal = total;
                 si.memUsed = std::min(used, total);
@@ -1018,6 +1107,32 @@ public:
         nroReport_ = {};
         nroTicksStart_ = armGetSystemTick();
         LOG_INFO("scanHomebrew: begin force=%d", forceRefresh ? 1 : 0);
+        loadNroCache();
+        if (!nroScanForce_) {
+            bool haveList = loadNroFileList(nroPendingFiles_);
+            if (!haveList && !nroCache_.empty()) {
+                // Upgrade path from older builds that cached metadata but not the file list.
+                nroPendingFiles_.clear();
+                for (const auto &kv : nroCache_) {
+                    nroPendingFiles_.push_back(NroFileEntry{kv.first, kv.second.size, kv.second.mtime});
+                }
+                writeNroFileList(nroPendingFiles_);
+                haveList = true;
+                LOG_INFO("scanHomebrew: bootstrapped file list from metadata entries=%zu", nroPendingFiles_.size());
+            }
+            if (haveList) {
+                std::sort(nroPendingFiles_.begin(), nroPendingFiles_.end(),
+                          [](const NroFileEntry &a, const NroFileEntry &b) { return a.path < b.path; });
+                nroPhaseFiles_ = true;
+                nroReport_ = {};
+                nroReport_.rootOpened = true;
+                nroReport_.complete = true;
+                nroReport_.filesFound = nroPendingFiles_.size();
+                nroTicksStart_ = armGetSystemTick();
+                LOG_INFO("scanHomebrew: cache files=%zu", nroPendingFiles_.size());
+                return true;
+            }
+        }
         DIR *root = opendir("sdmc:/switch");
         if (!root) {
             error = tr("Не удалось открыть папку sdmc:/switch на SD-карте",
@@ -1044,6 +1159,7 @@ public:
                         nroPhaseFiles_ = true;
                         std::sort(nroPendingFiles_.begin(), nroPendingFiles_.end(),
                                   [](const NroFileEntry &a, const NroFileEntry &b) { return a.path < b.path; });
+                        if (nroReport_.complete) writeNroFileList(nroPendingFiles_);
                         LOG_INFO("scanHomebrew: dirs done dirs=%zu entries=%zu nros=%zu truncated=%d ms=%llu",
                                  nroReport_.directoriesVisited, nroReport_.entriesVisited,
                                  nroPendingFiles_.size(), nroReport_.complete ? 0 : 1,
@@ -1225,6 +1341,8 @@ public:
         if (!isValidHomebrewPath(path)) return false;
         struct stat st {};
         if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+        const std::string cachePath = homebrewIconCachePath(path, static_cast<u64>(st.st_size), static_cast<u64>(st.st_mtime));
+        if (readCachedJpegPath(cachePath, out)) return true;
         NroMeta meta;
         readNroMeta(path, static_cast<u64>(st.st_size), language_, meta);
         if (!meta.hasIcon || meta.iconSize == 0 || meta.iconSize > kMaxIconBytes) return false;
@@ -1235,6 +1353,7 @@ public:
                   std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size();
         std::fclose(f);
         if (!ok) return false;
+        saveCachedJpegPath(cachePath, bytes.data(), bytes.size());
         const bool decoded = decodeJpegImage(bytes.data(), static_cast<int>(bytes.size()), out);
         if (!decoded) LOG_DEBUG("platform: homebrew icon decode failed for %s", path.c_str());
         return decoded;
@@ -1410,10 +1529,12 @@ public:
     }
 
     bool profileSelectionApplies() const override {
-        // SAMS RequestToLaunchApplication (0x20) with an explicit account uid is only
-        // deliverable from a LibraryApplet. In Application (title override) mode the
-        // retail system launches the title under the user chosen by the system.
-        return appletGetAppletType() == AppletType_LibraryApplet && hosversionAtLeast(11, 0, 0);
+        // Library-applet mode asks qlaunch via SAMS 0x20 with an explicit account uid.
+        // In Application (title override) mode launchGameAs uses the user-targeted
+        // debug launch API, which was accepted (rc=0) on HOS 23.5, with a fallback.
+        if (!hosversionAtLeast(11, 0, 0)) return false;
+        const AppletType at = appletGetAppletType();
+        return at == AppletType_LibraryApplet || at == AppletType_Application || at == AppletType_SystemApplication;
     }
 
     bool openGallery() override {
@@ -1570,6 +1691,84 @@ public:
         return decodeJpegImage(bytes.data(), static_cast<int>(bytes.size()), out);
     }
 
+    std::vector<AlbumScreenshot> listAlbumScreenshots() override {
+        struct Entry {
+            AlbumScreenshot shot;
+            long long mtime = 0;
+        };
+        std::vector<Entry> found;
+        auto scanDir = [&](auto &self, const std::string &dir, int depth) -> void {
+            DIR *d = opendir(dir.c_str());
+            if (!d) return;
+            while (struct dirent *ent = readdir(d)) {
+                const std::string name = ent->d_name;
+                if (name.empty() || name[0] == '.') continue;
+                const std::string full = dir + "/" + name;
+                struct stat st {};
+                if (stat(full.c_str(), &st) != 0) continue;
+                if (S_ISDIR(st.st_mode)) {
+                    if (depth < 3) self(self, full, depth + 1);
+                } else if (S_ISREG(st.st_mode) && hasImageExtNoCase(name)) {
+                    if (found.size() < 300) {
+                        found.push_back(Entry{AlbumScreenshot{full, baseNameNoExt(name)},
+                                              static_cast<long long>(st.st_mtime)});
+                    }
+                }
+            }
+            closedir(d);
+        };
+        scanDir(scanDir, kAlbumRoot, 0);
+        std::sort(found.begin(), found.end(), [](const Entry &a, const Entry &b) {
+            if (a.mtime != b.mtime) return a.mtime > b.mtime;
+            return a.shot.path > b.shot.path;
+        });
+        std::vector<AlbumScreenshot> out;
+        out.reserve(found.size());
+        for (Entry &e : found) out.push_back(std::move(e.shot));
+        LOG_INFO("platform: album screenshots=%zu", out.size());
+        return out;
+    }
+
+    bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) override {
+        const int mw = std::clamp(maxWidth, 16, 960);
+        struct stat st {};
+        const bool haveStat = stat(path.c_str(), &st) == 0;
+        if (mw <= 320 && haveStat) {
+            const std::string cache = albumThumbCachePath(path, static_cast<long long>(st.st_mtime), mw);
+            if (loadCachedRawImage(cache, mw, out)) return true;
+        }
+        FILE *f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        if (std::fseek(f, 0, SEEK_END) != 0) {
+            std::fclose(f);
+            return false;
+        }
+        const long sz = std::ftell(f);
+        if (sz <= 0 || static_cast<size_t>(sz) > kMaxImageFileBytes) {
+            std::fclose(f);
+            return false;
+        }
+        std::fseek(f, 0, SEEK_SET);
+        std::vector<unsigned char> bytes(static_cast<size_t>(sz));
+        const size_t got = std::fread(bytes.data(), 1, bytes.size(), f);
+        std::fclose(f);
+        if (got != bytes.size()) return false;
+        int w = 0, h = 0, ch = 0;
+        unsigned char *px = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &ch, 4);
+        if (!px) return false;
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+            stbi_image_free(px);
+            return false;
+        }
+        const bool ok = resizeRgbaToWidth(px, w, h, mw, out);
+        stbi_image_free(px);
+        if (ok && mw <= 320 && haveStat) {
+            const std::string cache = albumThumbCachePath(path, static_cast<long long>(st.st_mtime), mw);
+            saveCachedRawImage(cache, out);
+        }
+        return ok;
+    }
+
     void sgdbClearCover(const std::string &itemId) override {
         const std::string path = customCoverPathForItem(itemId);
         if (!path.empty()) remove(path.c_str());
@@ -1717,6 +1916,52 @@ private:
         if (!writeFileSynced(kNroCacheTmp, out)) return false;
         remove(kNroCachePath);
         return rename(kNroCacheTmp, kNroCachePath) == 0;
+    }
+
+    bool loadNroFileList(std::vector<NroFileEntry> &out) {
+        std::string data;
+        if (!readWholeFile(kNroFilesCachePath, data)) return false;
+        out.clear();
+        size_t pos = 0;
+        bool headerOk = false;
+        while (pos < data.size() && out.size() < desknx::nro_scan::MaxFiles) {
+            size_t nl = data.find('\n', pos);
+            if (nl == std::string::npos) nl = data.size();
+            std::string line = data.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            pos = nl + 1;
+            if (!headerOk) {
+                headerOk = (line == "v1");
+                if (!headerOk) return false;
+                continue;
+            }
+            if (line.empty()) continue;
+            auto f = splitTabs(line);
+            if (f.size() < 3 || f[0].rfind("sdmc:/switch/", 0) != 0) continue;
+            NroFileEntry e;
+            e.path = f[0];
+            e.size = std::strtoull(f[1].c_str(), nullptr, 10);
+            e.mtime = std::strtoull(f[2].c_str(), nullptr, 10);
+            out.push_back(std::move(e));
+        }
+        return headerOk;
+    }
+
+    bool writeNroFileList(const std::vector<NroFileEntry> &files) {
+        ensureCacheDirs();
+        std::string out = "v1\n";
+        out.reserve(files.size() * 96 + 16);
+        for (const NroFileEntry &f : files) {
+            out += f.path;
+            out += '\t';
+            out += std::to_string(f.size);
+            out += '\t';
+            out += std::to_string(f.mtime);
+            out += '\n';
+        }
+        if (!writeFileSynced(kNroFilesCacheTmp, out)) return false;
+        remove(kNroFilesCachePath);
+        return rename(kNroFilesCacheTmp, kNroFilesCachePath) == 0;
     }
 
     void closeNroDir() {

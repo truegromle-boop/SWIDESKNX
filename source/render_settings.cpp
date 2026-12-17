@@ -252,8 +252,16 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
                     ui::roundVGrad(c, swX - 12.0f, cy - 12.0f, 24.0f, 24.0f, 12.0f, pal_.accent, pal_.accent2);
                     c.strokeRoundRect(swX - 11.5f, cy - 11.5f, 23.0f, 23.0f, 11.5f, 1.0f, rgba255(255, 255, 255, 90));
                 } else if (i == 1) {
-                    c.fillCircle(swX, cy, 12.0f, en ? pal_.accent : pal_.textFaint);
-                    c.strokeCircle(swX, cy, 12.0f, 1.0f, rgba255(255, 255, 255, 110));
+                    if (pal_.chrome == ThemeChrome::Win98) {
+                        // Classic solid colour square (no round "gradient" chip in Win98).
+                        c.fillRoundRect(swX - 11.0f, cy - 11.0f, 22.0f, 22.0f, 4.0f,
+                                        en ? pal_.accent : pal_.textFaint);
+                        c.strokeRoundRect(swX - 11.0f, cy - 11.0f, 22.0f, 22.0f, 4.0f, 1.0f,
+                                          rgba255(255, 255, 255, 160));
+                    } else {
+                        c.fillCircle(swX, cy, 12.0f, en ? pal_.accent : pal_.textFaint);
+                        c.strokeCircle(swX, cy, 12.0f, 1.0f, rgba255(255, 255, 255, 110));
+                    }
                 } else {
                     drawWallpaperPreview(c, deskWp, swX - 20.0f, cy - 12.0f, 40.0f, 24.0f, 7.0f, en ? 1.0f : 0.5f);
                     c.strokeRoundRect(swX - 19.5f, cy - 11.5f, 39.0f, 23.0f, 7.0f, 1.0f, rgba255(255, 255, 255, 90));

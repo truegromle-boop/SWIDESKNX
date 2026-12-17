@@ -1,6 +1,8 @@
 #include "host_platform.h"
 
 #include "../source/gfx.h"
+#include "../source/album_util.h"
+#include "../vendor/stb_image.h"
 
 #include <algorithm>
 #include <cmath>
@@ -350,6 +352,44 @@ bool HostPlatform::requestReboot() {
 bool HostPlatform::requestShutdown() {
     launchLog.push_back("requestShutdown");
     return true;
+}
+
+std::vector<AlbumScreenshot> HostPlatform::listAlbumScreenshots() {
+    std::vector<AlbumScreenshot> out;
+    const std::string root = cfgDir_ + "/album";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec)) return out;
+    for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code fec;
+        if (!it->is_regular_file(fec)) continue;
+        const std::string name = it->path().filename().string();
+        if (!hasImageExtNoCase(name)) continue;
+        AlbumScreenshot shot;
+        shot.path = it->path().generic_string();
+        shot.name = baseNameNoExt(name);
+        out.push_back(std::move(shot));
+    }
+    std::sort(out.begin(), out.end(),
+              [](const AlbumScreenshot &a, const AlbumScreenshot &b) { return a.path > b.path; });
+    if (out.size() > 200) out.resize(200);
+    return out;
+}
+
+bool HostPlatform::loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) {
+    std::string bytes;
+    if (!readFile(path, bytes) || bytes.empty()) return false;
+    int w = 0, h = 0, ch = 0;
+    unsigned char *px = stbi_load_from_memory(reinterpret_cast<const unsigned char *>(bytes.data()),
+                                             static_cast<int>(bytes.size()), &w, &h, &ch, 4);
+    if (!px) return false;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        stbi_image_free(px);
+        return false;
+    }
+    const bool ok = resizeRgbaToWidth(px, w, h, maxWidth, out);
+    stbi_image_free(px);
+    return ok;
 }
 
 LaunchOutcome HostPlatform::launchHomebrew(const std::string &path) {

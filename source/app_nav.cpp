@@ -1,4 +1,5 @@
 #include "app.h"
+#include "log.h"
 #include "version.h"
 
 #include <algorithm>
@@ -81,23 +82,174 @@ void App::buildMenu(MenuPurpose p, const std::string &subjectId, F fill, bool an
 // Desktop navigation
 // ---------------------------------------------------------------------------
 
+void App::ensureAlbumWallpapersLoaded() {
+    for (Desktop &d : config_.desktops) {
+        if (!isAlbumWallpaperId(d.wallpaper)) continue;
+        if (hasCustomWallpaper(d.wallpaper)) continue;
+        const std::string path = d.wallpaper.substr(6);
+        Image img;
+        const bool ok = platform_.loadAlbumScreenshot(path, 960, img) && img.valid();
+        LOG_INFO("app: album wallpaper %s loaded=%d", path.c_str(), ok ? 1 : 0);
+        if (ok) setCustomWallpaper(d.wallpaper, std::move(img));
+        else d.wallpaper = "aurora"; // screenshot from gallery is gone: fall back honestly
+    }
+}
+
 void App::applyWallpaperNow(bool animate) {
+    (void)animate;
     if (config_.desktops.empty()) return;
     int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
-    std::string target = config_.desktops[static_cast<size_t>(di)].wallpaper;
-    if (!animate || !config_.animations) {
-        wpFrom_ = wpTo_ = target;
-        wpFade_ = 1.0f;
+    const std::string target = config_.desktops[static_cast<size_t>(di)].wallpaper;
+    if (isAlbumWallpaperId(target) && !hasCustomWallpaper(target)) {
+        Image img;
+        if (platform_.loadAlbumScreenshot(target.substr(6), 960, img) && img.valid()) {
+            setCustomWallpaper(target, std::move(img));
+        } else {
+            LOG_WARN("app: album wallpaper decode failed %s", target.c_str());
+        }
+    }
+    // Wallpaper changes are covered by the lightweight frame transition compositor
+    // (fade/slide); never double-draw two scaled wallpapers per frame.
+    wpFrom_ = wpTo_ = target;
+    wpFade_ = 1.0f;
+    dirty_ = true;
+}
+
+void App::setDesktopWallpaper(const std::string &id) {
+    if (config_.desktops.empty()) return;
+    const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+    Desktop &d = config_.desktops[static_cast<size_t>(di)];
+    if (d.wallpaper == id) return;
+    d.wallpaper = id;
+    applyWallpaperNow(true);
+    saveConfig();
+    dirty_ = true;
+}
+
+void App::openWallpaperPicker() {
+    overlay_ = Overlay::Wallpapers;
+    focusArea_ = FocusArea::Content;
+    wpicker_ = WallpaperPickerState{};
+    wpicker_.shots = platform_.listAlbumScreenshots();
+    wpicker_.thumbs.resize(wpicker_.shots.size());
+    wpicker_.thumbState.assign(wpicker_.shots.size(), 0);
+    std::string current = "aurora";
+    if (!config_.desktops.empty()) {
+        const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
+        current = config_.desktops[static_cast<size_t>(di)].wallpaper;
+    }
+    if (isAlbumWallpaperId(current)) {
+        wpicker_.tab = 1;
+        for (int i = 0; i < static_cast<int>(wpicker_.shots.size()); ++i) {
+            if ("album:" + wpicker_.shots[static_cast<size_t>(i)].path == current) {
+                wpicker_.focus[1] = i;
+                break;
+            }
+        }
+    } else {
+        wpicker_.tab = 0;
+        wpicker_.focus[0] = std::clamp(indexOfWallpaper(current), 0,
+                                       std::max(0, static_cast<int>(wallpaperDefs().size()) - 1));
+    }
+    for (int tab = 0; tab < 2; ++tab) {
+        const int count = tab == 0 ? static_cast<int>(wallpaperDefs().size())
+                                   : static_cast<int>(wpicker_.shots.size());
+        const int rows = std::max(1, (count + 3) / 4);
+        const int row = (count > 0 ? std::clamp(wpicker_.focus[tab], 0, count - 1) : 0) / 4;
+        wpicker_.topRow[tab] = std::clamp(row >= 2 ? row - 1 : 0, 0, std::max(0, rows - 2));
+    }
+    dirty_ = true;
+}
+
+void App::updateWallpaperThumbs() {
+    if (wpicker_.tab != 1 || wpicker_.shots.empty()) return;
+    const int total = static_cast<int>(wpicker_.shots.size());
+    const int top = wpicker_.topRow[1];
+    const int first = std::max(0, top * 4);
+    const int last = std::min(total - 1, (top + 2) * 4 - 1);
+    for (int i = first; i <= last; ++i) {
+        if (wpicker_.thumbState[static_cast<size_t>(i)] != 0) continue;
+        Image img;
+        const bool ok = platform_.loadAlbumScreenshot(wpicker_.shots[static_cast<size_t>(i)].path, 256, img) &&
+                        img.valid();
+        if (ok) {
+            wpicker_.thumbs[static_cast<size_t>(i)] = std::move(img);
+            wpicker_.thumbState[static_cast<size_t>(i)] = 2;
+        } else {
+            wpicker_.thumbState[static_cast<size_t>(i)] = 3;
+        }
+        dirty_ = true;
+        return; // one decode per frame keeps navigation responsive
+    }
+}
+
+void App::navigateWallpaperPicker(uint32_t p) {
+    if (p & (Btn::Back | Btn::Context)) {
+        overlay_ = Overlay::None;
         dirty_ = true;
         return;
     }
-    if (target == wpTo_) {
+    if (p & (Btn::Prev | Btn::Next)) {
+        wpicker_.tab = 1 - wpicker_.tab;
+        bumpFocus();
+        dirty_ = true;
         return;
     }
-    wpFrom_ = wpTo_;
-    wpTo_ = target;
-    wpFade_ = 0.0f;
-    dirty_ = true;
+    const int count = wpicker_.tab == 0 ? static_cast<int>(wallpaperDefs().size())
+                                        : static_cast<int>(wpicker_.shots.size());
+    if (count <= 0) {
+        if (p & (Btn::Confirm | Btn::Back)) {
+            overlay_ = Overlay::None;
+            dirty_ = true;
+        }
+        return;
+    }
+    int idx = std::clamp(wpicker_.focus[wpicker_.tab], 0, count - 1);
+    const int row = idx / 4, col = idx % 4;
+    const int totalRows = (count + 3) / 4;
+    const int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+    const int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
+    if (dx || dy) {
+        if (dx) {
+            const int nc = col + dx;
+            if (nc >= 0 && nc < 4) {
+                const int ni = row * 4 + nc;
+                if (ni < count) idx = ni;
+            }
+        }
+        if (dy) {
+            const int nr = std::clamp(row + dy, 0, totalRows - 1);
+            int ni = nr * 4 + col;
+            if (ni >= count) ni = count - 1;
+            if (ni >= 0) idx = ni;
+        }
+        if (idx != wpicker_.focus[wpicker_.tab]) {
+            wpicker_.focus[wpicker_.tab] = idx;
+            bumpFocus();
+            const int nr = idx / 4;
+            int &top = wpicker_.topRow[wpicker_.tab];
+            if (nr < top) top = nr;
+            if (nr >= top + 2) top = nr - 1;
+            top = std::clamp(top, 0, std::max(0, totalRows - 2));
+            dirty_ = true;
+        }
+        return;
+    }
+    if (p & Btn::Confirm) {
+        std::string chosen;
+        if (wpicker_.tab == 0) {
+            if (idx < static_cast<int>(wallpaperDefs().size())) chosen = wallpaperDefs()[static_cast<size_t>(idx)].id;
+        } else if (idx < static_cast<int>(wpicker_.shots.size())) {
+            chosen = "album:" + wpicker_.shots[static_cast<size_t>(idx)].path;
+        }
+        if (!chosen.empty()) {
+            setDesktopWallpaper(chosen);
+            const std::string name = wallpaperName(chosen);
+            overlay_ = Overlay::None;
+            dirty_ = true;
+            showToast((ru() ? "Обои: " : "Wallpaper: ") + name, 0);
+        }
+    }
 }
 
 void App::onEnterDesktop() {
@@ -124,6 +276,7 @@ void App::switchDesktop(int delta, bool wrap) {
         idx = std::clamp(idx, 0, n - 1);
     }
     if (idx == config_.activeDesktop) return;
+    pendingSlideDir_ = delta > 0 ? 1 : -1;
     config_.activeDesktop = idx;
     onEnterDesktop();
     saveConfig();
@@ -195,6 +348,9 @@ void App::enterEditMode() {
     if (config_.desktops.empty()) return;
     editMode_ = true;
     heldCard_ = -1;
+    heldOrigDesktop_ = -1;
+    editTouchDrag_ = false;
+    editTouchMoved_ = false;
     const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
     if (deskFocusIndex_ >= 0 && deskFocusIndex_ < static_cast<int>(d.cards.size())) {
         editCursorCol_ = d.cards[static_cast<size_t>(deskFocusIndex_)].col;
@@ -208,7 +364,8 @@ void App::enterEditMode() {
 }
 
 void App::editCancelHeld() {
-    if (heldCard_ >= 0 && !config_.desktops.empty()) {
+    if (heldCard_ >= 0 && !config_.desktops.empty() && heldOrigDesktop_ >= 0 &&
+        heldOrigDesktop_ == config_.activeDesktop) {
         Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
         if (heldCard_ < static_cast<int>(d.cards.size())) {
             Card &c = d.cards[static_cast<size_t>(heldCard_)];
@@ -217,6 +374,9 @@ void App::editCancelHeld() {
         }
     }
     heldCard_ = -1;
+    heldOrigDesktop_ = -1;
+    editTouchDrag_ = false;
+    editTouchMoved_ = false;
     dirty_ = true;
 }
 
@@ -232,33 +392,76 @@ void App::toggleEditMode() {
     else enterEditMode();
 }
 
-void App::editPickOrDrop() {
+void App::beginHeldCard(int index) {
     if (config_.desktops.empty()) return;
     Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-    if (heldCard_ >= 0 && heldCard_ < static_cast<int>(d.cards.size())) {
+    if (index < 0 || index >= static_cast<int>(d.cards.size())) return;
+    const Card &c = d.cards[static_cast<size_t>(index)];
+    heldCard_ = index;
+    heldOrigDesktop_ = config_.activeDesktop;
+    heldSnapshot_ = c;
+    heldOrigCol_ = c.col;
+    heldOrigRow_ = c.row;
+    editCursorCol_ = c.col;
+    editCursorRow_ = c.row;
+    deskFocusIndex_ = index;
+    dirty_ = true;
+}
+
+bool App::dropHeldCard() {
+    if (config_.desktops.empty() || heldCard_ < 0 || heldOrigDesktop_ < 0) return false;
+    if (heldOrigDesktop_ < 0 || heldOrigDesktop_ >= static_cast<int>(config_.desktops.size())) return false;
+    const int w = heldSnapshot_.w, h = heldSnapshot_.h;
+    editCursorCol_ = std::clamp(editCursorCol_, 0, kGridCols - w);
+    editCursorRow_ = std::clamp(editCursorRow_, 0, kGridRows - h);
+    if (config_.activeDesktop == heldOrigDesktop_) {
+        Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+        if (heldCard_ >= static_cast<int>(d.cards.size())) return false;
+        if (!cardFits(d, editCursorCol_, editCursorRow_, w, h, heldCard_)) return false;
         Card &c = d.cards[static_cast<size_t>(heldCard_)];
-        if (cardFits(d, editCursorCol_, editCursorRow_, c.w, c.h, heldCard_)) {
-            c.col = editCursorCol_;
-            c.row = editCursorRow_;
-            deskFocusIndex_ = heldCard_;
-            heldCard_ = -1;
-            saveConfig();
-            dirty_ = true;
-        } else {
+        c.col = editCursorCol_;
+        c.row = editCursorRow_;
+        deskFocusIndex_ = heldCard_;
+        heldCard_ = -1;
+        heldOrigDesktop_ = -1;
+        editTouchDrag_ = false;
+        editTouchMoved_ = false;
+        saveConfig();
+        dirty_ = true;
+        return true;
+    }
+    Desktop &src = config_.desktops[static_cast<size_t>(heldOrigDesktop_)];
+    Desktop &dst = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+    if (heldCard_ >= static_cast<int>(src.cards.size())) return false;
+    if (findCardIndex(dst, heldSnapshot_.itemId) >= 0) return false;
+    if (!cardFits(dst, editCursorCol_, editCursorRow_, w, h)) return false;
+    Card moved = heldSnapshot_;
+    moved.col = editCursorCol_;
+    moved.row = editCursorRow_;
+    src.cards.erase(src.cards.begin() + heldCard_);
+    dst.cards.push_back(moved);
+    deskFocusIndex_ = static_cast<int>(dst.cards.size()) - 1;
+    heldCard_ = -1;
+    heldOrigDesktop_ = -1;
+    editTouchDrag_ = false;
+    editTouchMoved_ = false;
+    saveConfig();
+    dirty_ = true;
+    showToast((ru() ? "Перенесено на стол «" : "Moved to desktop \"") + dst.name + "»", 1);
+    return true;
+}
+
+void App::editPickOrDrop() {
+    if (config_.desktops.empty()) return;
+    if (heldCard_ >= 0) {
+        if (!dropHeldCard()) {
             showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
         }
         return;
     }
     int idx = cardAtCell(editCursorCol_, editCursorRow_);
     if (idx >= 0) {
-        const Card &c = d.cards[static_cast<size_t>(idx)];
-        heldCard_ = idx;
-        heldOrigCol_ = c.col;
-        heldOrigRow_ = c.row;
-        editCursorCol_ = c.col;
-        editCursorRow_ = c.row;
-        deskFocusIndex_ = idx;
-        dirty_ = true;
+        beginHeldCard(idx);
     } else {
         showToast(tr("Здесь нет плитки", "There is no tile here"), 0);
     }
@@ -266,11 +469,9 @@ void App::editPickOrDrop() {
 
 void App::editMoveHeld(int dx, int dy) {
     if (config_.desktops.empty()) return;
-    const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-    if (heldCard_ >= 0 && heldCard_ < static_cast<int>(d.cards.size())) {
-        const Card &c = d.cards[static_cast<size_t>(heldCard_)];
-        editCursorCol_ = std::clamp(editCursorCol_ + dx, 0, kGridCols - c.w);
-        editCursorRow_ = std::clamp(editCursorRow_ + dy, 0, kGridRows - c.h);
+    if (heldCard_ >= 0) {
+        editCursorCol_ = std::clamp(editCursorCol_ + dx, 0, kGridCols - heldSnapshot_.w);
+        editCursorRow_ = std::clamp(editCursorRow_ + dy, 0, kGridRows - heldSnapshot_.h);
     } else {
         editCursorCol_ = std::clamp(editCursorCol_ + dx, 0, kGridCols - 1);
         editCursorRow_ = std::clamp(editCursorRow_ + dy, 0, kGridRows - 1);
@@ -278,6 +479,77 @@ void App::editMoveHeld(int dx, int dy) {
         deskFocusIndex_ = idx;
     }
     dirty_ = true;
+}
+
+void App::switchDesktopWhileHolding(int delta, bool wrap) {
+    const int n = static_cast<int>(config_.desktops.size());
+    if (n <= 1) return;
+    int idx = config_.activeDesktop + delta;
+    if (wrap && config_.desktopWrap) idx = ((idx % n) + n) % n;
+    else idx = std::clamp(idx, 0, n - 1);
+    if (idx == config_.activeDesktop) return;
+    config_.activeDesktop = idx;
+    pendingSlideDir_ = delta > 0 ? 1 : -1;
+    if (heldCard_ >= 0 && heldOrigDesktop_ >= 0) {
+        editCursorCol_ = std::clamp(editCursorCol_, 0, kGridCols - heldSnapshot_.w);
+        editCursorRow_ = std::clamp(editCursorRow_, 0, kGridRows - heldSnapshot_.h);
+    } else {
+        const Desktop &d = config_.desktops[static_cast<size_t>(idx)];
+        if (deskFocusIndex_ >= 0 && deskFocusIndex_ < static_cast<int>(d.cards.size())) {
+            editCursorCol_ = d.cards[static_cast<size_t>(deskFocusIndex_)].col;
+            editCursorRow_ = d.cards[static_cast<size_t>(deskFocusIndex_)].row;
+        } else {
+            editCursorCol_ = 0;
+            editCursorRow_ = 0;
+        }
+    }
+    saveConfig();
+    dirty_ = true;
+}
+
+int App::desktopCardAtPoint(float x, float y) const {
+    if (config_.desktops.empty()) return -1;
+    const Desktop &d = config_.desktops[static_cast<size_t>(std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1))];
+    for (int i = static_cast<int>(d.cards.size()) - 1; i >= 0; --i) {
+        const Card &c = d.cards[static_cast<size_t>(i)];
+        RectF r = cardScreenRect(c);
+        if (x >= r.x - 6.0f && x <= r.x + r.w + 6.0f && y >= r.y - 6.0f && y <= r.y + r.h + 6.0f) return i;
+    }
+    return -1;
+}
+
+void App::editCellAtPoint(float x, float y, int &col, int &row) const {
+    col = static_cast<int>(std::floor((x - 65.0f) / 194.0f));
+    row = static_cast<int>(std::floor((y - 96.0f) / 178.0f));
+    col = std::clamp(col, 0, kGridCols - 1);
+    row = std::clamp(row, 0, kGridRows - 1);
+}
+
+void App::updateHeldDragFromTouch(float x, float y, bool allowEdgeSwitch) {
+    if (heldCard_ < 0) return;
+    if (allowEdgeSwitch && touchEdgeCooldown_ <= 0.0f) {
+        if (x <= 26.0f) {
+            switchDesktopWhileHolding(-1, true);
+            touchEdgeCooldown_ = 0.55f;
+        } else if (x >= kW - 26.0f) {
+            switchDesktopWhileHolding(1, true);
+            touchEdgeCooldown_ = 0.55f;
+        }
+    }
+    int col = 0, row = 0;
+    editCellAtPoint(x, y, col, row);
+    col = std::clamp(col, 0, kGridCols - heldSnapshot_.w);
+    row = std::clamp(row, 0, kGridRows - heldSnapshot_.h);
+    if (col != editCursorCol_ || row != editCursorRow_) {
+        editCursorCol_ = col;
+        editCursorRow_ = row;
+        if (config_.activeDesktop != heldOrigDesktop_ || col != heldOrigCol_ || row != heldOrigRow_) {
+            editTouchMoved_ = true;
+        }
+        dirty_ = true;
+    } else if (config_.activeDesktop != heldOrigDesktop_) {
+        editTouchMoved_ = true;
+    }
 }
 
 void App::activateDesktop() {
@@ -307,27 +579,44 @@ void App::navigateDesktop(uint32_t p) {
             else exitEditMode();
             return;
         }
+        if (p & Btn::Prev) {
+            switchDesktopWhileHolding(-1, true);
+            return;
+        }
+        if (p & Btn::Next) {
+            switchDesktopWhileHolding(1, true);
+            return;
+        }
         if (p & Btn::Confirm) {
             editPickOrDrop();
             return;
         }
         if (p & Btn::Context) {
-            int idx = heldCard_ >= 0 ? heldCard_ : cardAtCell(editCursorCol_, editCursorRow_);
-            const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-            if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
-                const Card &c = d.cards[static_cast<size_t>(idx)];
-                deskFocusIndex_ = idx;
-                RectF r = editMode_ ? cellRect(editCursorCol_, editCursorRow_, c.w, c.h) : cardScreenRect(c);
-                openCardSizeMenu(c.itemId, r.x + r.w * 0.55f, r.y + 40.0f, true);
+            if (heldCard_ >= 0) {
+                RectF r = cellRect(editCursorCol_, editCursorRow_, heldSnapshot_.w, heldSnapshot_.h);
+                openCardSizeMenu(heldSnapshot_.itemId, r.x + r.w * 0.55f, r.y + 40.0f, true);
             } else {
-                showToast(tr("Здесь нет плитки", "There is no tile here"), 0);
+                int idx = cardAtCell(editCursorCol_, editCursorRow_);
+                const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
+                    const Card &c = d.cards[static_cast<size_t>(idx)];
+                    deskFocusIndex_ = idx;
+                    RectF r = cellRect(editCursorCol_, editCursorRow_, c.w, c.h);
+                    openCardSizeMenu(c.itemId, r.x + r.w * 0.55f, r.y + 40.0f, true);
+                } else {
+                    showToast(tr("Здесь нет плитки", "There is no tile here"), 0);
+                }
             }
             return;
         }
         if (p & Btn::Favorite) {
-            int idx = heldCard_ >= 0 ? heldCard_ : cardAtCell(editCursorCol_, editCursorRow_);
-            const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-            if (idx >= 0 && idx < static_cast<int>(d.cards.size())) toggleFavorite(d.cards[static_cast<size_t>(idx)].itemId);
+            if (heldCard_ >= 0) {
+                toggleFavorite(heldSnapshot_.itemId);
+            } else {
+                int idx = cardAtCell(editCursorCol_, editCursorRow_);
+                const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                if (idx >= 0 && idx < static_cast<int>(d.cards.size())) toggleFavorite(d.cards[static_cast<size_t>(idx)].itemId);
+            }
             return;
         }
         int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
@@ -794,8 +1083,8 @@ void App::navigateLibrary(uint32_t p) {
 
 int App::settingsRowCount() const {
     switch (settingsSection_) {
-    case 0: return 8;
-    case 1: return 10;
+    case 0: return 9;
+    case 1: return 11;
     case 2: return 11;
     case 3: return 0;
     case 4: return 5;
@@ -816,12 +1105,17 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         tr("Тема оформления: палитра, стиль окон и фон активного рабочего стола.",
                            "Appearance theme: palette, window chrome and the active desktop wallpaper.")});
         rows.push_back({SettingRow::Choice, tr("Акцент", "Accent"),
-                        config_.accent == "auto" ? tr("Авто", "Auto") : accentName(config_.accent), true,
-                        tr("Акцентный цвет кнопок, фокуса и индикаторов. «Авто» берёт цвет из темы.",
-                           "Accent colour for buttons, focus and indicators. Auto follows the theme.")});
+                        accentName(config_.accent), true,
+                        tr("Акцентный цвет кнопок, фокуса и индикаторов. Набор цветов зависит от темы: у Win98 — классические сплошные, у SOCOMA и macOS — системные цвета Apple.",
+                           "Accent colour for buttons, focus and indicators. Available colours depend on the theme: classic solid colours in Win98, Apple system colours in SOCOMA and macOS.")});
         rows.push_back({SettingRow::Choice, tr("Обои стола", "Desktop wallpaper"), wallpaperName(desk.wallpaper), true,
                         tr("Фон активного рабочего стола. У каждого рабочего стола могут быть свои обои.",
                            "Background of the active desktop. Each desktop can keep its own wallpaper.")});
+        rows.push_back({SettingRow::Action, tr("Обои из галереи", "Wallpaper from gallery"),
+                        isAlbumWallpaperId(desk.wallpaper) ? wallpaperName(desk.wallpaper) : tr("Выбрать…", "Choose…"),
+                        true,
+                        tr("Выбрать скриншот из галереи Nintendo Switch (sdmc:/Nintendo/Album) в качестве обоев активного стола.",
+                           "Pick a Nintendo Switch Album screenshot (sdmc:/Nintendo/Album) as the active desktop wallpaper.")});
         rows.push_back({SettingRow::Choice, tr("Язык интерфейса", "Interface language"),
                         config_.language == "ru" ? "Русский" : "English", true,
                         tr("Язык всех экранов, сообщений и подсказок. Русский и английский тексты адаптированы по ширине.",
@@ -860,6 +1154,11 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         wallpaperName(desk.wallpaper), true,
                         tr("Фон активного рабочего стола. Обои хранятся отдельно для каждого стола.",
                            "Background of the active desktop. Wallpapers are stored per desktop.")});
+        rows.push_back({SettingRow::Action, tr("Обои из галереи", "Wallpaper from gallery"),
+                        isAlbumWallpaperId(desk.wallpaper) ? wallpaperName(desk.wallpaper) : tr("Выбрать…", "Choose…"),
+                        true,
+                        tr("Выбрать скриншот из галереи Nintendo Switch (sdmc:/Nintendo/Album) для этого рабочего стола.",
+                           "Pick a Nintendo Switch Album screenshot (sdmc:/Nintendo/Album) for this desktop.")});
         rows.push_back({SettingRow::Action, tr("Добавить рабочий стол", "Add desktop"),
                         n < kMaxDesktops ? tr("+ Новый стол", "+ New desktop") : tr("Лимит 12", "Limit 12"), n < kMaxDesktops,
                         tr("Создать новый пустой рабочий стол. Всего поддерживается до 12 столов.",
@@ -956,12 +1255,9 @@ std::vector<SettingRow> App::settingRows(int section) const {
     return rows;
 }
 
-void App::changeTheme(int delta) {
-    int n = static_cast<int>(themeDefs().size());
-    int idx = indexOfTheme(config_.theme);
-    idx = ((idx + delta) % n + n) % n;
-    if (config_.theme == themeDefs()[static_cast<size_t>(idx)].id) return;
-    config_.theme = themeDefs()[static_cast<size_t>(idx)].id;
+void App::applyThemeSelection(const std::string &themeId) {
+    if (!accentAvailableForTheme(themeId, config_.accent)) config_.accent = "auto";
+    config_.theme = themeId;
     applyPalette();
     if (!config_.desktops.empty()) {
         const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
@@ -979,15 +1275,31 @@ void App::changeTheme(int delta) {
     }
     saveConfig();
     dirty_ = true;
+}
+
+void App::changeTheme(int delta) {
+    int n = static_cast<int>(themeDefs().size());
+    int idx = indexOfTheme(config_.theme);
+    idx = ((idx + delta) % n + n) % n;
+    const std::string next = themeDefs()[static_cast<size_t>(idx)].id;
+    if (config_.theme == next) return;
+    applyThemeSelection(next);
     showToast((ru() ? "Тема: " : "Theme: ") + themeName(config_.theme), 0);
 }
 
 void App::changeAccent(int delta) {
-    int n = static_cast<int>(accentDefs().size());
-    int idx = indexOfAccent(config_.accent);
+    const auto &accents = accentDefsForTheme(config_.theme);
+    int n = static_cast<int>(accents.size());
+    int idx = 0;
+    for (int i = 0; i < n; ++i) {
+        if (accents[static_cast<size_t>(i)].id == config_.accent) {
+            idx = i;
+            break;
+        }
+    }
     idx = ((idx + delta) % n + n) % n;
-    if (config_.accent == accentDefs()[static_cast<size_t>(idx)].id) return;
-    config_.accent = accentDefs()[static_cast<size_t>(idx)].id;
+    if (config_.accent == accents[static_cast<size_t>(idx)].id) return;
+    config_.accent = accents[static_cast<size_t>(idx)].id;
     applyPalette();
     saveConfig();
     dirty_ = true;
@@ -999,14 +1311,11 @@ void App::changeWallpaper(int delta) {
     int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
     Desktop &d = config_.desktops[static_cast<size_t>(di)];
     int n = static_cast<int>(wallpaperDefs().size());
-    int idx = indexOfWallpaper(d.wallpaper);
+    int idx = isAlbumWallpaperId(d.wallpaper) ? (delta > 0 ? -1 : 0) : indexOfWallpaper(d.wallpaper);
     idx = ((idx + delta) % n + n) % n;
     std::string id = wallpaperDefs()[static_cast<size_t>(idx)].id;
     if (d.wallpaper == id) return;
-    d.wallpaper = id;
-    applyWallpaperNow(true);
-    saveConfig();
-    dirty_ = true;
+    setDesktopWallpaper(id);
     showToast((ru() ? "Обои: " : "Wallpaper: ") + wallpaperName(id), 0);
 }
 
@@ -1033,7 +1342,7 @@ void App::toggleAnimations() {
         focusAnimActive_ = false;
         libScrollRow_ = static_cast<float>(libScrollTargetRow_);
         settingsScroll_ = static_cast<float>(settingsTopRow_ * 52);
-        transitionActive_ = false;
+        transActive_ = false;
         cardMorphs_.clear();
     } else {
         bumpFocus();
@@ -1131,30 +1440,30 @@ void App::changeSetting(int delta) {
         if (row == 0) changeTheme(delta);
         else if (row == 1) changeAccent(delta);
         else if (row == 2) changeWallpaper(delta);
-        else if (row == 3) changeLanguage(delta);
-        else if (row == 4) {
+        else if (row == 4) changeLanguage(delta);
+        else if (row == 5) {
             if (config_.animations == want) return;
             toggleAnimations();
-        } else if (row == 5) {
+        } else if (row == 6) {
             if (!config_.animations || config_.reduceMotion == want) return;
             toggleReduceMotion();
-        } else if (row == 6) {
+        } else if (row == 7) {
             if (config_.wallpaperEffects == want) return;
             toggleWallpaperEffects();
-        } else if (row == 7) {
+        } else if (row == 8) {
             if (config_.clock24 == want) return;
             toggleClock24();
         }
     } else if (settingsSection_ == 1) {
         if (row == 1) switchDesktop(delta, true);
         else if (row == 3) changeWallpaper(delta);
-        else if (row == 6) {
+        else if (row == 7) {
             if (config_.desktopWrap == want) return;
             changeBehaviorSetting(0);
-        } else if (row == 7) {
+        } else if (row == 8) {
             if (config_.contextAnchored == want) return;
             changeBehaviorSetting(1);
-        } else if (row == 8) {
+        } else if (row == 9) {
             if (config_.showKeyHints == want) return;
             changeBehaviorSetting(2);
         }
@@ -1168,22 +1477,24 @@ void App::activateSetting() {
     const int row = settingsRow_;
     if (settingsSection_ == 0) {
         if (row <= 2) changeSetting(1);
-        else if (row == 3) changeLanguage(1);
-        else if (row == 4) toggleAnimations();
-        else if (row == 5) {
+        else if (row == 3) openWallpaperPicker();
+        else if (row == 4) changeLanguage(1);
+        else if (row == 5) toggleAnimations();
+        else if (row == 6) {
             if (config_.animations) toggleReduceMotion();
-        } else if (row == 6) toggleWallpaperEffects();
-        else if (row == 7) toggleClock24();
+        } else if (row == 7) toggleWallpaperEffects();
+        else if (row == 8) toggleClock24();
     } else if (settingsSection_ == 1) {
         if (row == 0) openDesktopManager();
         else if (row == 1) changeSetting(1);
         else if (row == 2) requestRenameDesktop(config_.activeDesktop);
         else if (row == 3) changeWallpaper(1);
-        else if (row == 4) dmAddDesktop();
-        else if (row == 5) dmRequestDelete();
-        else if (row == 6) changeBehaviorSetting(0);
-        else if (row == 7) changeBehaviorSetting(1);
-        else if (row == 8) changeBehaviorSetting(2);
+        else if (row == 4) openWallpaperPicker();
+        else if (row == 5) dmAddDesktop();
+        else if (row == 6) dmRequestDelete();
+        else if (row == 7) changeBehaviorSetting(0);
+        else if (row == 8) changeBehaviorSetting(1);
+        else if (row == 9) changeBehaviorSetting(2);
     } else if (settingsSection_ == 2) {
         if (row == 0) {
             refreshSystem(true);
@@ -1755,6 +2066,7 @@ void App::activateDesktopManager() {
         return;
     }
     if (dmFocus_ < 0 || dmFocus_ >= n) return;
+    pendingSlideDir_ = dmFocus_ >= config_.activeDesktop ? 1 : -1;
     config_.activeDesktop = dmFocus_;
     overlay_ = Overlay::None;
     screen_ = Screen::Desktop;

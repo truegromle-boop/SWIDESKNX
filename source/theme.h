@@ -30,11 +30,18 @@ struct AccentDef {
 const std::vector<ThemeDef> &themeDefs();
 const std::vector<WallpaperDef> &wallpaperDefs();
 const std::vector<AccentDef> &accentDefs();
+// Theme-scoped accent sets: gradient accents for the glass themes, solid
+// classic colours for Win98, Apple system colours for SOCOMA/macOS.
+const std::vector<AccentDef> &accentDefsForTheme(const std::string &themeId);
+bool accentAvailableForTheme(const std::string &themeId, const std::string &accentId);
 int indexOfTheme(const std::string &id);
 int indexOfWallpaper(const std::string &id);
 int indexOfAccent(const std::string &id);
 
+enum class ThemeChrome { Glass = 0, Win98 = 1, Socoma = 2, MacOS = 3, PSP = 4 };
+
 struct Palette {
+    ThemeChrome chrome = ThemeChrome::Glass;
     RGBA text;
     RGBA textDim;
     RGBA textFaint;
@@ -61,11 +68,17 @@ struct Palette {
 };
 
 Palette makePalette(const std::string &themeId, const std::string &accentId);
+// Last applied palette (used by shared overlay helpers outside App).
+extern const Palette *gActivePalette;
 
 // Decorative wallpaper glows/ribbons can be disabled in Appearance settings.
 extern bool gWallpaperEffects;
 
 const Image &wallpaperImage(const std::string &id);
+// Custom wallpapers (gallery screenshots): registered by App before rendering; id "album:<path>".
+bool isAlbumWallpaperId(const std::string &id);
+void setCustomWallpaper(const std::string &id, Image image);
+bool hasCustomWallpaper(const std::string &id);
 // Fills the whole canvas (or given rect scaled) with the cached low-res procedural wallpaper.
 void drawWallpaper(Canvas &c, const std::string &id, float x, float y, float w, float h, float alpha = 1.0f);
 // Rounded preview (cover crop).

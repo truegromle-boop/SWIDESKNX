@@ -34,6 +34,8 @@ public:
     ScanStepStatus scanHomebrewNext(DiscoveredHomebrew &out, std::string &error) override;
     bool loadGameIcon(const std::string &gameId, Image &out) override;
     bool loadHomebrewIcon(const std::string &path, Image &out) override;
+    std::vector<AlbumScreenshot> listAlbumScreenshots() override;
+    bool loadAlbumScreenshot(const std::string &path, int maxWidth, Image &out) override;
 
     std::string openKeyboard(const std::string &title, const std::string &initial, int maxLen,
                              bool &canceled) override;

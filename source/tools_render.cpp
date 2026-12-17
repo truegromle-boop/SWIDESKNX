@@ -9,7 +9,10 @@
 namespace {
 
 void modalScrim(Canvas &c, const Palette &pal) {
-    c.fillRect(0.0f, 0.0f, App::kW, App::kH, pal.dark ? rgba255(4, 7, 16, 178) : rgba255(10, 16, 30, 96));
+    RGBA col = pal.dark ? rgba255(4, 7, 16, 178) : rgba255(10, 16, 30, 96);
+    if (pal.chrome == ThemeChrome::Win98) col = rgba255(0, 0, 0, 118);
+    else if (pal.chrome == ThemeChrome::Socoma) col = rgba255(0, 0, 0, 152);
+    c.fillRect(0.0f, 0.0f, App::kW, App::kH, col);
 }
 
 void focusCardBackground(Canvas &c, const Palette &pal, float x, float y, float w, float h, float r, bool focused,
@@ -49,7 +52,7 @@ float stateChip(Canvas &c, TextRenderer &text, const Palette &pal, float right, 
 void App::drawToolsOverlay(Canvas &c) {
     modalScrim(c, pal_);
     addHit("tools:outside", 0.0f, 0.0f, kW, kH);
-    const float pw = 1136.0f, ph = 590.0f;
+    const float pw = 1136.0f, ph = 440.0f;
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     addHit("tools:panel", px, py, pw, ph);
@@ -58,8 +61,8 @@ void App::drawToolsOverlay(Canvas &c) {
     textVL(c, px + 32.0f, py + 18.0f, 34.0f, ts, tr("Инструменты", "Tools"));
     TextStyle sub{FontWeight::Regular, 13.5f, pal_.textDim};
     textVL(c, px + 32.0f, py + 52.0f, 22.0f, sub,
-           tr("Быстрый доступ к возможностям DeskNX. Настройки, галерея и контроллеры — в верхней панели.",
-              "Quick access to DeskNX functions. Settings, gallery and controllers live in the top bar."));
+           tr("Только самое важное: питание, компоновка, виджеты, быстрые настройки и диагностика.",
+              "Only the essentials: power, arrange, widgets, quick settings and diagnostics."));
     c.fillRect(px + 28.0f, py + 84.0f, pw - 56.0f, 1.0f, pal_.stroke);
 
     struct ToolDef {
@@ -69,20 +72,11 @@ void App::drawToolsOverlay(Canvas &c) {
         const char *descRu;
         const char *descEn;
     };
-    static const ToolDef defs[8] = {
-        {Icon::Library, "Библиотека", "Library",
-         "Игры, Homebrew и виджеты: поиск, фильтры и запуск.",
-         "Games, Homebrew and widgets: search, filters and launch."},
-        {Icon::Clock, "Недавние", "Recent",
-         "Недавно запущенные игры и Homebrew.",
-         "Recently launched games and Homebrew."},
-        {Icon::StarFilled, "Избранное", "Favorites",
-         "Отмеченные игры, Homebrew и виджеты.",
-         "Starred games, Homebrew and widgets."},
+    static const ToolDef defs[5] = {
         {Icon::Warning, "Питание", "Power",
          "Перезагрузка, выключение и выход из DeskNX.",
          "Reboot, shut down or exit DeskNX."},
-        {Icon::Move, "Компоновка / Правка", "Arrange / Edit",
+        {Icon::Move, "Компоновка", "Arrange",
          "Переместить карточки и изменить их размер.",
          "Move cards and change their size."},
         {Icon::Sparkles, "Добавить виджеты", "Add Widgets",
@@ -99,30 +93,30 @@ void App::drawToolsOverlay(Canvas &c) {
     const float contentY = py + 98.0f;
     const float gap = 16.0f;
     const float gridH = ph - 98.0f - 58.0f;
-    const float cw = (pw - 64.0f - gap * 3.0f) / 4.0f;
-    const float ch = (gridH - gap) / 2.0f;
+    const float cw = (pw - 64.0f - gap * 4.0f) / 5.0f;
+    const float ch = gridH;
     const float fp = focusPhase();
-    for (int i = 0; i < 8; ++i) {
-        const int col = i % 4, row = i / 4;
-        const float cx = px + 32.0f + static_cast<float>(col) * (cw + gap);
-        const float cy = contentY + static_cast<float>(row) * (ch + gap);
+    for (int i = 0; i < 5; ++i) {
+        const float cx = px + 32.0f + static_cast<float>(i) * (cw + gap);
+        const float cy = contentY;
         const bool focused = (i == toolsFocus_);
         focusCardBackground(c, pal_, cx, cy, cw, ch, 20.0f, focused, fp);
         addHit("tools:card:" + std::to_string(i), cx, cy, cw, ch);
 
         // Icon tile.
-        ui::roundVGrad(c, cx + 18.0f, cy + 16.0f, 42.0f, 42.0f, 13.0f, pal_.accent, pal_.accent2);
-        c.strokeRoundRect(cx + 18.5f, cy + 16.5f, 41.0f, 41.0f, 12.5f, 1.0f, alphaOf(rgb(255, 255, 255), 72));
-        drawIcon(c, defs[i].icon, cx + 39.0f, cy + 37.0f, 20.0f, pal_.onAccent);
+        ui::roundVGrad(c, cx + 18.0f, cy + 16.0f, 46.0f, 46.0f, 14.0f, pal_.accent, pal_.accent2);
+        c.strokeRoundRect(cx + 18.5f, cy + 16.5f, 45.0f, 45.0f, 13.5f, 1.0f, alphaOf(rgb(255, 255, 255), 72));
+        drawIcon(c, defs[i].icon, cx + 41.0f, cy + 39.0f, 22.0f, pal_.onAccent);
 
-        TextStyle tts{FontWeight::SemiBold, 16.0f, pal_.text};
-        text_.drawEllipsized(c, cx + 70.0f, cy + 17.0f, cw - 88.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn);
+        TextStyle tts{FontWeight::SemiBold, 15.5f, pal_.text};
+        text_.drawEllipsized(c, cx + 18.0f, cy + 76.0f, cw - 36.0f, tts, ru() ? defs[i].titleRu : defs[i].titleEn);
         TextStyle sts{FontWeight::Regular, 11.5f, pal_.textFaint};
-        textVL(c, cx + 70.0f, cy + 40.0f, 18.0f, sts, tr("Инструмент", "Tool"));
+        textVL(c, cx + 18.0f, cy + 100.0f, 18.0f, sts, tr("Инструмент", "Tool"));
+        c.fillRect(cx + 18.0f, cy + 126.0f, cw - 36.0f, 1.0f, alphaOf(pal_.text, 20));
 
         TextStyle dts{FontWeight::Regular, 12.2f, pal_.textDim};
-        const auto lines = text_.wrap(cw - 36.0f, dts, ru() ? defs[i].descRu : defs[i].descEn, 3);
-        float ly = cy + 72.0f;
+        const auto lines = text_.wrap(cw - 36.0f, dts, ru() ? defs[i].descRu : defs[i].descEn, 4);
+        float ly = cy + 138.0f;
         for (const std::string &line : lines) {
             textVL(c, cx + 18.0f, ly, 18.0f, dts, line);
             ly += 17.0f;
@@ -140,7 +134,7 @@ void App::drawToolsOverlay(Canvas &c) {
     hx += keyHintWidth("A", tr("Открыть", "Open")) + 18.0f;
     drawKeyHint(c, hx, hy, "B", tr("Закрыть", "Close"));
     hx += keyHintWidth("B", tr("Закрыть", "Close")) + 18.0f;
-    drawKeyHint(c, hx, hy, "D-Pad", tr("Выбор", "Navigate"));
+    drawKeyHint(c, hx, hy, "←→", tr("Выбор", "Navigate"));
     addHit("tools:close", px + 20.0f, py + ph - 58.0f, 360.0f, 48.0f);
 }
 

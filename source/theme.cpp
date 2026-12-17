@@ -37,7 +37,137 @@ struct Scene {
     float vignette;
 };
 
+struct CloudPuff {
+    float x, y, rx, ry, a;
+};
+
+void addCloudCluster(std::vector<CloudPuff> &puffs, float cx, float cy, float sx, float sy, float seed) {
+    const float wob = std::sin(seed * 1.7f) * 0.35f;
+    puffs.push_back({cx + wob * sx * 0.25f, cy, sx * 0.62f, sy * 0.55f, 0.95f});
+    puffs.push_back({cx - sx * 0.48f, cy + sy * 0.10f, sx * 0.44f, sy * 0.42f, 0.88f});
+    puffs.push_back({cx + sx * 0.46f, cy + sy * 0.08f, sx * 0.48f, sy * 0.44f, 0.90f});
+    puffs.push_back({cx - sx * 0.22f + wob * sx * 0.2f, cy - sy * 0.32f, sx * 0.42f, sy * 0.46f, 0.92f});
+    puffs.push_back({cx + sx * 0.20f, cy - sy * 0.28f, sx * 0.44f, sy * 0.42f, 0.90f});
+    puffs.push_back({cx + sx * 0.04f, cy + sy * 0.22f, sx * 0.74f, sy * 0.34f, 0.86f});
+}
+
+// Authentic-style Windows scenery wallpapers: rolling green fields (Bliss-like),
+// classic cloudy sky and the solid teal desktop.
+Image renderWindowsScenery(const std::string &id) {
+    const int W = 640, H = 360;
+    Image img;
+    img.reset(W, H);
+    if (id == "winteal") {
+        for (int i = 0; i < W * H; ++i) img.px[static_cast<size_t>(i)] = rgb(0, 128, 128);
+        return img;
+    }
+    const bool skyOnly = (id == "winclouds");
+    std::vector<CloudPuff> puffs;
+    if (skyOnly) {
+        static const float seeds[][5] = {
+            {0.16f, 0.30f, 0.28f, 0.15f, 0.2f}, {0.50f, 0.22f, 0.34f, 0.16f, 1.1f},
+            {0.82f, 0.33f, 0.28f, 0.15f, 2.0f}, {0.25f, 0.60f, 0.34f, 0.17f, 2.7f},
+            {0.62f, 0.57f, 0.36f, 0.18f, 3.3f}, {0.92f, 0.66f, 0.24f, 0.13f, 4.1f},
+            {0.05f, 0.72f, 0.22f, 0.12f, 4.8f}, {0.42f, 0.88f, 0.42f, 0.18f, 5.5f},
+            {0.80f, 0.94f, 0.34f, 0.15f, 6.2f}, {0.30f, 0.08f, 0.20f, 0.07f, 6.9f},
+            {0.68f, 0.10f, 0.22f, 0.07f, 7.4f},
+        };
+        for (const auto &s : seeds) addCloudCluster(puffs, s[0], s[1], s[2], s[3], s[4]);
+    } else {
+        addCloudCluster(puffs, 0.15f, 0.35f, 0.30f, 0.15f, 0.4f);
+        addCloudCluster(puffs, 0.66f, 0.27f, 0.34f, 0.16f, 1.9f);
+        addCloudCluster(puffs, 0.90f, 0.44f, 0.20f, 0.10f, 2.8f);
+        addCloudCluster(puffs, 0.40f, 0.15f, 0.18f, 0.07f, 3.6f);
+        addCloudCluster(puffs, 0.38f, 0.50f, 0.30f, 0.07f, 4.4f);
+    }
+    for (int y = 0; y < H; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
+        for (int x = 0; x < W; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
+            RGBA col;
+            if (skyOnly) {
+                col = mixc(rgb(20, 88, 190), rgb(118, 178, 240), smooth(v * 0.85f));
+                col = mixc(col, rgb(196, 226, 250), smooth((v - 0.55f) / 0.45f) * 0.75f);
+            } else {
+                const float t = clamp01(v / 0.60f);
+                col = mixc(rgb(30, 104, 212), rgb(104, 170, 238), smooth(t));
+                col = mixc(col, rgb(198, 226, 248), smooth((t - 0.55f) / 0.45f) * 0.80f);
+                const float sdx = (u - 0.22f) * 1.7778f, sdy = v - 0.14f;
+                const float sd = std::sqrt(sdx * sdx + sdy * sdy) / 0.34f;
+                if (sd < 1.0f) col = mixc(col, rgb(255, 247, 224), (1.0f - sd) * (1.0f - sd) * 0.30f);
+            }
+            // Soft layered cumulus clouds.
+            float cloudA = 0.0f, cloudShade = 0.0f;
+            const float skyLimit = skyOnly ? 1.10f : 0.62f;
+            if (v < skyLimit) {
+                for (const CloudPuff &p : puffs) {
+                    const float dx = (u - p.x) * 1.7778f / p.rx;
+                    const float dy = (v - p.y) / p.ry;
+                    const float d = std::sqrt(dx * dx + dy * dy);
+                    if (d >= 1.0f) continue;
+                    float f = 1.0f - d;
+                    f = f * f * (3.0f - 2.0f * f);
+                    const float term = f * p.a;
+                    const float light = clamp01(0.60f + (p.y - v) / (p.ry * 1.55f));
+                    cloudA += term;
+                    cloudShade += light * term;
+                }
+            }
+            if (cloudA > 0.001f) {
+                const float cov = clamp01(1.0f - 1.0f / (1.0f + cloudA * 1.25f));
+                const float shade = cloudShade / cloudA;
+                const RGBA cloudCol = mixc(rgb(188, 204, 228), rgb(255, 255, 255), shade);
+                col = mixc(col, cloudCol, cov * (skyOnly ? 0.97f : 0.94f));
+            }
+            if (!skyOnly && v >= 0.50f) {
+                // Distant hazy ridge.
+                const float far = 0.560f + 0.018f * std::sin(u * 5.2f + 0.7f) + 0.010f * std::sin(u * 10.7f + 1.9f);
+                if (v >= far) {
+                    const float ft = clamp01((v - far) / 0.10f);
+                    col = mixc(rgb(122, 168, 168), rgb(78, 134, 114), smooth(ft));
+                }
+                // Mid ridge.
+                const float mid = 0.592f + 0.015f * std::sin(u * 4.3f + 2.4f) + 0.007f * std::sin(u * 8.9f + 0.4f);
+                if (v >= mid) {
+                    const float mt = clamp01((v - mid) / 0.09f);
+                    col = mixc(rgb(58, 126, 76), rgb(40, 104, 58), smooth(mt));
+                }
+                // Main sweeping green hill (Bliss-like composition).
+                const float rise = smooth((u - 0.04f) / 0.66f);
+                const float mainRidge =
+                    0.648f - 0.178f * rise + 0.016f * std::sin(u * 4.6f + 0.3f) * (0.35f + 0.65f * (1.0f - rise));
+                if (v >= mainRidge) {
+                    const float depth = clamp01((v - mainRidge) / std::max(0.05f, 1.0f - mainRidge));
+                    RGBA grass = mixc(rgb(158, 212, 66), rgb(92, 170, 44), smooth(clamp01(depth * 1.6f)));
+                    grass = mixc(grass, rgb(38, 112, 32), smooth(clamp01((depth - 0.42f) / 0.58f)));
+                    const float cband = (depth - 0.085f) / 0.085f;
+                    grass = mixc(grass, rgb(206, 232, 92), std::exp(-cband * cband) * 0.34f);
+                    const float foldLine = 0.24f + 0.08f * std::sin(u * 3.4f + 1.2f) + 0.05f * (1.0f - u);
+                    const float fold = smooth((depth - foldLine) / 0.16f);
+                    grass = mixc(grass, rgb(26, 94, 34), fold * 0.30f);
+                    const float leftShade = smooth((0.36f - u) / 0.36f) * 0.22f;
+                    grass = mixc(grass, rgb(28, 92, 48), leftShade);
+                    const float wave = std::sin(u * 44.0f + v * 26.0f + 2.4f * std::sin(u * 7.5f + 1.0f));
+                    const float k = 1.0f + wave * 0.030f;
+                    grass.r = static_cast<uint8_t>(std::clamp(grass.r * k, 0.0f, 255.0f));
+                    grass.g = static_cast<uint8_t>(std::clamp(grass.g * k, 0.0f, 255.0f));
+                    grass.b = static_cast<uint8_t>(std::clamp(grass.b * k, 0.0f, 255.0f));
+                    col = grass;
+                }
+            }
+            const float grain = (hash2(x, y) - 0.5f) * 3.0f;
+            col.r = static_cast<uint8_t>(std::clamp(col.r + grain, 0.0f, 255.0f));
+            col.g = static_cast<uint8_t>(std::clamp(col.g + grain, 0.0f, 255.0f));
+            col.b = static_cast<uint8_t>(std::clamp(col.b + grain, 0.0f, 255.0f));
+            col.a = 255;
+            img.px[static_cast<size_t>(y) * W + x] = col;
+        }
+    }
+    return img;
+}
+
 Image renderWallpaper(const std::string &id) {
+    if (id == "win98" || id == "winclouds" || id == "winteal") return renderWindowsScenery(id);
     const int W = 640, H = 360;
     Scene s;
     s.vignette = 0.45f;
@@ -126,34 +256,37 @@ Image renderWallpaper(const std::string &id) {
         };
         s.vignette = 0.52f;
     } else if (id == "socoma") {
-        s.top = rgb(2, 8, 16);
-        s.bottom = rgb(5, 20, 34);
-        s.sweepCol = rgb(70, 210, 255);
-        s.sweepA = 0.12f;
-        s.sweepPos = 0.46f;
-        s.sweepWidth = 0.20f;
+        // SOCOMA: Apple-inspired abstract dark wallpaper - deep indigo field with soft colour orbs.
+        s.top = rgb(6, 8, 24);
+        s.bottom = rgb(16, 13, 46);
+        s.sweepCol = rgb(130, 170, 255);
+        s.sweepA = 0.055f;
+        s.sweepPos = 0.52f;
+        s.sweepWidth = 0.30f;
+        s.sweepSlope = 0.75f;
         s.glows = {
-            {0.82f, 0.18f, 0.50f, 0.42f, rgb(36, 190, 230)},
-            {0.16f, 0.24f, 0.54f, 0.34f, rgb(44, 92, 200)},
-            {0.55f, 0.92f, 0.46f, 0.26f, rgb(24, 140, 180)},
+            {0.20f, 0.22f, 0.62f, 0.70f, rgb(10, 132, 255)},
+            {0.82f, 0.24f, 0.56f, 0.62f, rgb(120, 80, 255)},
+            {0.72f, 0.86f, 0.66f, 0.58f, rgb(255, 55, 122)},
+            {0.14f, 0.88f, 0.50f, 0.44f, rgb(60, 80, 230)},
+            {0.48f, 0.48f, 0.40f, 0.22f, rgb(255, 159, 10)},
         };
         s.ribbons = {
-            {0.62f, 0.030f, 5.0f, 0.3f, 0.012f, 9.0f, 1.1f, 0.020f, 0.20f, rgb(72, 210, 255)},
-            {0.74f, 0.024f, 6.2f, 1.8f, 0.010f, 11.0f, 0.4f, 0.016f, 0.12f, rgb(80, 140, 255)},
+            {0.58f, 0.060f, 2.4f, 0.8f, 0.03f, 4.4f, 1.2f, 0.060f, 0.20f, rgb(170, 205, 255)},
+            {0.71f, -0.050f, 3.1f, 2.2f, 0.02f, 5.4f, 0.4f, 0.045f, 0.15f, rgb(255, 165, 212)},
         };
-        s.vignette = 0.42f;
+        s.vignette = 0.32f;
     } else if (id == "win98") {
+        // Classic Windows 98 teal desktop: flat, no gradients or glow.
         s.top = rgb(0, 128, 128);
-        s.bottom = rgb(0, 112, 122);
-        s.sweepCol = rgb(160, 230, 230);
-        s.sweepA = 0.05f;
-        s.sweepPos = 0.40f;
-        s.sweepWidth = 0.30f;
-        s.glows = {
-            {0.50f, 0.50f, 0.95f, 0.10f, rgb(80, 190, 190)},
-        };
+        s.bottom = rgb(0, 128, 128);
+        s.sweepCol = rgb(0, 128, 128);
+        s.sweepA = 0.0f;
+        s.sweepPos = 0.50f;
+        s.sweepWidth = 0.50f;
+        s.glows = {};
         s.ribbons = {};
-        s.vignette = 0.12f;
+        s.vignette = 0.0f;
     } else if (id == "macos") {
         s.top = rgb(72, 112, 232);
         s.bottom = rgb(240, 158, 196);
@@ -254,19 +387,7 @@ Image renderWallpaper(const std::string &id) {
             float vy = (v - 0.5f);
             float vd = std::sqrt(vx * vx + vy * vy);
             float vig = 1.0f - s.vignette * smooth((vd - 0.34f) / 0.56f);
-            if (id == "socoma") {
-                if ((x % 40) == 0 || (y % 40) == 0) {
-                    col.r = static_cast<uint8_t>(std::min(255, col.r + 8));
-                    col.g = static_cast<uint8_t>(std::min(255, col.g + 20));
-                    col.b = static_cast<uint8_t>(std::min(255, col.b + 26));
-                }
-            } else if (id == "win98") {
-                if (x % 4 == 0 && y % 4 == 0) {
-                    col.r = static_cast<uint8_t>(std::min(255, col.r + 6));
-                    col.g = static_cast<uint8_t>(std::min(255, col.g + 6));
-                    col.b = static_cast<uint8_t>(std::min(255, col.b + 6));
-                }
-            } else if (id == "psp") {
+            if (id == "psp") {
                 if ((y % 6) == 0 && u > 0.10f && u < 0.90f) {
                     col.r = static_cast<uint8_t>(std::min(255, col.r + 3));
                     col.g = static_cast<uint8_t>(std::min(255, col.g + 7));
@@ -286,6 +407,8 @@ Image renderWallpaper(const std::string &id) {
 }
 
 } // namespace
+
+const Palette *gActivePalette = nullptr;
 
 const std::vector<ThemeDef> &themeDefs() {
     static const std::vector<ThemeDef> defs = {
@@ -309,10 +432,12 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"ember", "Угли", "Ember", rgb(240, 120, 60), rgb(200, 70, 80)},
         {"forest", "Лес", "Forest", rgb(70, 190, 130), rgb(60, 120, 90)},
         {"mono", "Моно", "Mono", rgb(170, 178, 196), rgb(100, 106, 124)},
-        {"socoma", "SOCOMA", "SOCOMA", rgb(56, 190, 230), rgb(24, 70, 140)},
-        {"win98", "Windows 98", "Windows 98", rgb(0, 128, 128), rgb(0, 96, 108)},
+        {"socoma", "SOCOMA", "SOCOMA", rgb(64, 140, 255), rgb(255, 100, 160)},
+        {"win98", "Поля", "Fields", rgb(80, 170, 230), rgb(86, 170, 60)},
         {"macos", "macOS", "macOS", rgb(96, 150, 255), rgb(244, 170, 200)},
         {"psp", "PSP XMB", "PSP XMB", rgb(56, 156, 255), rgb(70, 60, 190)},
+        {"winclouds", "Облака", "Clouds", rgb(60, 140, 230), rgb(220, 236, 250)},
+        {"winteal", "Классика", "Classic", rgb(0, 128, 128), rgb(0, 96, 108)},
     };
     return defs;
 }
@@ -328,6 +453,41 @@ const std::vector<AccentDef> &accentDefs() {
         {"rose", "Роза", "Rose", rgb(255, 126, 182), rgb(199, 140, 255)},
     };
     return defs;
+}
+
+const std::vector<AccentDef> &accentDefsForTheme(const std::string &themeId) {
+    if (themeId == "win98") {
+        // Classic solid colour schemes - no gradients in the Windows 98 interface.
+        static const std::vector<AccentDef> defs = {
+            {"auto", "Классика", "Classic", rgb(0, 0, 128), rgb(0, 0, 128)},
+            {"teal", "Бирюзовый", "Teal", rgb(0, 128, 128), rgb(0, 128, 128)},
+            {"olive", "Оливковый", "Olive", rgb(128, 128, 0), rgb(128, 128, 0)},
+            {"purple", "Пурпурный", "Purple", rgb(128, 0, 128), rgb(128, 0, 128)},
+            {"maroon", "Бордовый", "Maroon", rgb(128, 0, 0), rgb(128, 0, 0)},
+            {"gray", "Серый", "Gray", rgb(128, 128, 128), rgb(128, 128, 128)},
+        };
+        return defs;
+    }
+    if (themeId == "socoma" || themeId == "macos") {
+        // Apple system colours (solid, no gradients).
+        static const std::vector<AccentDef> defs = {
+            {"auto", "Синий", "Blue", rgb(10, 132, 255), rgb(10, 132, 255)},
+            {"violet", "Фиолетовый", "Purple", rgb(175, 82, 222), rgb(175, 82, 222)},
+            {"pink", "Розовый", "Pink", rgb(255, 55, 95), rgb(255, 55, 95)},
+            {"red", "Красный", "Red", rgb(255, 69, 58), rgb(255, 69, 58)},
+            {"orange", "Оранжевый", "Orange", rgb(255, 159, 10), rgb(255, 159, 10)},
+            {"yellow", "Жёлтый", "Yellow", rgb(255, 214, 10), rgb(255, 214, 10)},
+            {"green", "Зелёный", "Green", rgb(48, 209, 88), rgb(48, 209, 88)},
+        };
+        return defs;
+    }
+    return accentDefs();
+}
+
+bool accentAvailableForTheme(const std::string &themeId, const std::string &accentId) {
+    for (const AccentDef &a : accentDefsForTheme(themeId))
+        if (a.id == accentId) return true;
+    return false;
 }
 
 int indexOfTheme(const std::string &id) {
@@ -384,45 +544,59 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.glass = rgba255(18, 19, 24, 214);
         p.glassStrong = rgba255(20, 21, 27, 244);
     } else if (themeId == "socoma") {
-        p.accent = rgb(54, 200, 255);
-        p.accent2 = rgb(80, 130, 255);
-        p.glass = rgba255(6, 14, 22, 238);
-        p.glassStrong = rgba255(8, 18, 28, 250);
-        p.text = rgb(230, 244, 255);
-        p.textDim = rgba255(190, 218, 238, 190);
-        p.textFaint = rgba255(160, 190, 215, 120);
-        p.stroke = rgba255(70, 140, 170, 80);
-        p.strokeStrong = rgba255(90, 190, 230, 160);
-        p.chip = rgba255(70, 180, 220, 34);
-        p.shadow = rgba255(0, 0, 0, 160);
-        p.onAccent = rgb(3, 10, 16);
-        p.widgetTop = rgb(8, 20, 30);
-        p.widgetBot = rgb(4, 11, 18);
-        p.cornerScale = 0.22f;
+        // SOCOMA: Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
+        // translucent surfaces, large continuous corners, systemBlue accent,
+        // neutral labels and solid Apple system colours.
+        p.chrome = ThemeChrome::Socoma;
+        p.accent = rgb(10, 132, 255);
+        p.accent2 = rgb(10, 132, 255);
+        p.glass = rgba255(28, 28, 30, 220);
+        p.glassStrong = rgba255(36, 36, 38, 246);
+        p.text = rgb(242, 242, 247);
+        p.textDim = rgba255(235, 235, 245, 160);
+        p.textFaint = rgba255(235, 235, 245, 86);
+        p.stroke = rgba255(255, 255, 255, 26);
+        p.strokeStrong = rgba255(255, 255, 255, 62);
+        p.chip = rgba255(58, 58, 60, 225);
+        p.shadow = rgba255(0, 0, 0, 150);
+        p.onAccent = rgb(255, 255, 255);
+        p.scrim = rgba255(0, 0, 0, 152);
+        p.danger = rgb(255, 69, 58);
+        p.warning = rgb(255, 159, 10);
+        p.success = rgb(48, 209, 88);
+        p.widgetTop = rgb(28, 28, 30);
+        p.widgetBot = rgb(28, 28, 30);
+        p.cornerScale = 1.28f;
         customWidget = true;
     } else if (themeId == "win98") {
+        // Classic Windows 98: beveled gray chrome, navy selection, zero gradients.
+        p.chrome = ThemeChrome::Win98;
         p.accent = rgb(0, 0, 128);
-        p.accent2 = rgb(16, 132, 208);
-        p.glass = rgba255(192, 192, 192, 248);
-        p.glassStrong = rgba255(212, 208, 200, 250);
-        p.text = rgb(16, 16, 16);
+        p.accent2 = rgb(0, 0, 128);
+        p.glass = rgba255(192, 192, 192, 255);
+        p.glassStrong = rgba255(212, 208, 200, 255);
+        p.text = rgb(0, 0, 0);
         p.textDim = rgb(64, 64, 64);
         p.textFaint = rgb(110, 110, 110);
-        p.stroke = rgba255(128, 128, 128, 200);
-        p.strokeStrong = rgba255(64, 64, 64, 230);
-        p.chip = rgba255(255, 255, 255, 100);
-        p.shadow = rgba255(0, 0, 0, 90);
+        p.stroke = rgba255(128, 128, 128, 255);
+        p.strokeStrong = rgba255(64, 64, 64, 255);
+        p.chip = rgb(223, 223, 223);
+        p.shadow = rgba255(0, 0, 0, 0);
         p.onAccent = rgb(255, 255, 255);
-        p.scrim = rgba255(0, 128, 128, 220);
-        p.widgetTop = rgb(212, 208, 200);
+        p.scrim = rgba255(0, 0, 0, 120);
+        p.danger = rgb(196, 0, 0);
+        p.warning = rgb(176, 104, 0);
+        p.success = rgb(0, 128, 0);
+        p.widgetTop = rgb(192, 192, 192);
         p.widgetBot = rgb(192, 192, 192);
         p.cornerScale = 0.0f;
         p.dark = false;
         p.retroBevel = true;
         customWidget = true;
     } else if (themeId == "macos") {
+        p.chrome = ThemeChrome::MacOS;
         p.accent = rgb(10, 132, 255);
-        p.accent2 = rgb(100, 210, 255);
+        p.accent2 = rgb(10, 132, 255);
         p.glass = rgba255(244, 246, 251, 205);
         p.glassStrong = rgba255(250, 251, 255, 236);
         p.text = rgb(22, 24, 29);
@@ -440,6 +614,7 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.dark = false;
         customWidget = true;
     } else if (themeId == "psp") {
+        p.chrome = ThemeChrome::PSP;
         p.accent = rgb(56, 160, 255);
         p.accent2 = rgb(100, 215, 255);
         p.glass = rgba255(5, 9, 20, 220);
@@ -464,7 +639,7 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
     }
 
     if (accentId != "auto" && !accentId.empty()) {
-        for (const AccentDef &a : accentDefs()) {
+        for (const AccentDef &a : accentDefsForTheme(themeId)) {
             if (accentId == a.id) {
                 p.accent = a.color;
                 p.accent2 = a.color2;
@@ -472,20 +647,67 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
             }
         }
     }
+    const bool flat = p.chrome == ThemeChrome::Win98;
+    if (flat) p.accent2 = p.accent;
     if (!customWidget) {
         p.widgetTop = mixc(rgb(20, 27, 56), p.accent, 0.16f);
         p.widgetBot = mixc(rgb(8, 11, 24), p.accent2, 0.13f);
     }
-    p.onAccent = themeId == "win98" || themeId == "macos" ? rgb(255, 255, 255)
-                 : (p.dark && themeId != "psp" ? rgba255(7, 16, 24) : rgb(4, 10, 22));
-    if (themeId == "psp") p.onAccent = rgb(4, 10, 22);
+    // Pick a readable foreground for accent-filled controls.
+    const float lum = (0.299f * p.accent.r + 0.587f * p.accent.g + 0.114f * p.accent.b) / 255.0f;
+    if (p.chrome == ThemeChrome::Win98 || p.chrome == ThemeChrome::PSP) {
+        p.onAccent = lum > 0.60f ? rgb(4, 10, 18) : rgb(255, 255, 255);
+    } else if (p.chrome == ThemeChrome::Socoma || p.chrome == ThemeChrome::MacOS) {
+        // Apple system colours: yellow/green/orange take dark glyphs, blue/purple/pink/red white.
+        p.onAccent = lum > 0.58f ? rgb(0, 0, 0) : rgb(255, 255, 255);
+    } else {
+        p.onAccent = lum > 0.66f ? rgb(7, 16, 24) : rgb(255, 255, 255);
+    }
     p.accentSoft = alphaOf(p.accent, 46);
     return p;
 }
 
 bool gWallpaperEffects = true;
 
+namespace {
+std::map<std::string, Image> &customWallpapers() {
+    static std::map<std::string, Image> m;
+    return m;
+}
+} // namespace
+
+bool isAlbumWallpaperId(const std::string &id) { return id.rfind("album:", 0) == 0; }
+
+void setCustomWallpaper(const std::string &id, Image image) {
+    if (image.valid()) customWallpapers()[id] = std::move(image);
+    else customWallpapers().erase(id);
+}
+
+bool hasCustomWallpaper(const std::string &id) {
+    auto it = customWallpapers().find(id);
+    return it != customWallpapers().end() && it->second.valid();
+}
+
 const Image &wallpaperImage(const std::string &id) {
+    if (isAlbumWallpaperId(id)) {
+        auto &custom = customWallpapers();
+        auto it = custom.find(id);
+        if (it != custom.end() && it->second.valid()) return it->second;
+        // Placeholder until the screenshot is decoded (or when the file is gone).
+        auto ph = custom.find("__placeholder__");
+        if (ph == custom.end()) {
+            Image img;
+            img.reset(64, 36);
+            for (int y = 0; y < 36; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    img.px[static_cast<size_t>(y) * 64 + static_cast<size_t>(x)] =
+                        mixc(rgb(22, 22, 28), rgb(44, 44, 54), static_cast<float>(y) / 35.0f);
+                }
+            }
+            ph = custom.emplace("__placeholder__", std::move(img)).first;
+        }
+        return ph->second;
+    }
     static std::map<std::string, Image> cache;
     const std::string key = id + (gWallpaperEffects ? "|fx" : "|plain");
     auto it = cache.find(key);

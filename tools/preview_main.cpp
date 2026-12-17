@@ -875,7 +875,7 @@ static void scnReview() {
         }
     }
     // Full-design theme review: desktop, settings, library, tools, profiles and picker.
-    for (const char *theme : {"win98", "socoma", "macos", "psp"}) {
+    for (const char *theme : {"win98", "socoma", "macos", "psp", "switch", "vita"}) {
         const std::string id = theme;
         std::string cfg = makeCfg(id, "auto", "ru", 0);
         cfg = replaceOnce(cfg, "\"wallpaper\": \"aurora\"", "\"wallpaper\": \"" + id + "\"");
@@ -907,6 +907,15 @@ static void scnReview() {
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("review_" + id + "_06_picker");
+        s.press(Btn::Back);
+        s.settle(10, 0.02f);
+        s.press(Btn::Back);
+        s.settle(10, 0.02f);
+        s.tap(452.0f, 659.0f);
+        s.settle(10, 0.02f);
+        s.tap(640.0f, 38.0f); // desktop manager (overlay panel)
+        s.settle(14, 0.02f);
+        s.shot("review_" + id + "_07_desktop_manager");
     }
 }
 

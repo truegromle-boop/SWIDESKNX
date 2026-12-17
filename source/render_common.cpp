@@ -63,6 +63,13 @@ void App::drawGlass(Canvas &c, float x, float y, float w, float h, float r, bool
         c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
         return;
     }
+    if (pal_.chrome == ThemeChrome::SwitchHome) {
+        // Nintendo Switch HOME: flat charcoal panel with a thin light frame, no gradient or shadow.
+        c.fillRoundRect(x, y, w, h, r, base);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.0f,
+                          strong ? rgba255(255, 255, 255, 66) : rgba255(255, 255, 255, 40));
+        return;
+    }
     if (pal_.chrome == ThemeChrome::PSP) {
         // PSP XMB: glossy dark-blue glass with a bright specular top band and blue rim.
         if (shadow) c.softShadow(x, y + 8.0f, w, h, r, 24.0f, 2.0f, pal_.shadow);
@@ -306,9 +313,11 @@ void App::drawTopBar(Canvas &c) {
     if (sp) {
         if (sp->avatarValid && sp->avatar.valid()) {
             c.drawImageCover(sp->avatar, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, 1.0f);
-            c.strokeCircle(ax, ay, 16.5f, 1.2f, alphaOf(pal_.text, 70));
+            c.strokeCircle(ax, ay, 17.0f, 1.8f, alphaOf(pal_.accent, 185));
+            c.strokeCircle(ax, ay, 18.3f, 1.0f, alphaOf(pal_.text, 42));
         } else {
             ui::roundVGrad(c, ax - 16.0f, ay - 16.0f, 32.0f, 32.0f, 16.0f, pal_.accent, pal_.accent2);
+            c.strokeCircle(ax, ay, 17.0f, 1.5f, alphaOf(rgb(255, 255, 255), 96));
             std::string initial = "?";
             auto cps = utf8Decode(sp->nickname);
             if (!cps.empty()) {
@@ -324,22 +333,42 @@ void App::drawTopBar(Canvas &c) {
         ps.weight = FontWeight::SemiBold;
         ps.size = 14.5f;
         ps.color = pal_.text;
-        textVL(c, 74.0f, 14.0f, 48.0f, ps, text_.ellipsize(150.0f, ps, sp->nickname));
+        textVL(c, 74.0f, 14.0f, 48.0f, ps, text_.ellipsize(124.0f, ps, sp->nickname));
     } else {
         c.fillCircle(ax, ay, 16.0f, alphaOf(pal_.textDim, 60));
         drawIcon(c, Icon::Sparkles, ax, ay, 17.0f, pal_.textDim);
         TextStyle ps{FontWeight::Medium, 14.0f, pal_.textDim};
         textVL(c, 74.0f, 14.0f, 48.0f, ps, tr("Профиль", "Profile"));
     }
+    drawIcon(c, Icon::ChevronDown, 218.0f, 38.0f, 13.0f, alphaOf(pal_.textDim, 190));
 
     // Quick shortcuts on the right: system gallery, controllers, DeskNX settings.
+    // Round glass buttons with a tinted icon disc; the active one becomes a solid accent pill.
     const Icon toolIcons[3] = {Icon::Folder, Icon::Gamepad, Icon::Settings};
     for (int i = 0; i < 3; ++i) {
         const float bx = 800.0f + static_cast<float>(i) * 52.0f;
+        const float cxq = bx + 22.0f, cyq = 38.0f;
         const bool active = (i == 2 && screen_ == Screen::Settings && overlay_ == Overlay::None);
-        drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 14.0f, active, true);
-        if (active) c.strokeRoundRect(bx + 1.0f, 17.0f, 42.0f, 42.0f, 13.0f, 1.6f, pal_.accent);
-        drawIcon(c, toolIcons[i], bx + 22.0f, 38.0f, 20.0f, active ? pal_.accent : pal_.text);
+        if (active) {
+            if (!gUiStyle.noShadows)
+                c.softShadow(bx, 17.0f, 44.0f, 44.0f, 22.0f, 14.0f, 2.0f, alphaOf(pal_.accent, 92));
+            ui::roundVGrad(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, pal_.accent, pal_.accent2);
+            if (pal_.chrome != ThemeChrome::SwitchHome && pal_.chrome != ThemeChrome::Win98) {
+                c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.0f, alphaOf(rgb(255, 255, 255), 92));
+                ui::roundVGrad(c, bx + 2.0f, 18.0f, 40.0f, 19.0f, 19.0f, alphaOf(rgb(255, 255, 255), 48),
+                               alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
+            } else if (pal_.chrome == ThemeChrome::SwitchHome) {
+                c.strokeRoundRect(bx + 0.5f, 16.5f, 43.0f, 43.0f, 21.5f, 1.2f, alphaOf(rgb(255, 255, 255), 90));
+            }
+            drawIcon(c, toolIcons[i], cxq, cyq, 21.0f, pal_.onAccent);
+        } else {
+            drawGlass(c, bx, 16.0f, 44.0f, 44.0f, 22.0f, false, true);
+            if (!pal_.retroBevel && pal_.chrome != ThemeChrome::SwitchHome) {
+                c.fillCircle(cxq, cyq, 15.0f, alphaOf(pal_.text, pal_.dark ? 18 : 24));
+                c.strokeCircle(cxq, cyq, 15.0f, 1.0f, alphaOf(pal_.text, 38));
+            }
+            drawIcon(c, toolIcons[i], cxq, cyq, 20.0f, pal_.text);
+        }
     }
 
     // Center pill: desktop switcher on the desktop, section title elsewhere.
@@ -352,9 +381,9 @@ void App::drawTopBar(Canvas &c) {
             const float bx = side == 0 ? pillX + 24.0f : pillX + pillW - 24.0f;
             const float by = pillY + pillH * 0.5f;
             const bool can = n > 1;
-            c.fillCircle(bx, by, 14.0f, rgba255(255, 255, 255, pal_.dark ? 18 : 70));
-            c.strokeCircle(bx, by, 14.0f, 1.0f, alphaOf(pal_.text, 50));
-            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 15.0f,
+            c.fillCircle(bx, by, 15.0f, alphaOf(pal_.accent, can ? 34 : 14));
+            c.strokeCircle(bx, by, 15.0f, 1.2f, alphaOf(pal_.accent, can ? 130 : 44));
+            drawIcon(c, side == 0 ? Icon::ChevronLeft : Icon::ChevronRight, bx, by, 16.0f,
                      can ? pal_.text : pal_.textFaint);
         }
         const std::string name = n > 0 ? config_.desktops[static_cast<size_t>(di)].name : "";
@@ -560,12 +589,19 @@ void App::drawDock(Canvas &c) {
         float gx = tx + (tabW - groupW) * 0.5f;
         float gcy = ty + th * 0.5f;
         if (active) {
+            if (!gUiStyle.noShadows)
+                c.softShadow(tx, ty + 2.0f, tabW, th, th * 0.5f, 14.0f, 2.0f, alphaOf(pal_.accent, 82));
             ui::roundVGrad(c, tx, ty, tabW, th, th * 0.5f, pal_.accent, pal_.accent2);
-            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
-                pal_.chrome == ThemeChrome::Socoma)
+            if (pal_.chrome != ThemeChrome::Win98 && pal_.chrome != ThemeChrome::SwitchHome) {
                 c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
-                                  alphaOf(rgb(255, 255, 255), 80));
-            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.0f, pal_.onAccent);
+                                  alphaOf(rgb(255, 255, 255), 86));
+                ui::roundVGrad(c, tx + 2.0f, ty + 1.5f, tabW - 4.0f, th * 0.46f, th * 0.5f - 1.5f,
+                               alphaOf(rgb(255, 255, 255), 48), alphaOf(rgb(255, 255, 255), 0), 0.0f, 1.0f);
+            } else if (pal_.chrome == ThemeChrome::SwitchHome) {
+                c.strokeRoundRect(tx + 0.5f, ty + 0.5f, tabW - 1.0f, th - 1.0f, th * 0.5f - 0.5f, 1.0f,
+                                  alphaOf(rgb(255, 255, 255), 86));
+            }
+            drawIcon(c, tabs[i].icon, gx + 9.0f, gcy, 18.5f, pal_.onAccent);
             ts.color = pal_.onAccent;
             textVL(c, gx + 26.0f, ty, th, ts, label);
         } else {
@@ -574,8 +610,10 @@ void App::drawDock(Canvas &c) {
             textVL(c, gx + 26.0f, ty, th, ts, label);
         }
         if (focusArea_ == FocusArea::Dock && dockFocus_ == i && overlay_ == Overlay::None) {
-            if (pal_.chrome == ThemeChrome::Glass || pal_.chrome == ThemeChrome::MacOS ||
-                pal_.chrome == ThemeChrome::Socoma)
+            if (!active) {
+                c.fillRoundRect(tx, ty, tabW, th, th * 0.5f, alphaOf(pal_.text, pal_.dark ? 20 : 24));
+            }
+            if (!gUiStyle.noShadows)
                 c.softShadow(tx - 1.0f, ty - 1.0f, tabW + 2.0f, th + 2.0f, th * 0.5f + 1.0f, 12.0f, 2.0f,
                              alphaOf(pal_.accent, 110));
             c.strokeRoundRect(tx - 1.5f, ty - 1.5f, tabW + 3.0f, th + 3.0f, th * 0.5f + 1.5f, 2.2f, pal_.accent);

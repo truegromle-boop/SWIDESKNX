@@ -353,7 +353,7 @@ Config defaultConfig(Lang lang) {
 
 static bool knownTheme(const std::string &s) {
     return s == "aurora" || s == "sunset" || s == "mint" || s == "mono" || s == "socoma" || s == "win98" ||
-           s == "macos" || s == "psp";
+           s == "macos" || s == "psp" || s == "switch" || s == "vita";
 }
 static bool knownAccent(const std::string &s) {
     return s == "auto" || s == "mint" || s == "sky" || s == "lavender" || s == "coral" || s == "amber" ||
@@ -362,7 +362,8 @@ static bool knownAccent(const std::string &s) {
 static bool knownWallpaper(const std::string &s) {
     if (s.rfind("album:", 0) == 0) return s.size() > 8 && s.size() < 512;
     return s == "aurora" || s == "dusk" || s == "ocean" || s == "ember" || s == "forest" || s == "mono" ||
-           s == "socoma" || s == "win98" || s == "macos" || s == "psp" || s == "winclouds" || s == "winteal";
+           s == "socoma" || s == "win98" || s == "macos" || s == "psp" || s == "winclouds" || s == "winteal" ||
+           s == "switch" || s == "vita";
 }
 
 static std::string getStr(const json &j, const char *key, const std::string &def) {

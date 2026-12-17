@@ -60,6 +60,77 @@ inline void roundVGrad(Canvas &c, float x, float y, float w, float h, float r, R
     roundVGradRaw(c, x, y, w, h, r, top, bottom, t0, t1);
 }
 
+// Raw rounded-rectangle helpers that ignore gUiStyle.cornerScale. Used for
+// specific Windows-style title plates in Win98 where the rest of the chrome is square.
+inline bool roundedRowExtentNoScale(float x, float y, float w, float h, float r, float fy, float &xl, float &xr) {
+    if (w <= 0.0f || h <= 0.0f || fy <= y || fy >= y + h) return false;
+    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    const float cx = x + w * 0.5f;
+    float half = w * 0.5f;
+    float dy = 0.0f;
+    if (fy < y + r) dy = (y + r) - fy;
+    else if (fy > y + h - r) dy = fy - (y + h - r);
+    if (dy > 0.0f) {
+        if (dy >= r) return false;
+        half = (w * 0.5f - r) + std::sqrt(std::max(0.0f, r * r - dy * dy));
+    }
+    xl = cx - half;
+    xr = cx + half;
+    return xr > xl;
+}
+
+inline void roundRectRaw(Canvas &c, float x, float y, float w, float h, float r, RGBA col) {
+    if (col.a == 0 || w <= 0.0f || h <= 0.0f) return;
+    const int y0 = std::max(0, static_cast<int>(std::floor(y)));
+    const int y1 = std::min(c.h, static_cast<int>(std::ceil(y + h)));
+    for (int yy = y0; yy < y1; ++yy) {
+        float xl = 0.0f, xr = 0.0f;
+        if (!roundedRowExtentNoScale(x, y, w, h, r, static_cast<float>(yy) + 0.5f, xl, xr)) continue;
+        c.fillSpanAA(xl, xr, yy, col);
+    }
+}
+
+inline void roundGradRaw(Canvas &c, float x, float y, float w, float h, float r, RGBA top, RGBA bottom,
+                         float t0 = 0.0f, float t1 = 1.0f) {
+    if ((top.a == 0 && bottom.a == 0) || w <= 0.0f || h <= 0.0f) return;
+    const float y0 = y + t0 * h, y1 = y + t1 * h;
+    const float span = std::max(1.0f, y1 - y0);
+    const int ya = std::max(0, static_cast<int>(std::floor(y)));
+    const int yb = std::min(c.h, static_cast<int>(std::ceil(y + h)));
+    for (int yy = ya; yy < yb; ++yy) {
+        float xl = 0.0f, xr = 0.0f;
+        if (!roundedRowExtentNoScale(x, y, w, h, r, static_cast<float>(yy) + 0.5f, xl, xr)) continue;
+        const float t = clamp01((static_cast<float>(yy) + 0.5f - y0) / span);
+        const RGBA col = mixc(top, bottom, t);
+        if (col.a == 0) continue;
+        c.fillSpanAA(xl, xr, yy, col);
+    }
+}
+
+inline void roundStrokeRaw(Canvas &c, float x, float y, float w, float h, float r, float thickness, RGBA col) {
+    if (col.a == 0 || w <= 0.0f || h <= 0.0f || thickness <= 0.0f) return;
+    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    const float ht = thickness * 0.5f;
+    const float ox = x - ht, oy = y - ht, ow = w + thickness, oh = h + thickness;
+    const float orad = std::max(0.0f, r + ht);
+    const float ix = x + ht, iy = y + ht, iw = w - thickness, ih = h - thickness;
+    const float irad = std::max(0.0f, r - ht);
+    const int y0 = std::max(0, static_cast<int>(std::floor(oy - ht - 1.0f)));
+    const int y1 = std::min(c.h, static_cast<int>(std::ceil(oy + oh + ht + 1.0f)));
+    for (int yy = y0; yy < y1; ++yy) {
+        const float fy = static_cast<float>(yy) + 0.5f;
+        float xl = 0.0f, xr = 0.0f;
+        if (!roundedRowExtentNoScale(ox, oy, ow, oh, orad, fy, xl, xr)) continue;
+        float xli = 0.0f, xri = 0.0f;
+        if (iw <= 0.0f || ih <= 0.0f || !roundedRowExtentNoScale(ix, iy, iw, ih, irad, fy, xli, xri)) {
+            c.fillSpanAA(xl, xr, yy, col);
+            continue;
+        }
+        if (xli > xl) c.fillSpanAA(xl, xli, yy, col);
+        if (xr > xri) c.fillSpanAA(xri, xr, yy, col);
+    }
+}
+
 // Soft radial glow clipped to a rounded rectangle.
 inline void roundGlow(Canvas &c, float x, float y, float w, float h, float r, float gx, float gy, float gr, RGBA color) {
     if (gUiStyle.flatGlow) return;

@@ -38,7 +38,7 @@ int indexOfTheme(const std::string &id);
 int indexOfWallpaper(const std::string &id);
 int indexOfAccent(const std::string &id);
 
-enum class ThemeChrome { Glass = 0, Win98 = 1, Socoma = 2, MacOS = 3, PSP = 4 };
+enum class ThemeChrome { Glass = 0, Win98 = 1, Socoma = 2, MacOS = 3, PSP = 4, SwitchHome = 5, Vita = 6 };
 
 struct Palette {
     ThemeChrome chrome = ThemeChrome::Glass;

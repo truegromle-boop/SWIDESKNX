@@ -213,7 +213,8 @@ void App::drawCardCover(Canvas &c, const Card &card, const LibraryItem *it, cons
     }
 
     bool hb = it ? it->type == ObjType::Homebrew : card.snapshotType == ObjType::Homebrew;
-    RGBA ink = (light || accent) ? rgba255(20, 26, 44, alpha) : rgba255(255, 255, 255, alpha);
+    RGBA ink = accent ? RGBA{pal_.onAccent.r, pal_.onAccent.g, pal_.onAccent.b, alpha}
+                      : (light ? rgba255(20, 26, 44, alpha) : rgba255(255, 255, 255, alpha));
     RGBA circFill = (light || accent) ? rgba255(255, 255, 255, static_cast<uint8_t>((light ? 160 : 66) * opacity))
                                       : rgba255(255, 255, 255, static_cast<uint8_t>(28 * opacity));
     RGBA circStroke = (light || accent) ? rgba255(20, 26, 44, static_cast<uint8_t>((light ? 30 : 0) * opacity))
@@ -251,7 +252,14 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
     std::string style = "auto";
     auto st = config_.items.find(card.itemId);
     if (st != config_.items.end() && isValidCoverStyle(st->second.cover)) style = st->second.cover;
-    const bool light = style == "light", accent = style == "accent", dark = style == "dark";
+    const bool isWin98 = pal_.chrome == ThemeChrome::Win98;
+    const bool accent = style == "accent";
+    // In Win98 every non-accent widget uses the classic gray window body, so the
+    // text must stay dark there. On dark faces (including macOS "dark" style) the
+    // ink is always white - never black-on-dark.
+    const bool light = style == "light" || (isWin98 && !accent);
+    const bool dark = style == "dark";
+    const bool darkFaceInk = !light && (pal_.dark || dark);
 
     RGBA ink, dim, track, fillCol, accentCol, chipFill, chipStroke;
     if (accent) {
@@ -271,12 +279,12 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
         chipFill = rgba255(255, 255, 255, 196);
         chipStroke = rgba255(20, 26, 44, 30);
     } else {
-        ink = pal_.text;
-        dim = pal_.textDim;
-        track = alphaOf(pal_.text, 40);
+        ink = darkFaceInk ? rgb(255, 255, 255) : pal_.text;
+        dim = darkFaceInk ? rgba255(255, 255, 255, 186) : pal_.textDim;
+        track = alphaOf(ink, 40);
         fillCol = pal_.accent;
         accentCol = pal_.accent;
-        chipFill = pal_.chip;
+        chipFill = dark ? rgba255(255, 255, 255, 34) : pal_.chip;
         chipStroke = pal_.strokeStrong;
     }
 
@@ -297,38 +305,53 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
     }
     top.a = bot.a = 255;
     if (pal_.chrome == ThemeChrome::Socoma) {
-        // SOCOMA (Apple-style): frosted dark system widget card with a soft hairline.
-        RGBA fill = accent ? top : pal_.widgetTop;
+        // SOCOMA (Apple-style): light/dark/accent widget faces adapt to the chosen style,
+        // matching the ink colour calculated above (no black text on a dark face).
+        RGBA fill = accent ? top : (light ? rgb(242, 242, 247) : (dark ? rgb(10, 10, 12) : pal_.widgetTop));
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, fill);
         c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.0f,
-                          accent ? rgba255(255, 255, 255, 82) : rgba255(255, 255, 255, 30));
+                          accent ? rgba255(255, 255, 255, 82) : (light ? rgba255(0, 0, 0, 34) : rgba255(255, 255, 255, 30)));
     } else if (pal_.retroBevel) {
-        c.fillRect(r.x, r.y, r.w, r.h, top);
-        c.fillRect(r.x, r.y, r.w, 2.0f, rgb(255, 255, 255));
-        c.fillRect(r.x, r.y, 2.0f, r.h, rgb(255, 255, 255));
-        c.fillRect(r.x, r.y + r.h - 2.0f, r.w, 2.0f, rgb(64, 64, 64));
-        c.fillRect(r.x + r.w - 2.0f, r.y, 2.0f, r.h, rgb(64, 64, 64));
-        c.fillRect(r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, 1.0f, rgb(223, 223, 223));
-        c.fillRect(r.x + 2.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(223, 223, 223));
-        c.fillRect(r.x + 2.0f, r.y + r.h - 3.0f, r.w - 4.0f, 1.0f, rgb(128, 128, 128));
-        c.fillRect(r.x + r.w - 3.0f, r.y + 2.0f, 1.0f, r.h - 4.0f, rgb(128, 128, 128));
+        // Win98: classic gray rounded plate with a beveled frame (raw rounding so the
+        // theme's square cornerScale does not flatten it).
+        const RGBA face = accent ? pal_.accent : rgb(212, 208, 200);
+        ui::roundRectRaw(c, r.x, r.y, r.w, r.h, 10.0f, face);
+        ui::roundStrokeRaw(c, r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, 10.0f, 1.6f, rgb(128, 128, 128));
+    } else if (pal_.chrome == ThemeChrome::SwitchHome) {
+        // Nintendo Switch HOME widget: flat charcoal tile with a thin light frame.
+        const RGBA face = accent ? pal_.accent : (light ? rgb(244, 244, 246) : (dark ? rgb(24, 24, 26) : pal_.widgetTop));
+        c.fillRoundRect(r.x, r.y, r.w, r.h, radius, face);
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, std::max(0.0f, radius - 0.5f), 1.3f,
+                          accent ? rgba255(255, 255, 255, 96) : (light ? rgba255(0, 0, 0, 40) : rgba255(255, 255, 255, 56)));
     } else if (pal_.chrome == ThemeChrome::PSP) {
-        // PSP XMB widget: glossy dark-blue glass card with blue bloom and bright rim.
-        const RGBA wt = accent ? pal_.accent : pal_.widgetTop;
-        const RGBA wb = accent ? pal_.accent2 : pal_.widgetBot;
+        // PSP XMB widget: glossy glass card (light, dark or accent face).
+        RGBA wt, wb;
+        if (accent) {
+            wt = pal_.accent;
+            wb = pal_.accent2;
+        } else if (light) {
+            wt = rgb(244, 249, 255);
+            wb = rgb(190, 212, 244);
+        } else if (dark) {
+            wt = rgb(4, 8, 20);
+            wb = rgb(1, 3, 10);
+        } else {
+            wt = pal_.widgetTop;
+            wb = pal_.widgetBot;
+        }
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(wb.r, wb.g, wb.b, 255));
         ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, wt, wb);
         ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.20f, r.y + r.h * 0.96f,
-                      std::max(r.w, r.h) * 0.55f, alphaOf(pal_.accent, 86));
+                      std::max(r.w, r.h) * 0.55f, alphaOf(pal_.accent, light ? 38 : 86));
         ui::roundGlow(c, r.x, r.y, r.w, r.h, radius, r.x + r.w * 0.82f, r.y + r.h * 0.12f,
-                      std::max(r.w, r.h) * 0.48f, rgba255(160, 220, 255, 42));
+                      std::max(r.w, r.h) * 0.48f, rgba255(160, 220, 255, light ? 24 : 42));
         const float hlH = std::min(r.h * 0.46f, 56.0f);
         if (hlH > 6.0f) {
             ui::roundVGrad(c, r.x + 2.0f, r.y + 2.0f, r.w - 4.0f, hlH, std::max(0.0f, radius - 2.0f),
-                           rgba255(180, 225, 255, 58), rgba255(180, 225, 255, 0), 0.0f, 1.0f);
+                           rgba255(180, 225, 255, light ? 84 : 58), rgba255(180, 225, 255, 0), 0.0f, 1.0f);
         }
         c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, radius - 0.5f, 1.4f,
-                          rgba255(140, 205, 255, 130));
+                          light ? rgba255(255, 255, 255, 150) : rgba255(140, 205, 255, 130));
     } else {
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, rgba255(top.r, top.g, top.b, 255));
         ui::roundVGrad(c, r.x, r.y, r.w, r.h, radius, top, bot);
@@ -350,20 +373,57 @@ void App::drawWidget(Canvas &c, const LibraryItem *it, const Card &card, const R
                           (light || accent) ? rgba255(255, 255, 255, 96) : rgba255(255, 255, 255, 42));
     }
 
-    // Widget name chip (top-left).
+    // Widget name plate (top-left).
     const bool compactW = r.w < 220.0f;
-    const float chipH = compactW ? 24.0f : 26.0f;
     const std::string wname = widgetName(kind);
-    TextStyle cts{accent ? FontWeight::SemiBold : FontWeight::SemiBold, compactW ? 11.5f : 12.5f, ink};
-    float ctw = text_.width(cts, wname);
-    float chipW = 10.0f + 14.0f + 6.0f + ctw + 12.0f;
-    float chipX = r.x + 14.0f, chipY = r.y + 14.0f;
-    c.fillRoundRect(chipX, chipY, chipW, chipH, chipH * 0.5f, chipFill);
-    c.strokeRoundRect(chipX + 0.5f, chipY + 0.5f, chipW - 1.0f, chipH - 1.0f, chipH * 0.5f, 1.0f, chipStroke);
-    drawWidgetGlyph(c, kind, chipX + 17.0f, chipY + chipH * 0.5f, 14.0f, ink);
-    textVL(c, chipX + 30.0f, chipY, chipH, cts, wname);
-
-    const float cTop = chipY + chipH + 10.0f;
+    float cTop = 0.0f;
+    if (isWin98) {
+        // Authentic Windows title-bar plate for Win98 widgets: rounded blue bar
+        // with a window icon, bold white title and beveled window control buttons.
+        const float barX = r.x + 5.0f, barY = r.y + 5.0f;
+        const float barW = std::max(40.0f, r.w - 10.0f);
+        const float barH = compactW ? 24.0f : 27.0f;
+        const float barR = 6.0f;
+        ui::roundRectRaw(c, barX, barY, barW, barH, barR, pal_.accent);
+        ui::roundStrokeRaw(c, barX + 0.5f, barY + 0.5f, barW - 1.0f, barH - 1.0f, barR, 1.0f,
+                           rgba255(255, 255, 255, accent ? 90 : 140));
+        const float btnW = compactW ? 13.0f : 15.0f, btnH = compactW ? 14.0f : 16.0f, btnGap = 2.0f;
+        const int btnCount = compactW ? 1 : (barW >= 150.0f ? 3 : 1);
+        float bx = barX + barW - 4.0f - btnW;
+        const float by = barY + (barH - btnH) * 0.5f;
+        for (int b = 0; b < btnCount; ++b) {
+            c.fillRoundRect(bx, by, btnW, btnH, 2.0f, rgb(212, 208, 200));
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, btnW - 1.0f, btnH - 1.0f, 2.0f, 1.0f, rgb(255, 255, 255));
+            const RGBA gcol = rgb(0, 0, 0);
+            if (b == 0) {
+                c.line(bx + 3.5f, by + 3.5f, bx + btnW - 3.5f, by + btnH - 3.5f, 1.4f, gcol);
+                c.line(bx + btnW - 3.5f, by + 3.5f, bx + 3.5f, by + btnH - 3.5f, 1.4f, gcol);
+            } else if (b == 1) {
+                c.strokeRoundRect(bx + 3.5f, by + 3.5f, btnW - 7.0f, btnH - 7.0f, 0.0f, 1.2f, gcol);
+            } else {
+                c.fillRect(bx + 3.5f, by + btnH - 5.0f, btnW - 7.0f, 1.6f, gcol);
+            }
+            bx -= btnW + btnGap;
+        }
+        const float btnLeft = btnCount > 0 ? bx + btnW + btnGap : barX + barW;
+        const float titleX = barX + 22.0f;
+        drawWidgetGlyph(c, kind, barX + 12.0f, barY + barH * 0.5f, 13.0f, pal_.onAccent);
+        TextStyle wts{FontWeight::Bold, compactW ? 11.0f : 12.5f, pal_.onAccent};
+        const float titleMaxW = std::max(20.0f, btnLeft - titleX - 4.0f);
+        textVL(c, titleX, barY, barH, wts, text_.ellipsize(titleMaxW, wts, wname));
+        cTop = barY + barH + 8.0f;
+    } else {
+        const float chipH = compactW ? 24.0f : 26.0f;
+        TextStyle cts{FontWeight::SemiBold, compactW ? 11.5f : 12.5f, ink};
+        float ctw = text_.width(cts, wname);
+        float chipW = 10.0f + 14.0f + 6.0f + ctw + 12.0f;
+        float chipX = r.x + 14.0f, chipY = r.y + 14.0f;
+        c.fillRoundRect(chipX, chipY, chipW, chipH, chipH * 0.5f, chipFill);
+        c.strokeRoundRect(chipX + 0.5f, chipY + 0.5f, chipW - 1.0f, chipH - 1.0f, chipH * 0.5f, 1.0f, chipStroke);
+        drawWidgetGlyph(c, kind, chipX + 17.0f, chipY + chipH * 0.5f, 14.0f, ink);
+        textVL(c, chipX + 30.0f, chipY, chipH, cts, wname);
+        cTop = chipY + chipH + 10.0f;
+    }
     const float cBot = r.y + r.h - 16.0f;
     const float cH = cBot - cTop;
     const float leftX = r.x + 20.0f, rightX = r.x + r.w - 20.0f, innerW = r.w - 40.0f;
@@ -1297,26 +1357,34 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     c.softShadow(r.x, r.y + (held ? 10.0f : 5.0f), r.w, r.h, radius, focused ? 18.0f : 14.0f, held ? 5.0f : 2.0f, pal_.shadow);
 
     drawCardCover(c, card, it, r, radius, opacity, r.h <= 166.0f);
+    if (pal_.chrome == ThemeChrome::SwitchHome) {
+        // HOS tile frame: crisp thin light border around every game/homebrew tile.
+        c.strokeRoundRect(r.x + 0.5f, r.y + 0.5f, r.w - 1.0f, r.h - 1.0f, std::max(0.0f, radius - 0.5f), 1.5f,
+                          rgba255(255, 255, 255, 86));
+    }
 
     std::string style = "auto";
     auto st = config_.items.find(card.itemId);
     if (st != config_.items.end() && isValidCoverStyle(st->second.cover)) style = st->second.cover;
-    // Win98 auto tiles use the bright classic gray style with dark ink instead of
-    // the dark glass cover look.
+    // Win98 auto/dark tiles get a classic blue Windows title plate with white text
+    // (never dark ink on a dark cover); explicit "light" style keeps a light caption.
     const bool winTile = pal_.chrome == ThemeChrome::Win98;
-    const bool light = style == "light" || (winTile && style == "auto");
+    const bool winClassic = winTile && (style == "auto" || style == "dark");
+    const bool light = style == "light";
     const bool compact = r.h <= 166.0f;
-    RGBA ink = light ? ui::inkDark() : rgb(255, 255, 255);
-    RGBA inkDim = light ? ui::inkDarkDim() : ui::whiteDim();
+    RGBA ink = winClassic ? rgb(255, 255, 255) : (light ? ui::inkDark() : rgb(255, 255, 255));
+    RGBA inkDim = winClassic ? rgba255(255, 255, 255, 205) : (light ? ui::inkDarkDim() : ui::whiteDim());
 
     // Legibility scrim at the bottom. Always a real gradient: a solid flat fill
     // here covered the whole tile and made Win98 game cards very dark.
-    if (light) {
-        ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(244, 244, 240, 0), rgba255(232, 232, 226, 242),
-                          compact ? 0.46f : 0.50f, 1.0f);
-    } else {
-        ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(4, 7, 16, 0), rgba255(4, 7, 16, 214),
-                          compact ? 0.30f : 0.42f, 1.0f);
+    if (!winClassic) {
+        if (light) {
+            ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(244, 244, 240, 0), rgba255(232, 232, 226, 242),
+                              compact ? 0.46f : 0.50f, 1.0f);
+        } else {
+            ui::roundVGradRaw(c, r.x, r.y, r.w, r.h, radius, rgba255(4, 7, 16, 0), rgba255(4, 7, 16, 214),
+                              compact ? 0.30f : 0.42f, 1.0f);
+        }
     }
 
     // Type badge (Homebrew only; widgets have their name chip).
@@ -1342,7 +1410,42 @@ void App::drawDesktopCard(Canvas &c, int index, const Card &card, const RectF &r
     // Title + subtitle.
     const float pad = compact ? 14.0f : 18.0f;
     const float maxW = r.w - pad * 2.0f;
-    if (compact) {
+    if (winClassic) {
+        // Authentic Windows title-bar plate across the bottom of the tile: rounded
+        // blue bar, bold white title and light subtitle (matches the widget plates).
+        const float plateX = r.x + 5.0f, plateW = std::max(40.0f, r.w - 10.0f);
+        const float textX = plateX + 10.0f;
+        const float textMaxW = std::max(20.0f, plateW - 20.0f);
+        if (compact) {
+            const float plateH = 28.0f;
+            const float plateY = r.y + r.h - 5.0f - plateH;
+            ui::roundRectRaw(c, plateX, plateY, plateW, plateH, 6.0f, pal_.accent);
+            ui::roundStrokeRaw(c, plateX + 0.5f, plateY + 0.5f, plateW - 1.0f, plateH - 1.0f, 6.0f, 1.0f,
+                               rgba255(255, 255, 255, 120));
+            TextStyle ts{FontWeight::Bold, r.w < 220.0f ? 13.5f : 16.0f, ink};
+            textVL(c, textX, plateY, plateH, ts, text_.ellipsize(textMaxW, ts, cardTitle(card)));
+        } else {
+            const float titleSize = r.h >= 480.0f ? 21.0f : (r.w >= 500.0f ? 22.0f : 20.0f);
+            TextStyle ts{FontWeight::Bold, titleSize, ink};
+            TextStyle ss{FontWeight::Medium, 13.0f, inkDim};
+            const float tlh = text_.lineHeight(ts.weight, ts.size);
+            const float slh = text_.lineHeight(ss.weight, ss.size);
+            auto lines = text_.wrap(textMaxW, ts, cardTitle(card), 2);
+            if (lines.empty()) lines.push_back("");
+            const float plateH = static_cast<float>(lines.size()) * tlh + slh + 14.0f;
+            const float plateY = r.y + r.h - 5.0f - plateH;
+            ui::roundRectRaw(c, plateX, plateY, plateW, plateH, 7.0f, pal_.accent);
+            ui::roundStrokeRaw(c, plateX + 0.5f, plateY + 0.5f, plateW - 1.0f, plateH - 1.0f, 7.0f, 1.0f,
+                               rgba255(255, 255, 255, 120));
+            float ly = plateY + 6.0f;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                text_.draw(c, textX, ly, ts, lines[i]);
+                ly += tlh;
+            }
+            std::string sub = cardSubtitle(it, card, ru());
+            text_.drawEllipsized(c, textX, ly + 1.0f, textMaxW, ss, sub);
+        }
+    } else if (compact) {
         TextStyle ts{FontWeight::SemiBold, r.w < 220.0f ? 14.0f : 17.0f, ink};
         float lh = text_.lineHeight(ts.weight, ts.size);
         float ty = r.y + r.h - pad - lh;

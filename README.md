@@ -31,7 +31,7 @@ controls, atomic config persistence, and honest error/unavailable states.
   all six widget sizes, authentic Win98/SOCOMA/macOS theming, solid
   theme-scoped accents, gallery-screenshot wallpapers, and a five-item Tools
   menu.
-- **1.4.1** fixes the issues reported from the 1.4.0 device log: deferred SD
+- **1.4.1** fixed the issues reported from the 1.4.0 device log: deferred SD
   config saves (no more 100–300 ms write stalls during animations), desktop
   scene cache no longer invalidated by invisible memory fluctuations, icons
   decoded only while idle, cached library grid with instant scrolling, static
@@ -39,9 +39,19 @@ controls, atomic config persistence, and honest error/unavailable states.
   bright Win98 game tiles, glossy PSP XMB chrome/wallpaper, SteamGridDB worker
   thread page-aligned (fixes `LibnxError_BadInput` 0x1759), gallery wallpapers
   accept PNG + `sdmc:/Nintendo/Album` + `sdmc:/switch/DeskNX/media` with scan
-  diagnostics, and custom `.ttf` interface fonts from `DeskNX/fonts`. Covered
-  by the host harness and cross-compiled; on-device verification on HOS 23.5 is
-  still recommended.
+  diagnostics, and custom `.ttf` interface fonts from `DeskNX/fonts`.
+- **1.5.0** adds two full-design themes — **Nintendo Switch HOME** (flat
+  charcoal, square tiles with light frames, neon cyan selection, red/blue
+  Joy-Con accents) and **PS Vita LiveArea** (bright gradient waves and bubbles,
+  white translucent glass, very round cards, vivid blue selection) — plus
+  Windows-style rounded title-bar plates with icon and window buttons for Win98
+  widgets and game tiles, redesigned top-bar/dock buttons (circular icon discs,
+  accent arrows, profile chevron, active sheen and glow), readable contrast on
+  dark/light widgets and light overlay panels, per-card cached library sprites
+  (scrolling no longer re-renders all cards), a larger SteamGridDB worker
+  stack with failure logging, and host scenarios covering all eight themes.
+  Switch build and CI are green; on-device verification on HOS 23.5 is still
+  recommended.
 
 ## Features
 
@@ -92,17 +102,26 @@ controls, atomic config persistence, and honest error/unavailable states.
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
     Apple system accent colours, neutral labels and an abstract dark wallpaper
     with soft colour orbs.
-  - **Windows 98** — square flat beveled gray chrome, solid navy selection
+  - **Windows 98** — square flat beveled gray chrome with solid navy selection
     (`#000080`), no gradients/shadows/glows on UI chrome and solid classic
-    colour accents (Classic, Teal, Olive, Purple, Maroon, Gray). Authentic
-    Windows-style wallpapers: **Fields** (Bliss-like rolling green hills with
-    clouds and sun, the theme default), **Clouds** (classic cloudy sky) and
-    **Classic** (solid `#008080` teal desktop).
+    colour accents (Classic, Teal, Olive, Purple, Maroon, Gray). Widgets and
+    game/homebrew tiles use rounded Windows-style blue title-bar plates with a
+    window icon, bold white title and beveled minimize/maximize/close buttons.
+    Authentic Windows-style wallpapers: **Fields** (Bliss-like rolling green
+    hills with clouds and sun, the theme default), **Clouds** (classic cloudy
+    sky) and **Classic** (solid `#008080` teal desktop).
   - **macOS** — light frosted rounded panels, Apple system accent colours and
     pastel wallpaper.
   - **PSP XMB** — glossy translucent blue glass chrome with specular top
     highlights, bright blue rim glow, dark glossy widget cards and the flowing
     multi-colour XMB wave wallpaper.
+  - **Switch (Nintendo Switch HOME-inspired)** — flat charcoal background,
+    nearly square game tiles and widgets with thin light frames, neon cyan
+    selection/tab pills, flat bordered top bar and dock, and solid Joy-Con
+    accents (Neon, Red, Blue, Green, Yellow, Purple).
+  - **PS Vita (LiveArea-inspired)** — vivid cyan→violet→pink gradient wallpaper
+    with translucent white waves and floating bubbles, white frosted glass
+    panels, very round cards, dark text and solid Apple-style accent colours.
   - **Custom interface fonts** — drop `.ttf` files (for example free fonts
     from Google Fonts) into `sdmc:/switch/DeskNX/fonts` and pick one in
     Appearance → “Interface font”; Inter remains the built-in default and a

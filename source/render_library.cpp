@@ -56,6 +56,24 @@ void strokeRoundRectClipped(Canvas &c, float x, float y, float w, float h, float
         if (xr > xri) span(xri, xr);
     }
 }
+void blitCanvasClipped(Canvas &dst, const Canvas &src, int dx, int dy, float cx0, float cy0, float cx1, float cy1) {
+    const int ix0 = std::max(0, std::max(dx, static_cast<int>(std::ceil(cx0))));
+    const int iy0 = std::max(0, std::max(dy, static_cast<int>(std::ceil(cy0))));
+    const int ix1 = std::min(dst.w, std::min(dx + src.w, static_cast<int>(std::floor(cx1))));
+    const int iy1 = std::min(dst.h, std::min(dy + src.h, static_cast<int>(std::floor(cy1))));
+    if (ix0 >= ix1 || iy0 >= iy1) return;
+    for (int yy = iy0; yy < iy1; ++yy) {
+        const RGBA *srow = src.px.data() + static_cast<size_t>(yy - dy) * static_cast<size_t>(src.w) +
+                           static_cast<size_t>(ix0 - dx);
+        RGBA *drow = dst.px.data() + static_cast<size_t>(yy) * static_cast<size_t>(dst.w);
+        for (int xx = ix0; xx < ix1; ++xx, ++srow) {
+            const RGBA col = *srow;
+            if (col.a == 0) continue;
+            if (col.a == 255) drow[xx] = col;
+            else dst.blendPixel(xx, yy, col);
+        }
+    }
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -144,70 +162,19 @@ void App::drawEmptyState(Canvas &c, const RectF &area) {
 void App::drawLibraryGrid(Canvas &c, const RectF &area) {
     const int n = static_cast<int>(visible_.size());
     if (n <= 0) return;
-
+    constexpr int kPad = 18;
+    const int spriteW = static_cast<int>(kCardW) + kPad * 2;
+    const int spriteH = static_cast<int>(kCardH) + kPad * 2;
     const float scrollRows = libScrollRow_;
-    // The card grid is cached without the selection ring: moving focus animates
-    // the ring and detail pane without repainting all cards every frame.
-    std::string key;
-    key.reserve(256 + static_cast<size_t>(n) * 96);
-    auto addKey = [&](const std::string &v) { key += v; key += '|'; };
-    addKey(config_.theme);
-    addKey(config_.accent);
-    addKey(config_.language);
-    addKey(std::to_string(scrollRows));
-    addKey(std::to_string(n));
-    for (int i = 0; i < n; ++i) {
-        const std::string &id = visible_[static_cast<size_t>(i)];
-        addKey(id);
-        auto itp = items_.find(id);
-        if (itp != items_.end()) {
-            const LibraryItem &it = itp->second;
-            addKey(it.title);
-            addKey(it.author);
-            addKey(it.version);
-            addKey(std::to_string(static_cast<int>(it.type)));
-            addKey(std::to_string(static_cast<int>(it.widget)));
-            addKey(it.available ? "a1" : "a0");
-            addKey(it.pending ? "p1" : "p0");
-            addKey(it.unavailableReason);
-            addKey(std::to_string(it.iconState));
-            addKey(it.icon.valid() ? "i1" : "i0");
-        }
-        auto st = config_.items.find(id);
-        if (st != config_.items.end()) {
-            addKey(st->second.favorite ? "f1" : "f0");
-            addKey(st->second.cover);
-            addKey(st->second.customTitle);
-        } else {
-            addKey("f0auto");
-        }
-    }
-    Canvas &tmp = libGridCache_;
-    if (tmp.w != static_cast<int>(kGridW) || tmp.h != static_cast<int>(kGridH)) {
-        tmp.resize(static_cast<int>(kGridW), static_cast<int>(kGridH));
-        libGridCacheValid_ = false;
-    }
-    const bool rebuild = !libGridCacheValid_ || libGridCacheKey_ != key;
-    if (rebuild) {
-    tmp.clear(RGBA{0, 0, 0, 0});
-    libGridCacheKey_ = key;
-    libGridCacheValid_ = true;
 
-    for (int i = 0; i < n; ++i) {
-        int row = i / 3, col = i % 3;
-        float x = static_cast<float>(col) * kPitchX;
-        float y = static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
-        if (y + kCardH <= 0.0f || y >= kGridH) continue;
-
-        const std::string &id = visible_[static_cast<size_t>(i)];
-        LibraryItem *itp = item(id);
-        if (!itp) continue;
-        const LibraryItem &it = *itp;
+    // Draw one library card into a small cached sprite (x/y are local coordinates
+    // with kPad padding for shadows). Scrolling and focus changes only re-blit the
+    // cached sprites - no SDF glows/shadows/covers are recomputed per frame.
+    auto renderCardSprite = [&](Canvas &tmp, float x, float y, const std::string &id, const LibraryItem &it) {
         const bool pending = it.pending;
         const bool unavailable = !pending && !it.available;
         const float radius = 18.0f;
 
-        // Selection-independent shadow so the grid bitmap can stay cached.
         tmp.softShadow(x, y + 4.0f, kCardW, kCardH, radius, 10.0f, 1.0f, pal_.shadow);
 
         // Card base (theme-aware; Win98 uses classic gray, SOCOMA flat dark).
@@ -217,6 +184,8 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             top = bot = rgb(192, 192, 192);
         } else if (pal_.chrome == ThemeChrome::Socoma) {
             top = bot = rgb(28, 28, 30);
+        } else if (pal_.chrome == ThemeChrome::SwitchHome) {
+            top = bot = rgb(52, 52, 54);
         } else {
             top = rgba255(23, 28, 52, 244);
             bot = rgba255(11, 14, 28, 248);
@@ -224,7 +193,8 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         tmp.fillRoundRect(x, y, kCardW, kCardH, radius, rgba255(bot.r, bot.g, bot.b, 255));
         ui::roundVGrad(tmp, x, y, kCardW, kCardH, radius, top, bot);
         tmp.strokeRoundRect(x + 0.5f, y + 0.5f, kCardW - 1.0f, kCardH - 1.0f, radius - 0.5f, 1.0f,
-                            win98Card ? rgb(128, 128, 128) : pal_.stroke);
+                            win98Card ? rgb(128, 128, 128)
+                                      : (pal_.chrome == ThemeChrome::SwitchHome ? rgba255(255, 255, 255, 62) : pal_.stroke));
 
         // Cover strip.
         const float cx0 = x + 6.0f, cy0 = y + 6.0f, cw = kCardW - 12.0f, ch = 74.0f, cr = 13.0f;
@@ -269,14 +239,12 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
                 ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.82f, cy0 + ch * 0.12f, cw * 0.5f, alphaMul(cA, 0.36f));
                 ui::roundGlow(tmp, cx0, cy0, cw, ch, cr, cx0 + cw * 0.10f, cy0 + ch * 0.95f, cw * 0.45f, alphaMul(cB, 0.30f));
                 float gcx = cx0 + cw * 0.5f, gcy = cy0 + ch * 0.5f;
+                tmp.fillCircle(gcx, gcy, 25.0f, rgba255(255, 255, 255, 32));
+                tmp.strokeCircle(gcx, gcy, 25.0f, 1.2f, rgba255(255, 255, 255, 64));
                 if (it.type == ObjType::Homebrew) {
                     TextStyle nts{FontWeight::Bold, 17.0f, rgb(255, 255, 255)};
-                    tmp.fillCircle(gcx, gcy, 25.0f, rgba255(255, 255, 255, 32));
-                    tmp.strokeCircle(gcx, gcy, 25.0f, 1.2f, rgba255(255, 255, 255, 64));
                     textVC(tmp, gcx, gcy - 11.0f, 22.0f, nts, "NRO");
                 } else {
-                    tmp.fillCircle(gcx, gcy, 25.0f, rgba255(255, 255, 255, 32));
-                    tmp.strokeCircle(gcx, gcy, 25.0f, 1.2f, rgba255(255, 255, 255, 64));
                     drawIcon(tmp, Icon::Gamepad, gcx, gcy, 22.0f, rgb(255, 255, 255, 240));
                 }
             }
@@ -346,13 +314,71 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
             drawIcon(tmp, Icon::Warning, bx + 15.0f, by + bh * 0.5f, 13.0f, pal_.warning);
             textVL(tmp, bx + 25.0f, by, bh, wts, lbl);
         }
+    };
 
+    std::vector<std::string> activeIds;
+    activeIds.reserve(16);
+    for (int i = 0; i < n; ++i) {
+        const int row = i / 3, col = i % 3;
+        const float lx = static_cast<float>(col) * kPitchX;
+        const float ly = static_cast<float>(row) * kPitchY - scrollRows * kPitchY;
+        if (ly + kCardH <= 0.0f || ly >= kGridH) continue;
+        const std::string &id = visible_[static_cast<size_t>(i)];
+        LibraryItem *itp = item(id);
+        if (!itp) continue;
+        const LibraryItem &it = *itp;
+
+        std::string key;
+        key.reserve(200);
+        auto add = [&](const std::string &v) { key += v; key += '|'; };
+        add(config_.theme);
+        add(config_.accent);
+        add(config_.language);
+        add(id);
+        add(it.title);
+        add(it.author);
+        add(it.version);
+        add(std::to_string(static_cast<int>(it.type)));
+        add(std::to_string(static_cast<int>(it.widget)));
+        add(it.available ? "a1" : "a0");
+        add(it.pending ? "p1" : "p0");
+        add(it.unavailableReason);
+        add(std::to_string(it.iconState));
+        add(it.icon.valid() ? "i1" : "i0");
+        auto stit = config_.items.find(id);
+        if (stit != config_.items.end()) {
+            add(stit->second.favorite ? "f1" : "f0");
+            add(stit->second.cover);
+            add(stit->second.customTitle);
+        } else {
+            add("f0auto");
+        }
+        auto kit = libCardSpriteKeys_.find(id);
+        auto sit = libCardSprites_.find(id);
+        if (kit == libCardSpriteKeys_.end() || kit->second != key || sit == libCardSprites_.end() ||
+            sit->second.w != spriteW || sit->second.h != spriteH) {
+            Canvas &sprite = libCardSprites_[id];
+            sprite.resize(spriteW, spriteH);
+            sprite.clear(RGBA{0, 0, 0, 0});
+            renderCardSprite(sprite, static_cast<float>(kPad), static_cast<float>(kPad), id, it);
+            libCardSpriteKeys_[id] = key;
+        }
+        blitCanvasClipped(c, libCardSprites_[id], area.x + static_cast<int>(std::lround(lx)) - kPad,
+                          area.y + static_cast<int>(std::lround(ly)) - kPad, area.x, area.y, area.x + area.w,
+                          area.y + area.h);
+        activeIds.push_back(id);
     }
-    } // rebuild
+    // Keep memory bounded: drop sprites for rows that scrolled out of view.
+    for (auto it = libCardSprites_.begin(); it != libCardSprites_.end();) {
+        if (std::find(activeIds.begin(), activeIds.end(), it->first) == activeIds.end()) {
+            libCardSpriteKeys_.erase(it->first);
+            it = libCardSprites_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 
-    c.blit(tmp, area.x, area.y, 1.0f);
-
-    // Selection ring: drawn dynamically on top of the cached grid, clipped to the grid viewport.
+    // Selection ring: drawn dynamically on top of the cached cards, clipped to the grid viewport.
     int selIdx = -1;
     for (int i = 0; i < n; ++i) {
         if (visible_[static_cast<size_t>(i)] == libSelectedId_) {

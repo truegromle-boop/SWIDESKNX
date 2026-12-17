@@ -479,7 +479,7 @@ bool saveCachedRawImage(const std::string &file, const Image &img) {
 
 // libnx threadCreate requires the static stack backing to be page-aligned
 // (otherwise it returns LibnxError_BadInput = 0x1759 and the worker never starts).
-alignas(0x1000) u8 gSgdbThreadStack[0x30000];
+alignas(0x1000) u8 gSgdbThreadStack[0x80000];
 
 // Smallest legal controller count is 0; each physical controller adds one.
 class SwitchPlatform final : public Platform {
@@ -2269,6 +2269,11 @@ private:
         } else {
             res.phase = SgdbPhase::Error;
             res.error = "Invalid SteamGridDB request";
+        }
+        if (res.phase == SgdbPhase::Error) {
+            LOG_WARN("sgdb: request=%d failed: %s", res.request, res.error.c_str());
+        } else if (res.request == 3) {
+            LOG_INFO("sgdb: preview ready token=%d", res.previewToken);
         }
         sgdbPending_ = std::move(res);
         __atomic_store_n(&sgdbPublished_, 1, __ATOMIC_RELEASE);

@@ -166,8 +166,79 @@ Image renderWindowsScenery(const std::string &id) {
     return img;
 }
 
+// PS Vita LiveArea-inspired wallpaper: vivid diagonal cyan -> violet -> pink field,
+// translucent white flowing waves and floating bubbles with highlights.
+Image renderVitaWallpaper() {
+    const int W = 640, H = 360;
+    Image img;
+    img.reset(W, H);
+    struct Bubble {
+        float x, y, r, a;
+    };
+    static const Bubble bubbles[] = {
+        {0.16f, 0.22f, 0.11f, 0.55f}, {0.38f, 0.13f, 0.06f, 0.42f}, {0.85f, 0.20f, 0.14f, 0.50f},
+        {0.68f, 0.44f, 0.08f, 0.40f}, {0.26f, 0.56f, 0.16f, 0.45f}, {0.50f, 0.72f, 0.10f, 0.38f},
+        {0.91f, 0.68f, 0.09f, 0.42f}, {0.08f, 0.84f, 0.07f, 0.36f}, {0.60f, 0.06f, 0.045f, 0.36f},
+        {0.44f, 0.40f, 0.035f, 0.30f},
+    };
+    for (int y = 0; y < H; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
+        for (int x = 0; x < W; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
+            RGBA col = mixc(rgb(10, 170, 228), rgb(120, 86, 232),
+                            smooth(clamp01((u * 0.45f + v * 0.65f) / 0.75f)));
+            col = mixc(col, rgb(255, 104, 164),
+                       smooth(clamp01((u * 0.55f + v * 0.75f - 0.42f) / 0.62f)));
+            auto glow = [&](float gx, float gy, float gr, RGBA gc, float ga) {
+                const float dx = (u - gx) * 1.7778f, dy = v - gy;
+                const float d = std::sqrt(dx * dx + dy * dy) / gr;
+                if (d < 1.0f) {
+                    float f = 1.0f - d;
+                    f = f * f * (3.0f - 2.0f * f);
+                    col = mixc(col, gc, f * ga);
+                }
+            };
+            if (gWallpaperEffects) {
+                glow(0.82f, 0.16f, 0.42f, rgb(255, 224, 120), 0.52f);
+                glow(0.12f, 0.86f, 0.46f, rgb(90, 245, 205), 0.42f);
+                glow(0.55f, 0.55f, 0.38f, rgb(255, 255, 255), 0.20f);
+            }
+            auto wave = [&](float base, float amp, float freq, float phase, float thick, float alpha) {
+                const float wy = base + amp * std::sin(u * freq + phase);
+                const float d = (v - wy) / thick;
+                const float band = std::exp(-d * d);
+                col = mixc(col, rgb(255, 255, 255), band * alpha);
+            };
+            wave(0.30f, 0.055f, 4.4f, 0.6f, 0.055f, 0.20f);
+            wave(0.56f, 0.075f, 3.6f, 2.0f, 0.075f, 0.16f);
+            wave(0.80f, 0.050f, 5.2f, 1.2f, 0.060f, 0.14f);
+            for (const Bubble &b : bubbles) {
+                const float nx = (u - b.x) * 1.7778f / b.r, ny = (v - b.y) / b.r;
+                const float d = std::sqrt(nx * nx + ny * ny);
+                if (d >= 1.05f) continue;
+                const float ring = std::exp(-((d - 1.0f) / 0.045f) * ((d - 1.0f) / 0.045f));
+                col = mixc(col, rgb(255, 255, 255), ring * b.a);
+                if (d < 1.0f) {
+                    col = mixc(col, rgb(255, 255, 255), 0.10f * b.a * (1.0f - d));
+                    const float hd2 = (nx + 0.36f) * (nx + 0.36f) + (ny + 0.36f) * (ny + 0.36f);
+                    const float hl = std::exp(-hd2 / 0.05f) * b.a * 0.55f;
+                    col = mixc(col, rgb(255, 255, 255), hl);
+                }
+            }
+            const float grain = (hash2(x, y) - 0.5f) * 3.0f;
+            col.r = static_cast<uint8_t>(std::clamp(col.r + grain, 0.0f, 255.0f));
+            col.g = static_cast<uint8_t>(std::clamp(col.g + grain, 0.0f, 255.0f));
+            col.b = static_cast<uint8_t>(std::clamp(col.b + grain, 0.0f, 255.0f));
+            col.a = 255;
+            img.px[static_cast<size_t>(y) * W + static_cast<size_t>(x)] = col;
+        }
+    }
+    return img;
+}
+
 Image renderWallpaper(const std::string &id) {
     if (id == "win98" || id == "winclouds" || id == "winteal") return renderWindowsScenery(id);
+    if (id == "vita") return renderVitaWallpaper();
     const int W = 640, H = 360;
     Scene s;
     s.vignette = 0.45f;
@@ -306,6 +377,17 @@ Image renderWallpaper(const std::string &id) {
             {0.74f, -0.050f, 3.3f, 2.0f, 0.025f, 5.8f, 0.3f, 0.042f, 0.20f, rgb(190, 214, 255)},
         };
         s.vignette = 0.24f;
+    } else if (id == "switch") {
+        // Nintendo Switch HOME: calm flat charcoal field with a faint centre lift.
+        s.top = rgb(58, 58, 60);
+        s.bottom = rgb(34, 34, 36);
+        s.sweepCol = rgb(84, 84, 88);
+        s.sweepA = 0.03f;
+        s.sweepPos = 0.50f;
+        s.sweepWidth = 0.62f;
+        s.glows = {};
+        s.ribbons = {};
+        s.vignette = 0.16f;
     } else if (id == "psp") {
         // PSP XMB: deep black-blue field with the iconic flowing multi-colour wave.
         s.top = rgb(1, 3, 10);
@@ -417,6 +499,8 @@ const std::vector<ThemeDef> &themeDefs() {
         {"win98", "Windows 98"},
         {"macos", "macOS"},
         {"psp", "PSP XMB"},
+        {"switch", "Switch"},
+        {"vita", "PS Vita"},
     };
     return defs;
 }
@@ -435,6 +519,8 @@ const std::vector<WallpaperDef> &wallpaperDefs() {
         {"psp", "PSP XMB", "PSP XMB", rgb(56, 156, 255), rgb(70, 60, 190)},
         {"winclouds", "Облака", "Clouds", rgb(60, 140, 230), rgb(220, 236, 250)},
         {"winteal", "Классика", "Classic", rgb(0, 128, 128), rgb(0, 96, 108)},
+        {"switch", "Switch", "Switch", rgb(44, 44, 46), rgb(28, 28, 30)},
+        {"vita", "PS Vita", "PS Vita", rgb(40, 180, 235), rgb(255, 96, 168)},
     };
     return defs;
 }
@@ -465,8 +551,20 @@ const std::vector<AccentDef> &accentDefsForTheme(const std::string &themeId) {
         };
         return defs;
     }
-    if (themeId == "socoma" || themeId == "macos") {
-        // Apple system colours (solid, no gradients).
+    if (themeId == "switch") {
+        // Nintendo Switch HOME palette: neon cyan selection plus Joy-Con red/blue accents.
+        static const std::vector<AccentDef> defs = {
+            {"auto", "Неон", "Neon", rgb(0, 195, 227), rgb(0, 195, 227)},
+            {"red", "Красный", "Red", rgb(255, 69, 58), rgb(255, 69, 58)},
+            {"blue", "Синий", "Blue", rgb(10, 132, 255), rgb(10, 132, 255)},
+            {"green", "Зелёный", "Green", rgb(48, 209, 88), rgb(48, 209, 88)},
+            {"yellow", "Жёлтый", "Yellow", rgb(255, 214, 10), rgb(255, 214, 10)},
+            {"purple", "Фиолетовый", "Purple", rgb(175, 82, 222), rgb(175, 82, 222)},
+        };
+        return defs;
+    }
+    if (themeId == "socoma" || themeId == "macos" || themeId == "vita") {
+        // Apple-style system colours (solid, no gradients).
         static const std::vector<AccentDef> defs = {
             {"auto", "Синий", "Blue", rgb(10, 132, 255), rgb(10, 132, 255)},
             {"violet", "Фиолетовый", "Purple", rgb(175, 82, 222), rgb(175, 82, 222)},
@@ -629,6 +727,53 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
         p.widgetBot = rgb(4, 10, 28);
         p.cornerScale = 0.60f;
         customWidget = true;
+    } else if (themeId == "switch") {
+        // Nintendo Switch HOME-inspired: flat charcoal surfaces, thin light frames,
+        // nearly square tiles, neon cyan selection and Joy-Con red/blue palette.
+        p.chrome = ThemeChrome::SwitchHome;
+        p.accent = rgb(0, 195, 227);
+        p.accent2 = rgb(0, 195, 227);
+        p.glass = rgba255(52, 52, 54, 235);
+        p.glassStrong = rgba255(64, 64, 66, 250);
+        p.text = rgb(240, 240, 240);
+        p.textDim = rgba255(224, 224, 224, 178);
+        p.textFaint = rgba255(204, 204, 204, 108);
+        p.stroke = rgba255(255, 255, 255, 40);
+        p.strokeStrong = rgba255(255, 255, 255, 92);
+        p.chip = rgba255(80, 80, 82, 235);
+        p.shadow = rgba255(0, 0, 0, 105);
+        p.scrim = rgba255(0, 0, 0, 150);
+        p.danger = rgb(255, 79, 92);
+        p.warning = rgb(255, 200, 87);
+        p.success = rgb(76, 217, 100);
+        p.widgetTop = rgb(52, 52, 54);
+        p.widgetBot = rgb(52, 52, 54);
+        p.cornerScale = 0.16f;
+        customWidget = true;
+    } else if (themeId == "vita") {
+        // PS Vita LiveArea-inspired: bright white translucent glass, very round cards,
+        // vivid blue selection and dark readable text.
+        p.chrome = ThemeChrome::Vita;
+        p.accent = rgb(10, 132, 255);
+        p.accent2 = rgb(10, 132, 255);
+        p.glass = rgba255(255, 255, 255, 190);
+        p.glassStrong = rgba255(255, 255, 255, 230);
+        p.text = rgb(20, 24, 44);
+        p.textDim = rgba255(20, 24, 44, 172);
+        p.textFaint = rgba255(20, 24, 44, 100);
+        p.stroke = rgba255(255, 255, 255, 180);
+        p.strokeStrong = rgba255(255, 255, 255, 235);
+        p.chip = rgba255(255, 255, 255, 176);
+        p.shadow = rgba255(0, 20, 50, 78);
+        p.scrim = rgba255(10, 20, 40, 120);
+        p.danger = rgb(230, 50, 60);
+        p.warning = rgb(190, 120, 0);
+        p.success = rgb(0, 148, 96);
+        p.widgetTop = rgb(255, 255, 255);
+        p.widgetBot = rgb(238, 244, 255);
+        p.cornerScale = 1.5f;
+        p.dark = false;
+        customWidget = true;
     } else {
         p.accent = rgb(79, 227, 193);
         p.accent2 = rgb(139, 124, 255);
@@ -655,8 +800,11 @@ Palette makePalette(const std::string &themeId, const std::string &accentId) {
     const float lum = (0.299f * p.accent.r + 0.587f * p.accent.g + 0.114f * p.accent.b) / 255.0f;
     if (p.chrome == ThemeChrome::Win98 || p.chrome == ThemeChrome::PSP) {
         p.onAccent = lum > 0.60f ? rgb(4, 10, 18) : rgb(255, 255, 255);
-    } else if (p.chrome == ThemeChrome::Socoma || p.chrome == ThemeChrome::MacOS) {
-        // Apple system colours: yellow/green/orange take dark glyphs, blue/purple/pink/red white.
+    } else if (p.chrome == ThemeChrome::SwitchHome) {
+        // Neon cyan and yellow/green take dark glyphs; red/blue/purple take white.
+        p.onAccent = lum > 0.55f ? rgb(4, 10, 18) : rgb(255, 255, 255);
+    } else if (p.chrome == ThemeChrome::Socoma || p.chrome == ThemeChrome::MacOS || p.chrome == ThemeChrome::Vita) {
+        // System colours: yellow/green/orange take dark glyphs, blue/purple/pink/red white.
         p.onAccent = lum > 0.58f ? rgb(0, 0, 0) : rgb(255, 255, 255);
     } else {
         p.onAccent = lum > 0.66f ? rgb(7, 16, 24) : rgb(255, 255, 255);

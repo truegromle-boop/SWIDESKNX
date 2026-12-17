@@ -1269,7 +1269,7 @@ void App::applyThemeSelection(const std::string &themeId) {
         if (wp == "sunset") wp = "dusk";
         else if (wp == "mint") wp = "forest";
         if (wp == "aurora" || wp == "dusk" || wp == "ocean" || wp == "ember" || wp == "forest" || wp == "mono" ||
-            wp == "socoma" || wp == "win98" || wp == "macos" || wp == "psp") {
+            wp == "socoma" || wp == "win98" || wp == "macos" || wp == "psp" || wp == "switch" || wp == "vita") {
             if (d.wallpaper != wp) {
                 d.wallpaper = wp;
                 applyWallpaperNow(true);
@@ -1344,7 +1344,8 @@ void App::changeFont(int delta) {
     topbarCacheValid_ = false;
     bgCacheValid_ = false;
     desktopSceneValid_ = false;
-    libGridCacheValid_ = false;
+    libCardSprites_.clear();
+    libCardSpriteKeys_.clear();
     widgetSprites_.clear();
     saveConfig();
     dirty_ = true;

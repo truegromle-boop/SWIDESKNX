@@ -245,9 +245,8 @@ private:
     Canvas desktopSceneCache_;
     std::string desktopSceneKey_;
     bool desktopSceneValid_ = false;
-    Canvas libGridCache_;
-    std::string libGridCacheKey_;
-    bool libGridCacheValid_ = false;
+    std::unordered_map<std::string, Canvas> libCardSprites_;
+    std::unordered_map<std::string, std::string> libCardSpriteKeys_;
     float inputQuiet_ = 0.0f;
     bool configSavePending_ = false;
     float configSaveTimer_ = 0.0f;

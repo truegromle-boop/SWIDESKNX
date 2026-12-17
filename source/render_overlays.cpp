@@ -24,6 +24,14 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
         c.fillRect(x + w - 3.0f, y + 2.0f, 1.0f, h - 4.0f, midLo);
         return;
     }
+    if (chrome == ThemeChrome::SwitchHome && gActivePalette) {
+        // Nintendo Switch HOME dialog: flat charcoal panel with a thin light frame.
+        const Palette &p = *gActivePalette;
+        c.fillRoundRect(x, y, w, h, r, p.glassStrong);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.4f,
+                          rgba255(255, 255, 255, 78));
+        return;
+    }
     if (chrome == ThemeChrome::PSP && gActivePalette) {
         // PSP XMB dialog: glossy deep-blue glass with a bright specular band.
         const Palette &p = *gActivePalette;
@@ -38,6 +46,19 @@ void drawOverlayPanel(Canvas &c, float x, float y, float w, float h, float r, RG
                        rgba255(170, 220, 255, 66), rgba255(170, 220, 255, 0), 0.0f, 1.0f);
         c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.5f,
                           rgba255(140, 205, 255, 140));
+        return;
+    }
+    if (gActivePalette && !gActivePalette->dark) {
+        // Light themes (macOS, PS Vita): bright frosted panel so dark text stays readable.
+        c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);
+        RGBA ltop = rgba255(252, 253, 255, 244);
+        RGBA lbot = rgba255(232, 240, 252, 248);
+        c.fillRoundRect(x, y, w, h, r, lbot);
+        ui::roundVGrad(c, x, y, w, h, r, ltop, lbot);
+        c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, std::max(0.0f, r - 0.5f), 1.2f,
+                          rgba255(255, 255, 255, 200));
+        ui::roundVGrad(c, x + 1.5f, y + 1.5f, w - 3.0f, std::min(40.0f, h * 0.4f), std::max(0.0f, r - 1.5f),
+                       rgba255(255, 255, 255, 90), rgba255(255, 255, 255, 0), 0.0f, 1.0f);
         return;
     }
     c.softShadow(x, y + 10.0f, w, h, r, 34.0f, 5.0f, shadow);

@@ -59,6 +59,11 @@ SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
 - **Boot guard:** при `boot.state=3` конфиг переносится в `config.json.crash`,
   после 2 с здоровой работы `boot.state` удаляется, сохраняются дефолтные
   настройки.
+- **Аргументы штатных апплетов:** `stockapplet.*` проверяет constexpr-политику
+  `source/stock_applet_args.h`: `hidLaVersion` (0x8 для 11.0.0+, 0x7 для
+  8.0.0+, 0x5 для 6.0.0+, 0x4 для 3.0.0+, иначе 0x3), `friendsLaVersion` (0x10000
+  для 9.0.0+, иначе 1), `friendsUsesV1Arg` (<9.0.0), `miiAppletInputVersion` (4
+  для 10.2.0+, иначе 3) и `hidUsesV3Arg` (<8.0.0).
 
 ### Сценарии
 
@@ -113,7 +118,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.4)
+## 2. Чек-лист проверки на консоли (1.8.5)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -189,14 +194,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1–1.8.4):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.5):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.4 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.5 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground` (1.8.3: синхронизация с реальным focus state, а не
     ожидание сообщения AM — иначе был чёрный экран после перезагрузки).
@@ -220,6 +225,18 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     выхода, системный Album должен открываться как обычно), Home по время
     Homebrew, сон/пробуждение (Power → «Сон консоли», лог
     `qlaunch: sleep sequence`), Power → «Перезагрузка/Выключение».
+    **Штатные апплеты (1.8.5):** из Settings → «Функции Switch» открыть
+    «Альбом», «Контроллеры», «Mii-редактор» и «Профиль пользователя»: в логе
+    `qlaunch: stock applet started kind=album|controllers|mii|profile`, апплет
+    открывается; во время апплета нажать HOME: апплет закрывается, DeskNX
+    возвращается без зависания, в логе `qlaunch: applet exit request
+    kind=...`, `qlaunch: applet finished kind=...`, `qlaunch: foreground`
+    (если AM не прислал foreground сам, дополнительно будет fallback
+    `qlaunch: request foreground source=applet-finished ok`); после возврата
+    меню работает. При ошибке запуска показывается существующий тост
+    «недоступно», в логе WARN с кодом; ожидание ограничено 2 с на создание и
+    2 с на старт, UI не зависает навсегда; повторный запуск при уже активном
+    апплете отклоняется с WARN в логе.
     **Возврат в системный лаунчер:** Power → «Вернуться в системный лаунчер»
     (или та же строка в «Меню и лаунчер» / Settings → About) → диалог с
     «Отменой» по умолчанию → Right + A: в логе `qlaunch: restore ok`,
@@ -247,7 +264,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
     файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.4 кнопка проверит v1.8.4 и покажет «последняя версия».
+    выхода 1.8.5 кнопка проверит v1.8.5 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -296,8 +313,8 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.4 log start`, `main: start version=1.8.4
-  build=...`, `qlaunch: start version=1.8.4`, `qlaunch: initial focus=`,
+- Полезные маркеры: `=== DeskNX 1.8.5 log start`, `main: start version=1.8.5
+  build=...`, `qlaunch: start version=1.8.5`, `qlaunch: initial focus=`,
   `qlaunch: host ready`, `platform: serial check state=`, `update: check ok`,
   `update: download ok`, `update: digest ok`, `update: install ok`,
   `update: job finished`, `app: lock screen locked reason=`,
@@ -306,7 +323,12 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
   `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,
   `qlaunch: stopping app`, `qlaunch: closing suspended app by user`,
   `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
-  `qlaunch: applet finished`, `qlaunch: install ok`, `qlaunch: restore ok`,
+  `qlaunch: stock applet started kind=`, `qlaunch: applet exit request`,
+  `qlaunch: applet finished`, `qlaunch: applet finished kind=`,
+  `qlaunch: applet terminate fallback`,
+  `qlaunch: request foreground source=applet-finished ok` (fallback, если AM не
+  прислал foreground сам),
+  `qlaunch: install ok`, `qlaunch: restore ok`,
   `platform: firmware=`, `platform: sixaxis`, `platform: lifecycle baseline`,
   `app: lifecycle resumed`, `app: lifecycle mode=`, `menu: state`,
   `menu: install ok`, `menu: restore ok`,

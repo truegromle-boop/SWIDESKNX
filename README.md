@@ -200,6 +200,39 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.5** makes the stock Switch applets in the qlaunch HOME-menu host
+  asynchronous and more robust:
+  - **Asynchronous stock applets in the qlaunch host:** in DeskNX HOME-menu host
+    mode (`-DDESKNX_QLAUNCH`), the Album, Controllers, Mii editor and User Profile
+    applets opened from **«Функции Switch» / “Switch functions”** now start
+    asynchronously through bounded-wait helpers `qlCreateForegroundApplet` /
+    `qlStartForegroundApplet` (2 s timeout for create/start) and
+    `libappletArgsPush` / `libappletPushInData`, without blocking libnx helpers.
+    `openGallery`, `openControllersMenu`, `openMiiEditor` and `openUserProfile`
+    return true right after a successful start, while the UI loop and
+    `menuHostPoll` keep running. HOME during a stock applet asks it to close and
+    returns to DeskNX; when an applet finishes, `qlFinishAppletHolderIfDone`
+    joins/closes the holder, logs `qlaunch: applet finished kind=...`, keeps the
+    ql request/PhotoViewer override cleanup for Homebrew only, and requests
+    foreground again. A start failure logs a WARN with the error code, clears the
+    holder and shows the existing “unavailable” toast; launching another applet
+    while one is active is rejected with a WARN. The applet kind
+    (None/Homebrew/Album/Controllers/Mii/Profile) is tracked and logged as
+    `qlaunch: stock applet started kind=...` and
+    `qlaunch: applet finished kind=... path=... exitRequested=...`. In NRO /
+    title-override mode the behavior is unchanged: synchronous libnx helpers and
+    `skipWakeOnce_`, because the stock applet takes the screen and DeskNX is
+    suspended there. The UI itself is unchanged (same items and toasts); only
+    the qlaunch host robustness and logs change.
+  - **Stock applet argument policy:** new pure host-compatible header
+    `source/stock_applet_args.h` (namespace `desknx::stockapplet`) holds the
+    constexpr version and argument policy: `hidLaVersion` (0x8 on 11.0.0+, 0x7 on
+    8.0.0+, 0x5 on 6.0.0+, 0x4 on 3.0.0+, else 0x3), `friendsLaVersion` (0x10000
+    on 9.0.0+, else 1), `friendsUsesV1Arg` (below 9.0.0),
+    `miiAppletInputVersion` (4 on 10.2.0+, else 3) and `hidUsesV3Arg` (below
+    8.0.0).
+  - **Tests:** `selftest` adds `stockapplet.*` checks for that policy; the UI
+    stays the same and the existing host scenarios pass.
 - **1.8.4** polishes the HOME-menu host and desktop touch controls:
   - **Confirm before replacing the suspended game:** when a game is suspended
     behind the DeskNX HOME menu and you launch another game, DeskNX now asks
@@ -793,7 +826,10 @@ host tests, still needs a real-console smoke test of game launch/resume,
 Homebrew chain-load, sleep/wake, return to system launcher and the lock
 screen). 1.8.4 adds the suspended-game launch confirmation, the desktop
 “Close application” action and swipe desktop paging; the qlaunch close path
-still needs the same real-console smoke test.
+still needs the same real-console smoke test. 1.8.5 makes the stock Album,
+Controllers, Mii editor and Profile applets in the qlaunch host asynchronous
+(bounded 2 s create/start wait, HOME requests the applet to close); this path
+still needs a real-console smoke test as well.
 
 Runtime paths and notes:
 
@@ -841,8 +877,8 @@ limits, SteamGridDB JSON fixtures (Unicode escapes, malformed, oversized,
 caps), layout invariants, host config atomic backup, cache categories/clear,
 library/config caps, Switch cache codec round-trips and malformed/unsafe
 lines, NRO scanner fixtures/depth limit, qlaunch PFS0/NPDM patch contracts,
-diagnostics report and boot-guard
-safe mode. Scenarios cover onboarding + game-first first run, rich desktop,
+stock applet version/argument policy (`stockapplet.*`), diagnostics report and
+boot-guard safe mode. Scenarios cover onboarding + game-first first run, rich desktop,
 edit/move, launch states, library filters/search/drawer/actions,
 settings/language/theme/UI-scale, confirmation dialogs, desktop manager,
 theme review (Win98, SOCOMA, macOS, PSP, Switch, Vita), top-bar shortcuts,
@@ -853,7 +889,8 @@ install/update/remove/error, host-mode Sleep/return-to-system-launcher
 (`homespec`), GitHub update check/install/error/retry/cancel (`upspec`),
 console serial ok/blanked/invalid in settings, Diagnostics and report
 (`serialspec`), stock Switch function hub / SAMS results / host return
-confirmation (`systemspec`), lock screen setup/password/wrong/mismatch/wake/
+confirmation (`systemspec`),
+lock screen setup/password/wrong/mismatch/wake/
 auto-sleep and all seven themed layouts (`lockspec`), resume/dock input safety
 (`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
 focus, touch drag/swipe, cross-desktop drag (touch + controller), desktop
@@ -872,6 +909,7 @@ the device smoke-test checklist.
 - `source/resource_limits.h` - bounded library/config budgets shared by app, sanitizer and tests
 - `source/switch_cache_codec.h` - pure Switch cache TSV codecs (contract-tested on host)
 - `source/qlaunch_assets.h` - pure PFS0/NSP parser and hbloader NPDM applet patch (contract-tested on host)
+- `source/stock_applet_args.h` - pure constexpr libnx stock-applet version/argument policy (host-tested as `stockapplet.*`)
 - `source/qlaunch/qlaunch_main.cpp`, `source/qlaunch/desknx_qlaunch.json` - libnx SystemApplet entry point and NPDM for the optional HOME-menu package
 - `Makefile.qlaunch` - builds `desknx_qlaunch.nsp` (NSO + NPDM packed with `build_pfs0`)
 - `source/update_util.{h,cpp}` - pure GitHub updater helpers (semver, release JSON, URL allowlist, NRO/NSP validation, SHA-256; host-tested)
@@ -921,7 +959,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.4) are exercised by the host harness/CI and
+  newer releases (up to 1.8.5) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode, onboarding, and the new

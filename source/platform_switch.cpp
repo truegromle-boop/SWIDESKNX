@@ -11,6 +11,7 @@
 #include "log.h"
 #include "model.h"
 #include "qlaunch_assets.h"
+#include "stock_applet_args.h"
 #include "switch_cache_codec.h"
 #include "album_util.h"
 #include "update_util.h"
@@ -978,7 +979,7 @@ bool qlReadCalendar(u64 &tsOut, TimeCalendarTime *calOut, TimeCalendarAdditional
     return R_SUCCEEDED(rc);
 }
 
-// Bounded-wait PhotoViewer applet helpers: libnx's appletCreateLibraryApplet/
+// Bounded-wait library applet helpers: libnx's appletCreateLibraryApplet/
 // appletHolderStart wait on AM's launchable event with UINT64_MAX, which could
 // freeze the HOME menu if the event is missed while foreground changes. These
 // use the same IPC commands with a finite timeout (and fall back to an error
@@ -2970,18 +2971,69 @@ public:
     }
 
     bool openGallery() override {
-        const u64 t0 = armGetSystemTick();
         LOG_INFO("platform: openGallery begin");
+#ifdef DESKNX_QLAUNCH
+        const u8 arg = static_cast<u8>(AlbumLaArg_ShowAllAlbumFiles);
+        LibAppletArgs common {};
+        libappletArgsCreate(&common, 0x10000);
+        libappletArgsSetPlayStartupSound(&common, false);
+        return qlStartStockApplet(AppletId_LibraryAppletPhotoViewer, QlAppletKind::Album, &common, &arg,
+                                  sizeof(arg));
+#else
+        const u64 t0 = armGetSystemTick();
         const Result rc = albumLaShowAllAlbumFiles();
         skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openGallery result", rc);
         LOG_INFO("platform: openGallery elapsed_ms=%llu",
                  static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - t0)));
         return R_SUCCEEDED(rc);
+#endif
     }
 
     bool openControllersMenu() override {
         LOG_INFO("platform: openControllersMenu begin");
+#ifdef DESKNX_QLAUNCH
+        if (qlAppletActive_) {
+            LOG_WARN("qlaunch: stock applet rejected kind=%s activeKind=%s",
+                     qlAppletKindName(QlAppletKind::Controllers), qlAppletKindName(qlAppletKind_));
+            return false;
+        }
+        const uint32_t hos = hosversionGet();
+        HidLaControllerSupportArgPrivate priv {};
+        priv.private_size = sizeof(priv);
+        priv.arg_size = desknx::stockapplet::hidUsesV3Arg(hos) ? sizeof(HidLaControllerSupportArgV3)
+                                                               : sizeof(HidLaControllerSupportArg);
+        priv.mode = static_cast<u8>(HidLaControllerSupportMode_ShowControllerSupport);
+        u32 styleSet = 0;
+        HidNpadJoyHoldType holdType = HidNpadJoyHoldType_Vertical;
+        Result hidRc = hidGetSupportedNpadStyleSet(&styleSet);
+        if (R_SUCCEEDED(hidRc)) hidRc = hidGetNpadJoyHoldType(&holdType);
+        if (R_FAILED(hidRc)) {
+            LOG_WARN("qlaunch: stock applet start failed kind=%s stage=hid rc=0x%X",
+                     qlAppletKindName(QlAppletKind::Controllers), static_cast<unsigned>(hidRc));
+            return false;
+        }
+        priv.npad_style_set = styleSet;
+        priv.npad_joy_hold_type = static_cast<u32>(holdType);
+        LibAppletArgs common {};
+        libappletArgsCreate(&common, desknx::stockapplet::hidLaVersion(hos));
+        libappletArgsSetPlayStartupSound(&common, false);
+        HidLaControllerSupportArg arg {};
+        hidLaCreateControllerSupportArg(&arg);
+        if (desknx::stockapplet::hidUsesV3Arg(hos)) {
+            HidLaControllerSupportArgV3 argV3 {};
+            std::memcpy(&argV3.hdr, &arg.hdr, sizeof(arg.hdr));
+            std::memcpy(argV3.identification_color, arg.identification_color, sizeof(argV3.identification_color));
+            argV3.enable_explain_text = arg.enable_explain_text;
+            std::memcpy(argV3.explain_text, arg.explain_text, sizeof(argV3.explain_text));
+            if (argV3.hdr.player_count_min > 4) argV3.hdr.player_count_min = 4;
+            if (argV3.hdr.player_count_max > 4) argV3.hdr.player_count_max = 4;
+            return qlStartStockApplet(AppletId_LibraryAppletController, QlAppletKind::Controllers, &common, &priv,
+                                      sizeof(priv), &argV3, sizeof(argV3));
+        }
+        return qlStartStockApplet(AppletId_LibraryAppletController, QlAppletKind::Controllers, &common, &priv,
+                                  sizeof(priv), &arg, sizeof(arg));
+#else
         HidLaControllerSupportArg arg {};
         hidLaCreateControllerSupportArg(&arg);
         HidLaControllerSupportResultInfo result {};
@@ -2989,14 +3041,23 @@ public:
         skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openControllersMenu result", rc);
         return R_SUCCEEDED(rc);
+#endif
     }
 
     bool openMiiEditor() override {
         LOG_INFO("platform: openMiiEditor begin");
+#ifdef DESKNX_QLAUNCH
+        MiiLaAppletInput in {};
+        in.version = static_cast<s32>(desknx::stockapplet::miiAppletInputVersion(hosversionGet()));
+        in.mode = static_cast<u32>(MiiLaAppletMode_ShowMiiEdit);
+        in.special_key_code = static_cast<s32>(MiiSpecialKeyCode_Normal);
+        return qlStartStockApplet(AppletId_LibraryAppletMiiEdit, QlAppletKind::Mii, nullptr, &in, sizeof(in));
+#else
         const Result rc = miiLaShowMiiEdit(MiiSpecialKeyCode_Normal);
         skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openMiiEditor result", rc);
         return R_SUCCEEDED(rc);
+#endif
     }
 
     bool openUserProfile(const std::string &profileUid) override {
@@ -3013,13 +3074,27 @@ public:
         }
         LOG_INFO("platform: openUserProfile begin uid=%s", hexAccountUid(uid).c_str());
 #ifdef DESKNX_QLAUNCH
-        const Result rc = friendsLaShowMyProfileForHomeMenu(uid);
+        const uint32_t hos = hosversionGet();
+        FriendsLaArg arg {};
+        arg.hdr.type = static_cast<u32>(FriendsLaArgType_ShowMyProfile);
+        arg.hdr.uid = uid;
+        LibAppletArgs common {};
+        libappletArgsCreate(&common, desknx::stockapplet::friendsLaVersion(hos));
+        libappletArgsSetPlayStartupSound(&common, true);
+        if (desknx::stockapplet::friendsUsesV1Arg(hos)) {
+            FriendsLaArgV1 argV1 {};
+            argV1.hdr = arg.hdr;
+            return qlStartStockApplet(AppletId_LibraryAppletMyPage, QlAppletKind::Profile, &common, &argV1,
+                                      sizeof(argV1));
+        }
+        return qlStartStockApplet(AppletId_LibraryAppletMyPage, QlAppletKind::Profile, &common, &arg,
+                                  sizeof(arg));
 #else
         const Result rc = friendsLaShowMyProfile(uid);
-#endif
         skipWakeOnce_ = true;
         logWriteResult(R_SUCCEEDED(rc) ? LogLevel::Info : LogLevel::Warn, "platform: openUserProfile result", rc);
         return R_SUCCEEDED(rc);
+#endif
     }
 
     StockAppletResult openSystemSettings() override { return requestQlaunchSam(0x0bu, "openSystemSettings"); }
@@ -3083,7 +3158,11 @@ public:
 #ifdef DESKNX_QLAUNCH
         const bool ru = language_ == "ru";
         if (qlAppletActive_) {
-            o.error = tr("Homebrew уже запущен.", "Homebrew is already running.");
+            const bool homebrewActive = qlAppletKind_ == QlAppletKind::Homebrew;
+            o.error = homebrewActive
+                          ? tr("Homebrew уже запущен.", "Homebrew is already running.")
+                          : tr("Сначала закройте открытый системный апплет.", "Close the open system applet first.");
+            LOG_WARN("qlaunch: homebrew launch rejected activeKind=%s", qlAppletKindName(qlAppletKind_));
             return o;
         }
         if (!pathIsFile(kHbmenuPath) || !nroLooksLikeDeskNx(kHbmenuPath)) {
@@ -3115,6 +3194,7 @@ public:
         }
         qlAppletActive_ = true;
         qlAppletExitRequested_ = false;
+        qlAppletKind_ = QlAppletKind::Homebrew;
         qlAppletPath_ = path;
         exitAfterLaunch_ = false;
         LOG_INFO("qlaunch: homebrew applet started path=%s (applet mode via hbloader)", path.c_str());
@@ -3730,6 +3810,87 @@ private:
     }
 
 #ifdef DESKNX_QLAUNCH
+    enum class QlAppletKind : u8 {
+        None = 0,
+        Homebrew,
+        Album,
+        Controllers,
+        Mii,
+        Profile,
+    };
+
+    static const char *qlAppletKindName(QlAppletKind kind) {
+        switch (kind) {
+        case QlAppletKind::None:
+            return "none";
+        case QlAppletKind::Homebrew:
+            return "homebrew";
+        case QlAppletKind::Album:
+            return "album";
+        case QlAppletKind::Controllers:
+            return "controllers";
+        case QlAppletKind::Mii:
+            return "mii";
+        case QlAppletKind::Profile:
+            return "profile";
+        }
+        return "unknown";
+    }
+
+    void qlCloseAppletHolder() {
+        if (appletHolderActive(&qlApplet_)) {
+            appletHolderClose(&qlApplet_);
+        } else {
+            if (eventActive(&qlApplet_.StateChangedEvent)) eventClose(&qlApplet_.StateChangedEvent);
+            if (eventActive(&qlApplet_.PopInteractiveOutDataEvent)) eventClose(&qlApplet_.PopInteractiveOutDataEvent);
+        }
+        qlApplet_ = {};
+    }
+
+    bool qlStartStockApplet(AppletId id, QlAppletKind kind, const LibAppletArgs *commonArgs, const void *inData,
+                            size_t inDataSize, const void *inData2 = nullptr, size_t inData2Size = 0) {
+        const char *kindName = qlAppletKindName(kind);
+        if (qlAppletActive_) {
+            LOG_WARN("qlaunch: stock applet rejected kind=%s activeKind=%s", kindName,
+                     qlAppletKindName(qlAppletKind_));
+            return false;
+        }
+        auto fail = [&](const char *stage, Result rc) {
+            qlCloseAppletHolder();
+            qlAppletActive_ = false;
+            qlAppletExitRequested_ = false;
+            qlAppletKind_ = QlAppletKind::None;
+            qlAppletPath_.clear();
+            LOG_WARN("qlaunch: stock applet start failed kind=%s stage=%s rc=0x%X", kindName, stage,
+                     static_cast<unsigned>(rc));
+            return false;
+        };
+        qlCloseAppletHolder();
+        Result rc = qlCreateForegroundApplet(qlApplet_, id, 2'000'000'000ULL);
+        if (R_FAILED(rc)) return fail("create", rc);
+        if (commonArgs) {
+            LibAppletArgs args = *commonArgs;
+            rc = libappletArgsPush(&args, &qlApplet_);
+            if (R_FAILED(rc)) return fail("args", rc);
+        }
+        if (inData && inDataSize) {
+            rc = libappletPushInData(&qlApplet_, inData, inDataSize);
+            if (R_FAILED(rc)) return fail("data", rc);
+        }
+        if (inData2 && inData2Size) {
+            rc = libappletPushInData(&qlApplet_, inData2, inData2Size);
+            if (R_FAILED(rc)) return fail("data2", rc);
+        }
+        rc = qlStartForegroundApplet(qlApplet_, 2'000'000'000ULL);
+        if (R_FAILED(rc)) return fail("start", rc);
+        qlAppletActive_ = true;
+        qlAppletExitRequested_ = false;
+        qlAppletKind_ = kind;
+        qlAppletPath_.clear();
+        LOG_INFO("qlaunch: stock applet started kind=%s", kindName);
+        return true;
+    }
+
     void qlInitHost() {
         removeQlRequestFiles();
         removeQlPhotoViewerOverride();
@@ -3746,6 +3907,8 @@ private:
         qlAppSuspended_ = false;
         qlAppletActive_ = false;
         qlAppletExitRequested_ = false;
+        qlAppletKind_ = QlAppletKind::None;
+        qlAppletPath_.clear();
         qlPendingLaunch_ = false;
         qlLifecyclePending_ = 0;
         qlFgRequestTick_ = armGetSystemTick();
@@ -3762,12 +3925,11 @@ private:
     }
 
     void qlShutdownHost() {
-        if (qlAppletActive_) {
-            if (appletHolderActive(&qlApplet_)) appletHolderClose(&qlApplet_);
-            qlApplet_ = {};
-            qlAppletActive_ = false;
-            qlAppletExitRequested_ = false;
-        }
+        qlCloseAppletHolder();
+        qlAppletActive_ = false;
+        qlAppletExitRequested_ = false;
+        qlAppletKind_ = QlAppletKind::None;
+        qlAppletPath_.clear();
         removeQlRequestFiles();
         removeQlPhotoViewerOverride();
         if (qlAppActive_ && appletApplicationActive(&qlApp_)) {
@@ -4011,9 +4173,18 @@ private:
     void qlRequestAppletExit(const char *reason) {
         if (!qlAppletActive_ || qlAppletExitRequested_) return;
         qlAppletExitRequested_ = true;
-        LOG_INFO("qlaunch: applet exit request reason=%s", reason);
+        LOG_INFO("qlaunch: applet exit request kind=%s reason=%s", qlAppletKindName(qlAppletKind_), reason);
         const Result rc = appletHolderRequestExitOrTerminate(&qlApplet_, 500'000'000ULL);
         logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: applet exit request", rc);
+        if (R_FAILED(rc)) {
+            // A failed RequestExit must not latch the exit flag: allow another
+            // HOME/launch request to retry, and try a direct terminate fallback.
+            qlAppletExitRequested_ = false;
+            const Result termRc = appletHolderTerminate(&qlApplet_);
+            logWriteResult(R_FAILED(termRc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: applet terminate fallback",
+                           termRc);
+            if (R_SUCCEEDED(termRc)) qlAppletExitRequested_ = true;
+        }
     }
 
     void qlStartSleep(const char *why) {
@@ -4124,9 +4295,14 @@ private:
         qlAppletActive_ = false;
         const bool exitReq = qlAppletExitRequested_;
         qlAppletExitRequested_ = false;
-        removeQlRequestFiles();
-        removeQlPhotoViewerOverride();
-        LOG_INFO("qlaunch: applet finished path=%s exitRequested=%d", qlAppletPath_.c_str(), exitReq ? 1 : 0);
+        const QlAppletKind kind = qlAppletKind_;
+        if (kind == QlAppletKind::Homebrew) {
+            removeQlRequestFiles();
+            removeQlPhotoViewerOverride();
+        }
+        LOG_INFO("qlaunch: applet finished kind=%s path=%s exitRequested=%d", qlAppletKindName(kind),
+                 qlAppletPath_.c_str(), exitReq ? 1 : 0);
+        qlAppletKind_ = QlAppletKind::None;
         qlAppletPath_.clear();
         if (!qlForeground_ && !qlPendingLaunch_) qlRequestForeground("applet-finished");
     }
@@ -4155,6 +4331,7 @@ private:
     AppletHolder qlApplet_ {};
     bool qlAppletActive_ = false;
     bool qlAppletExitRequested_ = false;
+    QlAppletKind qlAppletKind_ = QlAppletKind::None;
     std::string qlAppletPath_;
     Event qlGeneralEvent_ {};
     bool qlGeneralEventOk_ = false;

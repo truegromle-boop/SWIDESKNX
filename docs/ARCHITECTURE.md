@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.4)
+# DeskNX — архитектура (v1.8.5)
 
-Документ описывает фактическое устройство проекта после релиза 1.8.4 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.5 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -269,6 +269,36 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `appletStart*Sequence` (с fallback на spsm для питания). `source/qlaunch_assets.h`
   (PFS0-парсер и патч NPDM hbloader: capability `0x9FFF`, Acid flags pool
   `Applet=4` + Production) покрыт `selftest`.
+- **Асинхронные штатные апплеты (1.8.5):** в режиме DeskNX как HOME-меню
+  (`-DDESKNX_QLAUNCH`) штатные апплеты Альбом, Контроллеры, Mii-редактор и
+  Профиль пользователя запускаются из «Функций Switch» асинхронно.
+  `qlCreateForegroundApplet`/`qlStartForegroundApplet` повторяют IPC-команды
+  создания/старта library applet с ограниченным ожиданием (таймаут 2 с на
+  создание и старт) вместо блокирующих libnx-хелперов
+  `appletCreateLibraryApplet`/`appletHolderStart`; аргументы передаются через
+  `libappletArgsPush` и `libappletPushInData`.
+  `openGallery`/`openControllersMenu`/`openMiiEditor`/`openUserProfile`
+  возвращают `true` сразу после успешного старта, поэтому UI-поток и
+  `menuHostPoll` продолжают работать. Вид апплета отслеживается
+  (`None`/`Homebrew`/`Album`/`Controllers`/`Mii`/`Profile`), старт пишет
+  `qlaunch: stock applet started kind=...`, а `qlFinishAppletHolderIfDone` при
+  завершении делает join/close, логирует `qlaunch: applet finished kind=...
+  path=... exitRequested=...`, чистит ql request/PhotoViewer override только
+  для Homebrew и запрашивает foreground (`applet-finished`). HOME во время
+  апплета просит его закрыть (`qlRequestAppletExit`, лог `qlaunch: applet exit
+  request`) и возвращает DeskNX. Ошибка старта даёт WARN с кодом, очистку
+  holder и существующий тост «недоступно»; повторный запуск при активном
+  апплете отклоняется с WARN. Payloads: Альбом запускает PhotoViewer с
+  `ShowAllAlbumFiles` и u8-аргументом; Контроллеры запускают Controller с
+  private- и public-аргументами; Mii-редактор запускает MiiEdit без
+  `LibAppletArgs`; Профиль запускает MyPage с `FriendsLaArg`/V1 и
+  `playStartupSound=true`. Политика версий и аргументов вынесена в чистый
+  host-совместимый заголовок `source/stock_applet_args.h` (namespace
+  `desknx::stockapplet`: `hidLaVersion`, `friendsLaVersion`,
+  `friendsUsesV1Arg`, `miiAppletInputVersion`, `hidUsesV3Arg`), проверяется
+  `selftest` (`stockapplet.*`). В NRO/title-override режиме поведение прежнее:
+  синхронные libnx-хелперы и `skipWakeOnce_`, потому что штатный апплет
+  забирает экран и DeskNX приостанавливается.
 - **Возврат в системный лаунчер (1.8.1):** в host-режиме Power-меню содержит
   Sleep/Reboot/Shutdown/«Вернуться в системный лаунчер» (без Exit), та же
   строка есть в `MenuSetup` и Settings → About. Подтверждение (Отмена по
@@ -314,7 +344,10 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   на retail отсутствует), поэтому запустить их отдельным апплетом нельзя.
   `Platform` получил `StockAppletResult openSystemSettings/openSystemUpdate/
   openStockHomeMenu`, `openMiiEditor` (`miiLaShowMiiEdit`) и
-  `openUserProfile` (`friendsLaShowMyProfile{,ForHomeMenu}`). В режиме
+  `openUserProfile` (`friendsLaShowMyProfile{,ForHomeMenu}`); в qlaunch host
+  с 1.8.5 вместо этих синхронных libnx-хелперов используется асинхронный путь
+  выше, а в NRO/title-override режиме синхронные `miiLaShowMiiEdit` и
+  `friendsLaShowMyProfile` остаются прежними. В режиме
   апплета `SwitchPlatform` отправляет SAMS `0x0b`
   (`libappletRequestJumpToSystemUpdate` — экран настроек/обновления) и `0x02`
   (`libappletRequestHomeMenu`); в host-режиме возвращает `HomeMenuHost`, в
@@ -383,7 +416,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.4`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.5`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -395,7 +428,8 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
-  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `update.*`, `serial.*`, `lock.*`);
+  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `stockapplet.*`, `update.*`,
+  `serial.*`, `lock.*`);
   сценарии `menuspec`, `homespec`, `upspec`, `serialspec`, `systemspec`,
   `lockspec`, `deskspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню
   интеграцию, GitHub-обновление, статус серийного номера, функции Switch,
@@ -412,7 +446,9 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   профили + сеть + кэши) — вынесены чистые модули (JSON-парсер,
   `NroScanner`, `SteamGridDbClient`, image-лимиты, `cache_policy.h`,
   `switch_cache_codec.h`); разделение остальных частей и каталог строк — в
-  `docs/MASTER_PLAN.md` (этап 2, продолжение).
+  `docs/MASTER_PLAN.md` (этап 2, продолжение). Асинхронность штатных апплетов
+  (1.8.5) сделана для qlaunch host; дальнейшее разделение `platform_switch.cpp`
+  остаётся в плане.
 - Локализация:inline `tr()` остаётся в старом коде; новые строки также пишутся
   через `tr()` — каталог строк запланирован.
 - Layout-примитивы и дизайн-токены внедрены в новые/переработанные области

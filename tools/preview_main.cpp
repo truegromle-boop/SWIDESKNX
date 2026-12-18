@@ -13,6 +13,7 @@
 #include "../source/update_util.h"
 #include "../source/serial_check.h"
 #include "../source/lock_check.h"
+#include "../source/stock_applet_args.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
@@ -701,6 +702,32 @@ static void scnSelfTest() {
               "qlaunch.prepare_hbl_applet_patches_npdm");
         check(!prepareHblApplet(mkPfs({{"main", mainData}}), outMain, outNpdm, err) && !err.empty(),
               "qlaunch.prepare_hbl_requires_npdm");
+
+        // --- Stock applet launch argument policy (host/switch shared contract) ------------------
+        {
+            using namespace desknx::stockapplet;
+            check(hosVersion(11, 0, 0) == 0x0B0000u && hidLaVersion(hosVersion(23, 5, 0)) == 0x8u &&
+                      hidLaVersion(hosVersion(11, 0, 0)) == 0x8u &&
+                      hidLaVersion(hosVersion(10, 2, 0)) == 0x7u &&
+                      hidLaVersion(hosVersion(8, 0, 0)) == 0x7u &&
+                      hidLaVersion(hosVersion(7, 0, 1)) == 0x5u &&
+                      hidLaVersion(hosVersion(6, 0, 0)) == 0x5u &&
+                      hidLaVersion(hosVersion(5, 1, 0)) == 0x4u &&
+                      hidLaVersion(hosVersion(3, 0, 0)) == 0x4u &&
+                      hidLaVersion(hosVersion(2, 3, 0)) == 0x3u && hidLaVersion(0) == 0x3u,
+                  "stockapplet.hid_versions");
+            check(friendsLaVersion(hosVersion(9, 0, 0)) == 0x10000u &&
+                      friendsLaVersion(hosVersion(8, 1, 0)) == 1u &&
+                      friendsUsesV1Arg(hosVersion(8, 1, 0)) && !friendsUsesV1Arg(hosVersion(9, 0, 0)),
+                  "stockapplet.friends_args");
+            check(miiAppletInputVersion(hosVersion(10, 2, 0)) == 4 &&
+                      miiAppletInputVersion(hosVersion(10, 1, 0)) == 3 &&
+                      miiAppletInputVersion(hosVersion(23, 5, 0)) == 4,
+                  "stockapplet.mii_version");
+            check(hidUsesV3Arg(hosVersion(7, 0, 0)) && !hidUsesV3Arg(hosVersion(8, 0, 0)) &&
+                      !hidUsesV3Arg(hosVersion(23, 5, 0)),
+                  "stockapplet.hid_arg_layout");
+        }
 
         // --- GitHub updater pure helpers + package file validation -----------------------------
         using namespace desknx::update;

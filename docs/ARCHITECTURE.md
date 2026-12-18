@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.5)
+# DeskNX — архитектура (v1.8.6)
 
-Документ описывает фактическое устройство проекта в версии 1.8.5 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.6 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -252,7 +252,19 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `qlForeground_` с `appletGetFocusState() == InFocus`, `qlRequestForeground()`
   повторяет синхронизацию после успешного запроса, а `menuHostPoll()` — когда
   нет активной игры/апплета; пробуждение (msg 26) и Home-из-сна также
-  выставляют `LifecycleWake`. `SwitchPlatform` в host-режиме:
+  выставляют `LifecycleWake`. **Фикс фонового рендера (1.8.6):**
+  `menuHostShouldRender()` гейтит рендер только по `qlForeground_` (плюс ранний
+  `false` для активного апплета/сна) и больше не делает OR с
+  `appletGetFocusState() == InFocus`, потому что focus state устаревает при игре
+  на переднем плане. Синхронизация focus state остаётся в `qlInitHost()`,
+  `qlRequestForeground()` и safety net в `menuHostPoll()` при отсутствии
+  активной игры/апплета или при свёрнутой за HOME игре (`qlAppSuspended_`),
+  чтобы потерянное сообщение foreground после апплета не оставило чёрный
+  экран. По логу 1.8.3 qlaunch после `qlaunch: background`
+  продолжал рендерить и презентовать кадры всю игровую сессию и каждые 2 с
+  писал `main: perf`; теперь при игре на переднем плане рендера и `main: perf`
+  нет, а при свёрнутой за HOME меню игре и после HOME рендер работает как
+  раньше. `SwitchPlatform` в host-режиме:
   обрабатывает applet-сообщения (1/2 foreground, 20 HOME, 22/27/28/29/32 сон,
   26 пробуждение, 4 игнор выхода), SAMS general channel (2 Home, 3 Sleep,
   5 Shutdown, 6 Reboot), `appletPopLaunchRequestedApplication`;
@@ -313,7 +325,16 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `SwitchPlatform` фоновый worker (`updateThread_`, статический стек
   `gUpdateThreadStack` 512 КиБ) вызывает `source/github_updater.cpp` (libcurl,
   HTTPS-only, redirect только HTTPS, User-Agent, лимит JSON 1 МиБ, лимит NRO/NSP
-  16 МиБ, один retry для transient-ошибок), а `source/update_util.cpp` проверяет
+  16 МиБ). С 1.8.6 таймауты и повторы увеличены для медленной сети:
+  `CURLOPT_CONNECTTIMEOUT_MS` 20 с (было 7 с), общий таймаут проверки API 30 с
+  на попытку (2 попытки), загрузка ассета до 2 попыток с новым соединением
+  (`CURLOPT_FRESH_CONNECT`) при transient-ошибках сети/таймаута (включая
+  partial file) и 429/5xx, low-speed 45 с (было 30 с), общий таймаут попытки
+  загрузки 600 с (было 300 с); отмена работает между попытками, временный файл
+  очищается, overflow от callback теперь даёт `too_large`, проверки
+  HTTPS/URL/размера/digest/NRO/NSP сохранены. Чистая политика повторов вынесена
+  в `source/update_retry.h` (`selftest` `updateretry.*`).
+  `source/update_util.cpp` проверяет
   semver, JSON релиза, allowlist URL
   (`https://github.com/truegromle-boop/SWIDESKNX/releases/download/<tag>/<asset>`),
   заголовок NRO + NACP-имя `DeskNX`, структуру PFS0 (`main` + `main.npdm`) и
@@ -324,8 +345,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `atmosphere/contents/0100000000001000/exefs.nsp`, если HOME-меню установлено
   (флаг обновляется). Временные файлы — в `sdmc:/switch/DeskNX/cache/update/`,
   удаляются после установки/отмены и чистятся при старте. Логи: `update: check
-  http ...`, `update: check ok ...`, `update: download begin/ok ...`,
-  `update: digest ok ...`, `update: install ok ...`, `update: job finished ...`.
+  http ...` (с attempt), `update: check ok ...`, `update: download begin ...
+  attempt=N`, `update: download fail ... attempt=N rc=... bytes=...`,
+  `update: download retry name=... attempt=N`, `update: download ok ...
+  bytes=...`, `update: digest ok ...`, `update: install ok ...`,
+  `update: job finished ...`.
   При busy-фазе оверлей перерисовывается (спиннер/прогресс-бар), B отменяет
   worker; `shutdown()` отменяет и дожидается оба worker'а (update и SGDB) до
   закрытия curl/socket.
@@ -416,7 +440,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.5`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.6`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -428,8 +452,8 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - Host-харнесс: `tools/preview_main.cpp`, `tools/host_platform.cpp`,
   `tools/run_host_tests.sh`; каждый сценарий проверяет результат через
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
-  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `stockapplet.*`, `update.*`,
-  `serial.*`, `lock.*`);
+  `cache_codec.*`, `scanner.*`, `qlaunch.*`, `stockapplet.*`, `logring.*`,
+  `updateretry.*`, `update.*`, `serial.*`, `lock.*`);
   сценарии `menuspec`, `homespec`, `upspec`, `serialspec`, `systemspec`,
   `lockspec`, `deskspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню
   интеграцию, GitHub-обновление, статус серийного номера, функции Switch,
@@ -439,6 +463,22 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/
   new_handler/assert; диагностический отчёт `diagnostics.txt` пишется атомарно.
+  С 1.8.6 чистый `source/log_ring.h` (`selftest` `logring.*`) держит
+  line-aligned хвост последних 64 КиБ текущей сессии, а `source/log_switch.cpp`
+  пишет закрытый файл `sdmc:/switch/DeskNX/desknx-live.log` (заголовок
+  `=== <app> <version> live log snapshot (tail) ===` и хвост) на старте,
+  примерно каждые 15 с при наличии новых строк и при завершении. Периодический
+  `logTick()` вызывается из главного цикла `main.cpp`, поэтому строки,
+  записанные непосредственно перед уходом qlaunch в фоновое ожидание во время
+  игры, всё равно попадают в снапшот; при полной тишине неизменённый файл не
+  переписывается. Кольцо защищено libnx `Mutex`, запись best-effort
+  (ошибки SD игнорируются), без аллокаций. Все crash-пути (fatal signal,
+  terminate, new_handler, assert) выставляют отдельный флаг и не берут lock
+  кольца и не пишут live-снапшот, поэтому crash path по-прежнему только пишет
+  основной лог. Файл сразу закрывается, поэтому доступен по FTP во время
+  работы qlaunch. Основной `desknx.log` с ротацией 512 КиБ и crash path не
+  меняются; в NRO-режиме snapshot тоже работает, но основной сценарий —
+  qlaunch host.
 
 ## 7. Известный технический долг
 

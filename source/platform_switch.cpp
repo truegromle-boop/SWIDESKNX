@@ -3725,17 +3725,22 @@ public:
         }
         qlCheckAppFinishedInPump();
         // Safety net: AM may consider us already focused without delivering a
-        // ChangeIntoForeground message. Sync the render gate with the real
-        // focus state when no game/applet owns the screen.
-        if (!qlSleeping_ && !qlForeground_ && !qlAppActive_ && !qlAppletActive_ &&
-            appletGetFocusState() == AppletFocusState_InFocus) {
+        // ChangeIntoForeground message. Sync the real focus state only when no
+        // game/applet owns the screen, or when a game is suspended behind HOME
+        // (qlAppActive_ with qlAppSuspended_): while a foreground game is
+        // running the applet focus state stays InFocus (stale) and must not
+        // feed the render gate.
+        const bool canSyncForeground =
+            !qlSleeping_ && !qlForeground_ && !qlAppletActive_ && (!qlAppActive_ || qlAppSuspended_);
+        if (canSyncForeground && appletGetFocusState() == AppletFocusState_InFocus) {
             LOG_INFO("qlaunch: foreground synced from focus state");
             qlSetForeground(true);
         }
         // Safety net: if AM dropped a foreground request (e.g. right at boot or
         // after a race with a closing applet), ask again once per second instead
-        // of staying on a black screen forever.
-        if (!qlForeground_ && !qlSleeping_ && !qlAppletActive_ && !qlAppActive_) {
+        // of staying on a black screen forever. Allowed with no game or with a
+        // game suspended behind HOME; a foreground game keeps it off.
+        if (canSyncForeground && !qlForeground_) {
             const u64 now = armGetSystemTick();
             const u64 freq = armGetSystemTickFreq();
             const u64 interval = freq ? freq : 19200000ull;
@@ -3750,10 +3755,14 @@ public:
     bool menuHostShouldRender() const override {
         if (qlAppletActive_ || qlSleeping_) return false;
         // Games stay suspended behind the HOME menu, so qlAppActive_ must not
-        // block rendering here. Trust the real applet focus as a safety net
-        // alongside qlForeground_: AM does not send ChangeIntoForeground when
-        // qlaunch is already focused.
-        return qlForeground_ || appletGetFocusState() == AppletFocusState_InFocus;
+        // block rendering here. Only qlForeground_ gates rendering: the applet
+        // focus state stays InFocus (stale) while a foreground game is running,
+        // so OR-ing it in here kept qlaunch rendering and presenting frames for
+        // the whole game session. The focus-state sync lives in qlInitHost(),
+        // qlRequestForeground() and the menuHostPoll() safety net; when a game
+        // is suspended behind HOME, HOME/foreground requests set qlForeground_
+        // to true, so rendering still resumes as before.
+        return qlForeground_;
     }
 
     void menuHostWaitBackground() override {
@@ -4208,6 +4217,10 @@ private:
             qlRequestAppletExit(source);
             return;
         }
+        // HOME pressed while a game is in the foreground: mark it suspended so
+        // the menuHostPoll safety nets may retry foreground delivery even if
+        // the first ChangeIntoForeground is lost before qlSetForeground(true).
+        if (qlAppActive_) qlAppSuspended_ = true;
         if (!qlForeground_) qlRequestForeground(source);
     }
 

@@ -3,6 +3,7 @@
 
 #include "github_updater.h"
 #include "log.h"
+#include "update_retry.h"
 #include "version.h"
 
 #include <curl/curl.h>
@@ -17,6 +18,20 @@
 
 #include <unistd.h>
 
+static_assert(static_cast<int>(CURLE_OK) == 0, "CURLE_OK changed");
+static_assert(static_cast<int>(CURLE_COULDNT_RESOLVE_HOST) == desknx::update::kCurlCouldntResolveHost,
+              "CURLE_COULDNT_RESOLVE_HOST changed");
+static_assert(static_cast<int>(CURLE_COULDNT_CONNECT) == desknx::update::kCurlCouldntConnect,
+              "CURLE_COULDNT_CONNECT changed");
+static_assert(static_cast<int>(CURLE_PARTIAL_FILE) == desknx::update::kCurlPartialFile,
+              "CURLE_PARTIAL_FILE changed");
+static_assert(static_cast<int>(CURLE_OPERATION_TIMEDOUT) == desknx::update::kCurlTimeout,
+              "CURLE_OPERATION_TIMEDOUT changed");
+static_assert(static_cast<int>(CURLE_GOT_NOTHING) == desknx::update::kCurlGotNothing,
+              "CURLE_GOT_NOTHING changed");
+static_assert(static_cast<int>(CURLE_SEND_ERROR) == desknx::update::kCurlSendError, "CURLE_SEND_ERROR changed");
+static_assert(static_cast<int>(CURLE_RECV_ERROR) == desknx::update::kCurlRecvError, "CURLE_RECV_ERROR changed");
+
 namespace desknx::update {
 namespace {
 
@@ -28,13 +43,6 @@ struct CancelInfo {
 bool isCancelled(CancelCheck shouldCancel, void *cancelContext) {
     return shouldCancel && shouldCancel(cancelContext);
 }
-
-bool transientCurl(CURLcode rc) {
-    return rc == CURLE_OPERATION_TIMEDOUT || rc == CURLE_COULDNT_CONNECT || rc == CURLE_COULDNT_RESOLVE_HOST ||
-           rc == CURLE_GOT_NOTHING || rc == CURLE_SEND_ERROR || rc == CURLE_RECV_ERROR;
-}
-
-bool transientStatus(long status) { return status == 429 || (status >= 500 && status <= 599); }
 
 int transferProgress(void *opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     auto *info = static_cast<CancelInfo *>(opaque);
@@ -51,7 +59,7 @@ void setCommonOptions(CURL *c, CancelInfo &cancellation, CancelCheck shouldCance
     curl_easy_setopt(c, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
     curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
     curl_easy_setopt(c, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 7000L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 20000L);
     cancellation.check = shouldCancel;
     cancellation.context = cancelContext;
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
@@ -138,7 +146,7 @@ bool fetchLatestRelease(ReleaseInfo &out, std::string &error, std::string &error
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, onBody);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 15000L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 30000L);
     setCommonOptions(c, cancellation, shouldCancel, cancelContext);
 
     CURLcode rc = CURLE_OK;
@@ -161,8 +169,7 @@ bool fetchLatestRelease(ReleaseInfo &out, std::string &error, std::string &error
             break;
         }
         const bool cancelled = isCancelled(shouldCancel, cancelContext);
-        const bool transient = !body.overflow && ((rc != CURLE_OK && transientCurl(rc)) ||
-                                                  (rc == CURLE_OK && transientStatus(status)));
+        const bool transient = shouldRetryTransport(cancelled, body.overflow, static_cast<int>(rc), status);
         LOG_WARN("update: check http fail attempt=%d rc=%d(%s) status=%ld bytes=%zu overflow=%d cancelled=%d retry=%d",
                  attempt + 1, static_cast<int>(rc), curl_easy_strerror(rc), status, body.data.size(),
                  body.overflow ? 1 : 0, cancelled ? 1 : 0, (attempt == 0 && transient && !cancelled) ? 1 : 0);
@@ -178,14 +185,14 @@ bool fetchLatestRelease(ReleaseInfo &out, std::string &error, std::string &error
         errorCode = "cancelled";
         return false;
     }
-    if (rc != CURLE_OK) {
-        error = std::string("GitHub: ") + curl_easy_strerror(rc);
-        errorCode = codeForCurl(rc);
-        return false;
-    }
     if (body.overflow) {
         error = "GitHub response too large";
         errorCode = "too_large";
+        return false;
+    }
+    if (rc != CURLE_OK) {
+        error = std::string("GitHub: ") + curl_easy_strerror(rc);
+        errorCode = codeForCurl(rc);
         return false;
     }
     if (status == 403 || status == 429) {
@@ -238,15 +245,7 @@ bool downloadAsset(const std::string &url, const std::string &assetName, const s
         return false;
     }
     remove(destPath.c_str());
-    FILE *outFile = std::fopen(destPath.c_str(), "wb");
-    if (!outFile) {
-        curl_easy_cleanup(c);
-        error = "Cannot create update file";
-        errorCode = "write_failed";
-        return false;
-    }
     FileSink sink;
-    sink.f = outFile;
     sink.maxBytes = maxBytes;
     sink.expected = expectedSize;
     sink.progress = progress;
@@ -256,23 +255,64 @@ bool downloadAsset(const std::string &url, const std::string &assetName, const s
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, onFile);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 300000L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 45L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 600000L);
     setCommonOptions(c, cancellation, shouldCancel, cancelContext);
-    LOG_INFO("update: download begin name=%s expected=%llu", assetName.c_str(),
-             static_cast<unsigned long long>(expectedSize));
-    const CURLcode rc = curl_easy_perform(c);
+
+    CURLcode rc = CURLE_OK;
     long status = 0;
-    if (rc == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-    curl_easy_cleanup(c);
     bool ok = true;
-    if (rc == CURLE_OK) ok = std::fflush(outFile) == 0;
-    if (ok) {
-        const int fd = fileno(outFile);
-        if (fd >= 0) fsync(fd);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (isCancelled(shouldCancel, cancelContext)) break;
+        remove(destPath.c_str());
+        FILE *outFile = std::fopen(destPath.c_str(), "wb");
+        if (!outFile) {
+            curl_easy_cleanup(c);
+            remove(destPath.c_str());
+            downloadedOut = 0;
+            error = "Cannot create update file";
+            errorCode = "write_failed";
+            return false;
+        }
+        sink.f = outFile;
+        sink.bytes = 0;
+        sink.overflow = false;
+        if (attempt > 0) {
+            // Reset the UI progress from the failed attempt and force a new
+            // connection for the retry.
+            if (sink.progress) sink.progress(sink.progressContext, 0, sink.expected);
+            curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+        }
+        LOG_INFO("update: download begin name=%s expected=%llu attempt=%d", assetName.c_str(),
+                 static_cast<unsigned long long>(expectedSize), attempt + 1);
+        rc = curl_easy_perform(c);
+        status = 0;
+        if (rc == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+        ok = true;
+        if (rc == CURLE_OK) ok = std::fflush(outFile) == 0;
+        if (ok) {
+            const int fd = fileno(outFile);
+            if (fd >= 0) fsync(fd);
+        }
+        if (std::fclose(outFile) != 0) ok = false;
+        sink.f = nullptr;
+        downloadedOut = sink.bytes;
+
+        const bool cancelled = isCancelled(shouldCancel, cancelContext);
+        const bool attemptOk = rc == CURLE_OK && status == 200 && !sink.overflow && ok;
+        if (attemptOk && !cancelled) break;
+        LOG_WARN("update: download fail name=%s attempt=%d rc=%d(%s) bytes=%llu", assetName.c_str(), attempt + 1,
+                 static_cast<int>(rc), curl_easy_strerror(rc), static_cast<unsigned long long>(sink.bytes));
+        remove(destPath.c_str());
+        if (cancelled) break;
+        const bool transient = shouldRetryTransport(cancelled, sink.overflow, static_cast<int>(rc), status);
+        if (attempt == 0 && transient) {
+            LOG_INFO("update: download retry name=%s attempt=%d", assetName.c_str(), attempt + 2);
+            continue;
+        }
+        break;
     }
-    if (std::fclose(outFile) != 0) ok = false;
-    downloadedOut = sink.bytes;
+    curl_easy_cleanup(c);
 
     if (isCancelled(shouldCancel, cancelContext)) {
         remove(destPath.c_str());
@@ -280,18 +320,16 @@ bool downloadAsset(const std::string &url, const std::string &assetName, const s
         errorCode = "cancelled";
         return false;
     }
-    if (rc != CURLE_OK) {
-        remove(destPath.c_str());
-        error = std::string("GitHub download: ") + curl_easy_strerror(rc);
-        errorCode = codeForCurl(rc);
-        LOG_WARN("update: download fail name=%s rc=%d(%s) bytes=%llu", assetName.c_str(), static_cast<int>(rc),
-                 curl_easy_strerror(rc), static_cast<unsigned long long>(sink.bytes));
-        return false;
-    }
     if (sink.overflow) {
         remove(destPath.c_str());
         error = "Update asset too large";
         errorCode = "too_large";
+        return false;
+    }
+    if (rc != CURLE_OK) {
+        remove(destPath.c_str());
+        error = std::string("GitHub download: ") + curl_easy_strerror(rc);
+        errorCode = codeForCurl(rc);
         return false;
     }
     if (status != 200) {

@@ -122,6 +122,7 @@ int desknxRunUi() {
     const u64 ticksPerFrame = std::max<u64>(1ull, tickFreq / 60ull);
     u64 frameDeadline = armGetSystemTick() + ticksPerFrame;
     while (true) {
+        logTick();
         if (hostMode) {
             platform->menuHostPoll();
             if (app.quitRequested()) break;

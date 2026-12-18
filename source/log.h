@@ -25,6 +25,9 @@ void logWrite(LogLevel level, const char *fmt, ...)
 #endif
     ;
 void logWriteResult(LogLevel level, const char *what, uint32_t rc);
+// Periodic log maintenance, e.g. refreshing the live snapshot. Safe to call
+// from the main thread.
+void logTick();
 void logInstallCrashHandlers();
 
 #define LOG_DEBUG(...) logWrite(LogLevel::Debug, __VA_ARGS__)

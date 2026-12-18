@@ -14,6 +14,8 @@
 #include "../source/serial_check.h"
 #include "../source/lock_check.h"
 #include "../source/stock_applet_args.h"
+#include "../source/log_ring.h"
+#include "../source/update_retry.h"
 #include "../include/desknx/NroScanner.hpp"
 #include "../include/desknx/SteamGridDbParse.hpp"
 #include "../source/version.h"
@@ -727,6 +729,87 @@ static void scnSelfTest() {
             check(hidUsesV3Arg(hosVersion(7, 0, 0)) && !hidUsesV3Arg(hosVersion(8, 0, 0)) &&
                       !hidUsesV3Arg(hosVersion(23, 5, 0)),
                   "stockapplet.hid_arg_layout");
+        }
+
+        // --- Live log tail buffer + updater retry policy (host/switch shared contracts) --------
+        {
+            using namespace desknx::logring;
+            TailBuffer rb;
+            rb.clear();
+            char small[32];
+            check(rb.size() == 0 && rb.copyTo(small, sizeof(small)) == 0, "logring.empty");
+            const char *text = "line-1\nline-2\n";
+            rb.append(text, std::strlen(text));
+            std::vector<char> out(TailBuffer::kCapacity + 16);
+            const size_t nText = rb.copyTo(out.data(), out.size());
+            check(nText == std::strlen(text) && std::memcmp(out.data(), text, nText) == 0,
+                  "logring.append_and_copy");
+            check(rb.copyTo(small, 4) == 4 && std::memcmp(small, "line", 4) == 0, "logring.copy_cap");
+
+            rb.clear();
+            for (int i = 0; i < 12000; ++i) {
+                char line[16];
+                const int m = std::snprintf(line, sizeof(line), "L%05d\n", i);
+                rb.append(line, static_cast<size_t>(m));
+            }
+            const size_t nOverflow = rb.copyTo(out.data(), out.size());
+            bool aligned = nOverflow > 0 && nOverflow <= TailBuffer::kCapacity && out[nOverflow - 1] == '\n' &&
+                           out[0] == 'L';
+            for (size_t p = 0; p < nOverflow && aligned;) {
+                size_t q = p;
+                while (q < nOverflow && out[q] != '\n') ++q;
+                if (q >= nOverflow || (q - p) != 6) aligned = false;
+                p = q + 1;
+            }
+            check(aligned, "logring.overflow_keeps_lines");
+
+            std::vector<char> exact(TailBuffer::kCapacity);
+            for (size_t i = 0; i + 1 < exact.size(); i += 2) {
+                exact[i] = static_cast<char>('A' + ((i / 2) % 26));
+                exact[i + 1] = '\n';
+            }
+            rb.clear();
+            rb.append(exact.data(), exact.size());
+            check(rb.size() == TailBuffer::kCapacity &&
+                      rb.copyTo(out.data(), out.size()) == TailBuffer::kCapacity &&
+                      std::memcmp(out.data(), exact.data(), TailBuffer::kCapacity) == 0,
+                  "logring.exact_capacity");
+
+            std::vector<char> big(TailBuffer::kCapacity * 2);
+            for (size_t i = 0; i < big.size(); ++i) {
+                const size_t pos = i % 128;
+                big[i] = (pos == 0) ? '#' : (pos == 127 ? '\n' : 'x');
+            }
+            rb.clear();
+            rb.append(big.data(), big.size());
+            const size_t nBig = rb.copyTo(out.data(), out.size());
+            check(nBig == TailBuffer::kCapacity - 128 && out[0] == '#' && out[nBig - 1] == '\n',
+                  "logring.large_append_trims_to_line");
+
+            std::vector<char> noNewline(TailBuffer::kCapacity + 16, 'A');
+            rb.clear();
+            rb.append(noNewline.data(), noNewline.size());
+            check(rb.size() == 0 && rb.copyTo(out.data(), out.size()) == 0, "logring.no_newline_clears");
+
+            check(snapshotDue(true, true, 150, 0, 150) && snapshotDue(true, true, 300, 150, 150) &&
+                      !snapshotDue(false, true, 300, 0, 150) && !snapshotDue(true, false, 300, 0, 150) &&
+                      !snapshotDue(true, true, 149, 0, 150) && !snapshotDue(true, true, 100, 200, 150),
+                  "logring.snapshot_trigger");
+        }
+        {
+            using namespace desknx::update;
+            check(transientCurlCode(kCurlTimeout) && transientCurlCode(kCurlPartialFile) &&
+                      transientCurlCode(kCurlCouldntResolveHost) && transientCurlCode(kCurlCouldntConnect) &&
+                      transientCurlCode(kCurlGotNothing) && transientCurlCode(kCurlSendError) &&
+                      transientCurlCode(kCurlRecvError) && !transientCurlCode(23) && !transientCurlCode(0),
+                  "updateretry.curl_codes");
+            check(transientHttpStatus(429) && transientHttpStatus(500) && transientHttpStatus(599) &&
+                      !transientHttpStatus(404) && !transientHttpStatus(200),
+                  "updateretry.http_status");
+            check(shouldRetryTransport(false, false, 28, 0) && shouldRetryTransport(false, false, 0, 503) &&
+                      !shouldRetryTransport(true, false, 28, 0) && !shouldRetryTransport(false, true, 28, 0) &&
+                      !shouldRetryTransport(false, false, 0, 200) && !shouldRetryTransport(false, false, 23, 0),
+                  "updateretry.retry_policy");
         }
 
         // --- GitHub updater pure helpers + package file validation -----------------------------

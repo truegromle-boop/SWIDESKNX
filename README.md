@@ -200,6 +200,64 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.6** fixes background qlaunch rendering, makes the GitHub updater more
+  resilient to slow networks and adds a live log mirror for FTP diagnostics:
+  - **qlaunch host: no rendering behind a running game:** the 1.8.3 qlaunch
+    console log showed `qlaunch: background` after a game launch, yet DeskNX
+    kept rendering and presenting frames for the whole game session and logged
+    `main: perf` every 2 s because `menuHostShouldRender()` still returned true
+    from a stale `appletGetFocusState() == InFocus` focus state. The render gate
+    now returns only `qlForeground_` (with an early false while an applet or
+    sleep is active). Focus-state synchronisation from the 1.8.3
+    boot/black-screen fix stays in `qlInitHost()`, `qlRequestForeground()` and
+    the `menuHostPoll()` safety net when no game or applet is active, or when a
+    game is suspended behind HOME (`qlAppSuspended_`) after an applet finishes,
+    so a missed foreground message still recovers instead of leaving a black
+    screen. With a game in the foreground qlaunch no longer draws or logs `main: perf`,
+    removing needless load, battery drain, log noise and potential compositor
+    issues, while rendering behind a suspended game and after HOME works as
+    before.
+  - **GitHub updater on slow networks:** `CURLOPT_CONNECTTIMEOUT_MS` is raised
+    from 7 s to 20 s, the API check timeout from 15 s to 30 s per attempt (still
+    2 attempts), asset downloads get up to 2 attempts with a fresh connection
+    (`CURLOPT_FRESH_CONNECT`) on transient network/timeout errors (and 429/5xx),
+    the low-speed timeout goes from 30 s to 45 s and the overall attempt timeout
+    from 300 s to 600 s. Cancellation between attempts, temp-file cleanup and
+    all existing HTTPS/URL/size/digest/NRO/NSP checks are preserved. Logs now
+    include `attempt=N` in `update: download begin ...` and `update: download
+    fail ... rc=... bytes=...`, a new `update: download retry name=...
+    attempt=N` line, while the existing `update: download ok ... bytes=...`
+    and `update: digest ok ...` lines are kept; check attempt logs are kept as
+    before. The transient retry policy (including partial-file errors) lives in
+    the pure host-tested `source/update_retry.h`. Release metadata and digests
+    are unchanged, and the manual update path via `/switch/de/...` and Menus &
+    launcher remains.
+  - **Live log for FTP (`desknx-live.log`):** in qlaunch host mode the main
+    `desknx.log` is held open by the process, so FTP cannot download it while
+    DeskNX is running. `source/log_ring.h` provides a pure line-aligned 64 KiB
+    tail buffer, and `source/log_switch.cpp` keeps it in memory, writing a
+    closed file `sdmc:/switch/DeskNX/desknx-live.log` at startup, about every
+    15 seconds when new lines arrived (the main loop calls `logTick()`, so lines
+    written just before qlaunch waits in the background still reach the file;
+    a completely quiet unchanged log is not rewritten) and on shutdown, with
+    the header `=== <app> <version> live log snapshot (tail) ===`
+    (for example `=== DeskNX 1.8.6 live log snapshot (tail) ===`) followed by
+    that tail. The main loop calls `logTick()` for the periodic refresh; the
+    ring copy is protected by a libnx mutex, the file is closed immediately and
+    is available over FTP while qlaunch runs. The write is best-effort (SD
+    errors are ignored), allocation-free and crash handlers skip the ring and
+    live snapshot so the crash path only writes the main log; the main
+    `desknx.log` with 512 KB rotation to `desknx-prev.log` and stderr mirroring
+    stay as before. The snapshot also works in NRO mode, but the main scenario
+    is the qlaunch host.
+  - **Tests and versions:** there are no new host scenarios (the changes are in
+    Switch, libcurl and log modules), but `selftest` adds `logring.*` checks
+    for the tail buffer and snapshot timer and `updateretry.*` checks for the
+    transient curl/HTTP retry policy; existing host tests stay green, while the
+    Switch/libcurl/log integration changes need CI builds and a console smoke
+    test. `Makefile` and `Makefile.qlaunch` use `APP_VERSION := 1.8.6`, the
+    `source/version.h` fallback is `1.8.6`, and the host harness
+    `updateLatestVersion` is `1.8.7`.
 - **1.8.5** makes the stock Switch applets in the qlaunch HOME-menu host
   asynchronous and more robust:
   - **Asynchronous stock applets in the qlaunch host:** in DeskNX HOME-menu host
@@ -829,7 +887,13 @@ screen). 1.8.4 adds the suspended-game launch confirmation, the desktop
 still needs the same real-console smoke test. 1.8.5 makes the stock Album,
 Controllers, Mii editor and Profile applets in the qlaunch host asynchronous
 (bounded 2 s create/start wait, HOME requests the applet to close); this path
-still needs a real-console smoke test as well.
+still needs a real-console smoke test as well. 1.8.6 fixes background rendering
+in the qlaunch host based on the 1.8.3 console log (previously DeskNX kept
+rendering and logging `main: perf` while a game was in the foreground); this
+still needs a real-console smoke test of 1.8.6: while a game is in the
+foreground `main: perf` must not be logged, and it should resume after HOME.
+The updater timeout/retry changes and the `desknx-live.log` FTP snapshot also
+need console verification.
 
 Runtime paths and notes:
 
@@ -840,6 +904,13 @@ Runtime paths and notes:
   render stages and fatal-signal markers; every line is flushed immediately and
   also mirrored to stdout, so `nxlink -s` shows the same output live). At
   512 KB the previous log is kept as `sdmc:/switch/DeskNX/desknx-prev.log`.
+- Live log for FTP: `sdmc:/switch/DeskNX/desknx-live.log` is a closed snapshot
+  of the last 64 KiB of the current session (a line-aligned tail kept in
+  memory), written at startup, about every 15 s while running and on shutdown
+  with a `=== <app> <version> live log snapshot (tail) ===` header.
+  Because it is closed right after each write it can be downloaded over FTP
+  while DeskNX (including the qlaunch host) is running; the main `desknx.log`
+  stays append-only with 512 KB rotation and remains held open by the process.
 - Metadata/icon caches: `sdmc:/switch/DeskNX/cache/`. Updater temporary files
   live in `sdmc:/switch/DeskNX/cache/update/` and are removed after install or
   cancel (stale `.tmp` files are cleaned at startup).
@@ -910,6 +981,8 @@ the device smoke-test checklist.
 - `source/switch_cache_codec.h` - pure Switch cache TSV codecs (contract-tested on host)
 - `source/qlaunch_assets.h` - pure PFS0/NSP parser and hbloader NPDM applet patch (contract-tested on host)
 - `source/stock_applet_args.h` - pure constexpr libnx stock-applet version/argument policy (host-tested as `stockapplet.*`)
+- `source/log_ring.h` - pure line-aligned 64 KiB live-log tail buffer and snapshot timer (host-tested as `logring.*`)
+- `source/update_retry.h` - pure transient curl/HTTP retry policy for the GitHub updater (host-tested as `updateretry.*`)
 - `source/qlaunch/qlaunch_main.cpp`, `source/qlaunch/desknx_qlaunch.json` - libnx SystemApplet entry point and NPDM for the optional HOME-menu package
 - `Makefile.qlaunch` - builds `desknx_qlaunch.nsp` (NSO + NPDM packed with `build_pfs0`)
 - `source/update_util.{h,cpp}` - pure GitHub updater helpers (semver, release JSON, URL allowlist, NRO/NSP validation, SHA-256; host-tested)
@@ -959,8 +1032,10 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.5) are exercised by the host harness/CI and
-  cross-compiled for Switch, but should be smoke-tested on the console
+  newer releases up to 1.8.5 were exercised by the host harness/CI and
+  cross-compiled for Switch; 1.8.6 adds the qlaunch render-gate, updater timeout
+  and live-log changes, which also need a console smoke test. All of these
+  should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode, onboarding, and the new
   HOME-menu host: game launch/resume, Homebrew chain-load, sleep/wake and

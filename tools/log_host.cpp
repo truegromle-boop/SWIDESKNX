@@ -55,4 +55,6 @@ void logWriteResult(LogLevel level, const char *what, uint32_t rc) {
     logWrite(level, "%s rc=0x%08X", what ? what : "result", rc);
 }
 
+void logTick() {}
+
 void logInstallCrashHandlers() {}

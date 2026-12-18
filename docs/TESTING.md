@@ -64,8 +64,19 @@ SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
   8.0.0+, 0x5 для 6.0.0+, 0x4 для 3.0.0+, иначе 0x3), `friendsLaVersion` (0x10000
   для 9.0.0+, иначе 1), `friendsUsesV1Arg` (<9.0.0), `miiAppletInputVersion` (4
   для 10.2.0+, иначе 3) и `hidUsesV3Arg` (<8.0.0).
+- **Живой лог и retry апдейтера (1.8.6):** `logring.*` проверяет чистый
+  `source/log_ring.h` (пустое кольцо, добавление/копирование, обрезка по
+  границам строк при переполнении, ровно 64 КиБ, большой вход, `snapshotDue`);
+  `updateretry.*` проверяет `source/update_retry.h` (transient-коды curl,
+  включая partial file, HTTP 429/5xx, отмену/overflow и отсутствие повтора для
+  успешного/непоправимого ответа).
 
 ### Сценарии
+
+В 1.8.6 новых host-сценариев нет (изменения в Switch/libcurl/log модулях),
+но в `selftest` добавлены проверки `logring.*` и `updateretry.*`; существующие
+сценарии остаются, включая `stockapplet.*`, `deskspec`, `systemspec` и
+остальные, и должны оставаться зелёными.
 
 `first` (онбординг ru↔en, тема/масштаб, game-first стол без авто-виджетов,
 запуск игры), `rich` (меню карточки, размеры, обложки, детали, edit mode,
@@ -118,7 +129,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.5)
+## 2. Чек-лист проверки на консоли (1.8.6)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -194,21 +205,33 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.5):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.6):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.5 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.6 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground` (1.8.3: синхронизация с реальным focus state, а не
     ожидание сообщения AM — иначе был чёрный экран после перезагрузки).
     Если консоль всё же загрузилась в чёрный экран: выключить, вынуть SD, с
     компьютера удалить `atmosphere/contents/0100000000001000` и
     `switch/DeskNX/qlaunch.installed`, вставить SD обратно.
-    Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`),
+    Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`);
+    **фоновый рендер (1.8.6):** пока игра на переднем плане, после
+    `qlaunch: background` в логе НЕ должно быть строк `main: perf`; после HOME
+    (`qlaunch: foreground`) строки `main: perf` возобновляются, это
+    подтверждает, что qlaunch не рендерит в фоне. **Живой лог для FTP:**
+    во время работы qlaunch по FTP доступен
+    `/switch/DeskNX/desknx-live.log` (обновляется в пределах ~15 с после
+    появления новых строк; `logTick()` главного цикла проверяет это и пока
+    qlaunch ждёт в фоне во время игры, поэтому строки перед уходом в фон тоже
+    попадают в файл; при полной тишине неизменённый файл не переписывается;
+    содержит хвост последних 64 КиБ с заголовком версии
+    `=== DeskNX ... live log snapshot (tail) ===`), а основной `desknx.log`
+    может быть занят запущенным процессом;
     возврат по HOME (`qlaunch: request foreground`, `qlaunch: foreground`,
     `app: lifecycle resumed`, удержанная A не запускает плитку), повторный
     запуск той же игры (resume, `qlaunch: app resumed`, без лишнего диалога),
@@ -248,11 +271,20 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `sdmc:/atmosphere/contents/0100000000001000` (при необходимости вернуть
     `.desknx-backup` → `0100000000001000`) и, если Album открывает hbloader,
     удалить `sdmc:/atmosphere/contents/010000000000100D/exefs`.
-15. **Обновление из GitHub (1.8.2):** Settings → System (и About) → «Обновление
-    из GitHub» (A). Оверлей показывает «Проверка обновлений…», затем либо
-    «Установлена последняя версия» (A — проверить снова), либо «Доступно
-    обновление» с версиями и файлами. В логе `update: check http begin/ok`,
-    `update: check ok version=...`. Нажать A («Установить»): прогресс
+15. **Обновление из GitHub (1.8.2, таймауты/повторы 1.8.6):** Settings → System
+    (и About) → «Обновление из GitHub» (A). Оверлей показывает «Проверка
+    обновлений…», затем либо «Установлена последняя версия» (A — проверить
+    снова), либо «Доступно обновление» с версиями и файлами. В логе
+    `update: check http begin/ok`, `update: check ok version=...`.
+    **Таймауты и повторы (1.8.6):** проверка API до 30 с на попытку (2 попытки),
+    загрузка ассета до 2 попыток с новым соединением (`CURLOPT_FRESH_CONNECT`
+    при transient-ошибках сети/таймаута и 429/5xx), таймаут подключения 20 с,
+    low-speed 45 с, общий таймаут 600 с на попытку загрузки; отмена работает
+    между попытками, временный файл очищается, прежние проверки
+    HTTPS/URL/размера/digest/NRO/NSP сохранены. В логе
+    `update: download begin ... attempt=`, `update: download retry ...`,
+    `update: download fail ... attempt=...`, `update: download ok ...`.
+    Нажать A («Установить»): прогресс
     скачивания/установки (`update: download begin ...`, `update: download ok ...`,
     `update: digest ok ...`, `update: install ok ...`), затем экран «Обновление
     установлено» со списком обновлённых файлов. Проверить: `sdmc:/switch/de/desknx.nro`
@@ -263,8 +295,9 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     Проверить отмену (B во время скачивания/проверки — `update: worker stopped`)
     и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
     файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
+    Ручной путь обновления через `/switch/de/...` и «Меню и лаунчер» остаётся.
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.5 кнопка проверит v1.8.5 и покажет «последняя версия».
+    выхода 1.8.6 кнопка проверит v1.8.6 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -312,10 +345,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 ## 3. Лог и отчёт
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
-  `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.5 log start`, `main: start version=1.8.5
-  build=...`, `qlaunch: start version=1.8.5`, `qlaunch: initial focus=`,
+  `desknx-prev.log`; живой лог для FTP во время работы (включая qlaunch host):
+  `sdmc:/switch/DeskNX/desknx-live.log` (закрытый файл, хвост последних
+  64 КиБ, обновляется ~15 с, пишется на старте и при выходе); отчёт
+  диагностики — `diagnostics.txt`.
+- Полезные маркеры: `=== DeskNX 1.8.6 log start`, `main: start version=1.8.6
+  build=...`, `qlaunch: start version=1.8.6`, `qlaunch: initial focus=`,
   `qlaunch: host ready`, `platform: serial check state=`, `update: check ok`,
+  `update: download begin`, `update: download retry`, `update: download fail`,
   `update: download ok`, `update: digest ok`, `update: install ok`,
   `update: job finished`, `app: lock screen locked reason=`,
   `app: lock password set`, `app: unlocked reason=`, `app: lifecycle wake`,

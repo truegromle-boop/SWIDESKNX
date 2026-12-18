@@ -1,8 +1,10 @@
 #include "log.h"
+#include "log_ring.h"
 
 #include <switch.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdarg>
@@ -21,7 +23,11 @@ namespace {
 constexpr const char *kLogDir = "sdmc:/switch/DeskNX";
 constexpr const char *kLogPath = "sdmc:/switch/DeskNX/desknx.log";
 constexpr const char *kPrevLogPath = "sdmc:/switch/DeskNX/desknx-prev.log";
+constexpr const char *kLiveLogPath = "sdmc:/switch/DeskNX/desknx-live.log";
 constexpr size_t kMaxLogBytes = 512u * 1024u;
+constexpr size_t kLiveTailBytes = desknx::logring::TailBuffer::kCapacity;
+constexpr size_t kAppTextMax = 64;
+constexpr u64 kLiveSnapshotIntervalSec = 15;
 
 int gFd = -1;
 bool gReady = false;
@@ -29,6 +35,20 @@ bool gVerbose = false;
 u64 gStartTick = 0;
 u64 gTickFreq = 19200000ull;
 volatile std::sig_atomic_t gInFatal = 0;
+// Set at the very start of every crash path (fatal signal, std::terminate,
+// operator new failure, assert) so logging never takes the ring Mutex or
+// writes the live snapshot (SD I/O) before the process aborts.
+volatile std::sig_atomic_t gNoSnapshot = 0;
+
+desknx::logring::TailBuffer gRing;
+Mutex gRingMutex = 0;
+char gSnapshot[kLiveTailBytes];
+std::atomic_flag gSnapshotBusy = ATOMIC_FLAG_INIT;
+bool gSnapshotArmed = false;
+bool gSnapshotDirty = false;
+u64 gLastSnapshotTick = 0;
+char gAppName[kAppTextMax] = "app";
+char gAppVersion[kAppTextMax] = "?";
 
 const char *levelName(LogLevel level) {
     switch (level) {
@@ -82,10 +102,58 @@ void writeRaw(const char *line, size_t len) {
     writeAll(STDOUT_FILENO, line, len);
 }
 
+void copyText(char *dst, size_t cap, const char *src, const char *fallback) {
+    if (!src) src = fallback;
+    if (cap == 0) return;
+    size_t i = 0;
+    while (i + 1 < cap && src[i] != '\0') {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = '\0';
+}
+
+// Best-effort snapshot for FTP readers while the main log is held open.
+// The ring mutex is only held while copying the tail, never during SD writes.
+void writeLiveSnapshot(bool force) {
+    if (gNoSnapshot || gInFatal) return;
+    if (gSnapshotBusy.test_and_set(std::memory_order_acquire)) return;
+
+    size_t len = 0;
+    bool have = false;
+    mutexLock(&gRingMutex);
+    if (gSnapshotArmed && (force || gSnapshotDirty)) {
+        len = gRing.copyTo(gSnapshot, sizeof(gSnapshot));
+        gSnapshotDirty = false;
+        gLastSnapshotTick = armGetSystemTick();
+        have = true;
+    }
+    mutexUnlock(&gRingMutex);
+
+    if (have) {
+        const int fd = ::open(kLiveLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd >= 0) {
+            char header[192];
+            const int n = std::snprintf(header, sizeof(header), "=== %s %s live log snapshot (tail) ===\n", gAppName,
+                                        gAppVersion);
+            if (n > 0) {
+                const size_t hlen = std::min<size_t>(static_cast<size_t>(n), sizeof(header) - 1);
+                writeAll(fd, header, hlen);
+            }
+            if (len > 0) writeAll(fd, gSnapshot, len);
+            fsync(fd);
+            ::close(fd);
+        }
+    }
+    gSnapshotBusy.clear(std::memory_order_release);
+}
+
 } // namespace
 
 void logInit(const char *appName, const char *appVersion) {
     if (gReady) return;
+    copyText(gAppName, sizeof(gAppName), appName, "app");
+    copyText(gAppVersion, sizeof(gAppVersion), appVersion, "?");
     gStartTick = armGetSystemTick();
     const u64 freq = armGetSystemTickFreq();
     if (freq != 0) gTickFreq = freq;
@@ -100,13 +168,22 @@ void logInit(const char *appName, const char *appVersion) {
     }
     gReady = true;
 
+    mutexLock(&gRingMutex);
+    gRing.clear();
+    gSnapshotArmed = true;
+    gSnapshotDirty = true;
+    gLastSnapshotTick = armGetSystemTick();
+    mutexUnlock(&gRingMutex);
+
     LOG_INFO("=== %s %s log start (tick_freq=%llu) ===", appName ? appName : "app",
              appVersion ? appVersion : "?", static_cast<unsigned long long>(gTickFreq));
+    writeLiveSnapshot(true);
 }
 
 void logShutdown() {
     if (!gReady) return;
     LOG_INFO("=== log end ===");
+    if (!gNoSnapshot && !gInFatal) writeLiveSnapshot(true);
     if (gFd >= 0) {
         fsync(gFd);
         ::close(gFd);
@@ -140,6 +217,29 @@ void logWrite(LogLevel level, const char *fmt, ...) {
     if (n <= 0) return;
     const size_t len = std::min<size_t>(static_cast<size_t>(n), sizeof(line) - 1);
     writeRaw(line, len);
+
+    // Crash paths skip the ring and live snapshot: a fault or abort must not
+    // block on the ring Mutex or SD card I/O before terminating.
+    if (gNoSnapshot || gInFatal) return;
+    bool due = false;
+    mutexLock(&gRingMutex);
+    gRing.append(line, len);
+    gSnapshotDirty = true;
+    due = desknx::logring::snapshotDue(gSnapshotArmed, gSnapshotDirty, armGetSystemTick(), gLastSnapshotTick,
+                                       gTickFreq * kLiveSnapshotIntervalSec);
+    mutexUnlock(&gRingMutex);
+    if (due) writeLiveSnapshot(false);
+}
+
+void logTick() {
+    if (!gReady) return;
+    if (gNoSnapshot || gInFatal) return;
+    bool due = false;
+    mutexLock(&gRingMutex);
+    due = desknx::logring::snapshotDue(gSnapshotArmed, gSnapshotDirty, armGetSystemTick(), gLastSnapshotTick,
+                                       gTickFreq * kLiveSnapshotIntervalSec);
+    mutexUnlock(&gRingMutex);
+    if (due) writeLiveSnapshot(false);
 }
 
 void logWriteResult(LogLevel level, const char *what, uint32_t rc) {
@@ -151,6 +251,7 @@ void logWriteResult(LogLevel level, const char *what, uint32_t rc) {
 // the SIGABRT that follows).
 extern "C" void __assert_func(const char *file, int line, const char *func, const char *expr) __attribute__((noreturn));
 extern "C" void __assert_func(const char *file, int line, const char *func, const char *expr) {
+    gNoSnapshot = 1;
     LOG_ERROR("assertion failed: %s at %s:%d (%s)", expr ? expr : "?", file ? file : "?", line, func ? func : "?");
     if (gFd >= 0) fsync(gFd);
     std::abort();
@@ -158,17 +259,20 @@ extern "C" void __assert_func(const char *file, int line, const char *func, cons
 
 void logInstallCrashHandlers() {
     std::set_terminate([] {
+        gNoSnapshot = 1;
         LOG_ERROR("std::terminate called");
         logShutdown();
         std::abort();
     });
     std::set_new_handler([] {
+        gNoSnapshot = 1;
         LOG_ERROR("out of memory (operator new)");
         logShutdown();
         std::abort();
     });
 
     auto fatalSignal = [](int sig) {
+        gNoSnapshot = 1;
         if (!gInFatal) {
             gInFatal = 1;
             LOG_ERROR("fatal signal %d", sig);

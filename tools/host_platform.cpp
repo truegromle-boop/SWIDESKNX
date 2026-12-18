@@ -115,6 +115,13 @@ SystemInfo HostPlatform::querySystemInfo(bool full) {
     si.wifiStrength = 3;
     si.netType = 1;
     si.ip = "192.168.1.42";
+    if (dnsKnown) {
+        si.dns.known = true;
+        si.dns.automatic = dnsAutomatic;
+        si.dns.profileName = dnsProfileName;
+        si.dns.primary = dnsPrimary;
+        si.dns.secondary = dnsSecondary;
+    }
 
     si.memoryKnown = true;
     si.memUsed = 134217728ULL;

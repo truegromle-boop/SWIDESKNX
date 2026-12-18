@@ -441,6 +441,11 @@ bool hashFileFnv(const std::string &path, uint64_t &sizeOut, uint64_t &hashOut) 
     return true;
 }
 
+void secureZero(void *ptr, size_t len) {
+    volatile uint8_t *p = static_cast<volatile uint8_t *>(ptr);
+    while (len-- > 0) *p++ = 0;
+}
+
 std::string boundedField(const char *s, size_t maxLen) {
     size_t n = 0;
     while (n < maxLen && s[n] != '\0') ++n;
@@ -1707,7 +1712,6 @@ public:
     void setLanguage(const std::string &lang) override { language_ = (lang == "en") ? "en" : "ru"; }
 
     SystemInfo querySystemInfo(bool full) override {
-        (void)full;
         SystemInfo si;
 #ifdef DESKNX_QLAUNCH
         si.fullApplication = true; // system HOME-menu host has full system access
@@ -1786,6 +1790,54 @@ public:
                 si.netKnown = true;
                 si.wirelessEnabled = wireOk ? wire : si.netConnected;
             }
+            // Read-only DNS profile info (nifm:u): refreshed only on full polls
+            // (init, wake refresh, manual Refresh, opening the Network & DNS
+            // guide) so the 4-second background tick does not pay extra nifm IPC.
+            // The profile struct includes the Wi-Fi passphrase; it is wiped after
+            // extracting only the profile name and DNS fields.
+            if (full) {
+                DnsSettingsInfo fresh;
+                NifmNetworkProfileData prof {};
+                if (R_SUCCEEDED(nifmGetCurrentNetworkProfile(&prof))) {
+                    const std::string profName = boundedField(prof.network_name, sizeof(prof.network_name));
+                    const Uuid zeroUuid {};
+                    const bool uuidSet = std::memcmp(&prof.uuid, &zeroUuid, sizeof(prof.uuid)) != 0;
+                    if (uuidSet || !profName.empty() || prof.ip_setting_data.mtu != 0) {
+                        fresh.known = true;
+                        fresh.profileName = profName;
+                        fresh.automatic = prof.ip_setting_data.dns_setting.is_automatic != 0;
+                        auto ipv4Bytes = [](const NifmIpV4Address &a) {
+                            char buf[20];
+                            std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u", static_cast<unsigned>(a.addr[0]),
+                                          static_cast<unsigned>(a.addr[1]), static_cast<unsigned>(a.addr[2]),
+                                          static_cast<unsigned>(a.addr[3]));
+                            return std::string(buf);
+                        };
+                        if (!fresh.automatic) {
+                            fresh.primary = ipv4Bytes(prof.ip_setting_data.dns_setting.primary_dns_server);
+                            fresh.secondary = ipv4Bytes(prof.ip_setting_data.dns_setting.secondary_dns_server);
+                        } else {
+                            // Automatic mode: optionally show the currently assigned
+                            // resolver addresses (DHCP) when available.
+                            u32 curAddr = 0, mask = 0, gw = 0, d1 = 0, d2 = 0;
+                            if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&curAddr, &mask, &gw, &d1, &d2)) &&
+                                (d1 || d2)) {
+                                auto ipv4U32 = [](u32 v) {
+                                    char buf[20];
+                                    std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u", v & 0xFFu, (v >> 8) & 0xFFu,
+                                                  (v >> 16) & 0xFFu, (v >> 24) & 0xFFu);
+                                    return std::string(buf);
+                                };
+                                fresh.primary = d1 ? ipv4U32(d1) : std::string();
+                                fresh.secondary = d2 ? ipv4U32(d2) : std::string();
+                            }
+                        }
+                    }
+                }
+                secureZero(&prof, sizeof(prof));
+                dnsCache_ = std::move(fresh);
+            }
+            si.dns = dnsCache_;
         }
 
         // Process memory: the kernel's UsedMemorySize reports the whole reserved applet
@@ -1950,6 +2002,26 @@ public:
         if ((b & HidNpadButton_Down) || stickDown) h |= Btn::Down;
         if ((b & HidNpadButton_Left) || stickLeft) h |= Btn::Left;
         if ((b & HidNpadButton_Right) || stickRight) h |= Btn::Right;
+        // Any remaining controller button (SL/SR on detached Joy-Con, extra
+        // controller-specific buttons) still counts as "any button" on the
+        // passwordless lock screen; UI navigation ignores this bit.
+        const u64 knownButtons =
+            HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_L |
+            HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_Plus | HidNpadButton_Minus |
+            HidNpadButton_Up | HidNpadButton_Down | HidNpadButton_Left | HidNpadButton_Right |
+            HidNpadButton_StickL | HidNpadButton_StickR | HidNpadButton_StickLUp | HidNpadButton_StickLDown |
+            HidNpadButton_StickLLeft | HidNpadButton_StickLRight | HidNpadButton_StickRUp |
+            HidNpadButton_StickRDown | HidNpadButton_StickRLeft | HidNpadButton_StickRRight;
+        if (b & ~knownButtons) h |= Btn::Extra;
+#ifdef DESKNX_QLAUNCH
+        // The HOME button is delivered as an applet message, not as an HID
+        // button bit. Feed a one-frame pulse when DeskNX is already foreground
+        // so HOME also works as the passwordless lock-screen "any button".
+        if (qlHomePressPending_) {
+            qlHomePressPending_ = false;
+            h |= Btn::Home;
+        }
+#endif
         in.held = h;
 
         HidTouchScreenState ts {};
@@ -3958,15 +4030,27 @@ private:
     }
 
     void qlSetForeground(bool fg) {
+        if (fg && qlSleeping_) {
+            // Foreground/focus confirmation can arrive before or instead of the
+            // wake applet message. Never leave the render gate stuck in sleep.
+            qlSleeping_ = false;
+            LOG_INFO("qlaunch: wake flag cleared by foreground");
+            if ((qlLifecyclePending_ & LifecycleWake) == 0)
+                qlLifecyclePending_ |= LifecycleFocusGained | LifecycleWake;
+        }
         if (qlForeground_ == fg) return;
         qlForeground_ = fg;
         if (fg) {
             LOG_INFO("qlaunch: foreground focus=%d", static_cast<int>(appletGetFocusState()));
-            if (qlFirstForeground_) qlLifecyclePending_ |= LifecycleFocusGained;
+            if (qlFirstForeground_ && (qlLifecyclePending_ & LifecycleWake) == 0)
+                qlLifecyclePending_ |= LifecycleFocusGained;
             qlFirstForeground_ = true;
             qlFgRequestTick_ = armGetSystemTick();
             if (qlAppActive_ && !qlAppletActive_) qlAppSuspended_ = true;
         } else {
+            // Drop any unconsumed HOME pulse so it cannot unlock the lock
+            // screen later when DeskNX returns to the foreground.
+            qlHomePressPending_ = false;
             LOG_INFO("qlaunch: background focus=%d", static_cast<int>(appletGetFocusState()));
             qlLifecyclePending_ |= LifecycleFocusLost;
         }
@@ -4225,6 +4309,11 @@ private:
 
     void qlHandleHomeRequest(const char *source) {
         LOG_INFO("qlaunch: home request source=%s", source);
+        if (qlForeground_ && !qlSleeping_ && !qlAppletActive_) {
+            // HOME while DeskNX is already the foreground HOME menu: expose a
+            // one-frame button pulse so it can unlock a passwordless lock screen.
+            qlHomePressPending_ = true;
+        }
         if (qlSleeping_) {
             qlSleeping_ = false;
             qlLifecyclePending_ |= LifecycleFocusGained | LifecycleWake;
@@ -4271,7 +4360,8 @@ private:
             if (qlSleeping_) {
                 qlSleeping_ = false;
                 qlLifecyclePending_ |= LifecycleFocusGained | LifecycleWake;
-                LOG_INFO("qlaunch: wake");
+                LOG_INFO("qlaunch: wake foreground=%d focus=%d", qlForeground_ ? 1 : 0,
+                         static_cast<int>(appletGetFocusState()));
                 if (!qlForeground_) qlRequestForeground("wake");
             }
             break;
@@ -4377,6 +4467,7 @@ private:
     u64 qlFgRequestTick_ = 0;
     bool qlSleeping_ = false;
     uint32_t qlLifecyclePending_ = 0;
+    bool qlHomePressPending_ = false;
     bool qlPendingLaunch_ = false;
     uint64_t qlPendingLaunchTitle_ = 0;
     AccountUid qlPendingLaunchUid_ {};
@@ -4394,6 +4485,7 @@ private:
     std::string language_ = "ru";
     std::string defaultLanguage_ = "ru";
     SystemInfo fw_;
+    DnsSettingsInfo dnsCache_;
     PadState pad_ {};
     bool touchActive_ = false;
     u32 touchFinger_ = 0;

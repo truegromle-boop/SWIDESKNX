@@ -73,13 +73,22 @@ SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
 
 ### Сценарии
 
-В 1.8.7 новых host-сценариев нет: проверки добавлены в существующие сценарии
-(`library.details_rename_and_sgdb_actions`, `lockspec.settings_toggle_and_any_button_unlock`,
-`touchspec.edit_tap_opens_tile_menu`, `toolspec.power_reboot_requires_confirm`,
-`toolspec.power_reboot_confirm_executes`);
-вместе с `logring.*`/`updateretry.*`/`stockapplet.*`, `deskspec`, `systemspec`
-и остальными сценариями они должны оставаться зелёными. В 1.8.6 в `selftest`
-были добавлены `logring.*` и `updateretry.*`.
+В 1.8.8 добавлен сценарий `motionspec`: он проверяет тип/длительность/направление
+переходов столов (normal Slide 15 кадров с исходным слоем, сдвинутым влево на
+~226 px при 35% параллаксе и статичным хромом; Reduced Motion `SlideFade` 13
+кадров с коротким сдвигом плиток влево; Animations off 1 кадр; обратный слайд
+вправо), выход с экрана блокировки (normal 20 кадров, Reduced Motion 11,
+off 1; средний кадр отличается и от замка, и от рабочего стола), блокировку
+ввода во время выхода и отсутствие ложного запуска от удержанной A.
+`lockspec` дополнен проверками `wake_burst_does_not_swallow_fresh_press`,
+`wake_touch_down_arms_and_unlocks_on_up`, `touch_held_through_wake_does_not_unlock`,
+`home_button_unlocks`, `extra_button_unlocks`,
+`wake_refresh_deferred_after_first_frame`; `systemspec` проверяет read-only DNS
+(авто/вручную/недоступно), оба входа в оверлей «Сеть и DNS» и host-возврат с
+отменой по умолчанию; `lifecycle`/`deskspec`/остальные сценарии остаются
+зелёными. В 1.8.7 были добавлены проверки `library.details_rename_and_sgdb_actions`,
+`lockspec.settings_toggle_and_any_button_unlock`, `touchspec.edit_tap_opens_tile_menu`,
+`toolspec.power_reboot_requires_confirm`, `toolspec.power_reboot_confirm_executes`.
 
 `first` (онбординг ru↔en, тема/масштаб, game-first стол без авто-виджетов,
 запуск игры), `rich` (меню карточки, размеры, обложки, детали, edit mode,
@@ -112,14 +121,21 @@ Tools показывает 5 карточек без лаунчера), `homespe
 отмена в busy-фазе), `serialspec` (серийный номер: нормальный маскируется в
 отчёте, затёртый `XAW00000000000` даёт warning-строку в Settings и
 `serial_status=blanked` в Diagnostics/отчёте, неверная контрольная цифра —
-`invalid`), `systemspec` (Settings → «Функции Switch»: системные настройки,
-обновление, системное HOME-меню, Album, контроллеры, Mii, профиль; строка
-«Системные настройки Switch» в System; ошибка title-override; host-режим —
-подтверждение возврата в системный лаунчер с отменой по умолчанию),
-`lockspec` (блокировка при старте/пробуждении, A/тап без пароля, авто-сон
-через 20 с, установка пароля 4–8 нажатий дважды, сохранение только соли/хеша,
-неверный пароль, несовпадение, отмена, пробуждение с паролем, 7 тем
-оформления экрана блокировки),
+`invalid`), `motionspec` (переходы столов normal/reduced/off/backward, выход с
+экрана блокировки normal/reduced/off, блокировка ввода и удержанная A во
+время выхода), `systemspec` (Settings → «Функции Switch»: оверлей-инструкция
+Wi-Fi/DNS вместо фиктивного экрана настроек, обновление, системное HOME-меню,
+Album, контроллеры, Mii, профиль; строка «Системные настройки Switch (Wi-Fi,
+DNS)» и новая строка 18 «Сеть и DNS: как настроить» в System; read-only DNS
+авто/вручную/недоступно; ошибка title-override на строке обновления;
+host-режим — оверлей с кнопкой возврата и подтверждение с отменой по
+умолчанию, Cancel возвращает в оверлей), `lockspec` (блокировка при
+старте/пробуждении, A/тап без пароля, HOME/Extra, авто-сон через 20 с,
+установка пароля 4–8 нажатий дважды, сохранение только соли/хеша, неверный
+пароль, несовпадение, отмена, пробуждение с паролем, wake burst без
+повторного проглатывания свежего нажатия, touchDown-взвод на кадре
+пробуждения, touchHeld через сон не разблокирует, отложенный refresh после
+пробуждения, 7 тем оформления экрана блокировки),
 `lifecycle` (события focus/dock/perf: удержанная A не запускает игру после
 возврата, системная информация обновляется, ввод снова работает), `stress`
 (600 игр + 300 Homebrew: лимиты 512/256 и итог 774 элемента в отчёте),
@@ -133,7 +149,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.7)
+## 2. Чек-лист проверки на консоли (1.8.7-1.8.8)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -209,14 +225,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.7):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.8):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.7 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.8 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground focus=...` (1.8.3: синхронизация с реальным focus
     state, а не ожидание сообщения AM — иначе был чёрный экран после
@@ -339,14 +355,18 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     помнить, что `cal0blank=0|1` в hekate_ipl.ini переопределяет exosphere.ini —
     для скрытия нужен `cal0blank=1` или отсутствие ключа) и без него. DeskNX
     никогда не записывает PRODINFO.
-17. **Функции Switch (1.8.3):** Settings → «Функции Switch»: проверить
-    «Системные настройки Switch» и «Обновление системы Switch» (в режиме
-    апплета откроется системный экран настроек/обновления; в host-режиме —
-    диалог с «Отменой» по умолчанию и возврат в системный лаунчер; в title
-    override — честный экран «Нужен режим апплета»), «Системное HOME-меню»,
-    «Альбом», «Контроллеры», «Mii-редактор», «Профиль пользователя». В логе
-    `platform: openSystemSettings sams=0xB result=1`, `platform: openMiiEditor`,
-    `platform: openUserProfile`, `app: openSystemSettings result=...`.
+17. **Функции Switch (1.8.3, обновлено 1.8.8):** Settings → «Функции Switch»:
+    сверху информационная карточка про Wi-Fi/DNS; строка 0 «Системные
+    настройки Switch (Wi-Fi, DNS)» в любом режиме открывает оверлей «Сеть и
+    DNS» с текущим DNS (read-only) и инструкцией (в host-режиме — кнопка
+    «Вернуться в системный лаунчер»; в applet/title override — шаги через HOME
+    и закрытие DeskNX). «Обновление системы Switch» в режиме апплета отправляет
+    SAMS `0x0b` (System Update), в title override показывает честный экран
+    «Нужен режим апплета»; «Системное HOME-меню» — SAMS `0x02`/возврат в host;
+    «Альбом», «Контроллеры», «Mii-редактор», «Профиль пользователя» — как
+    раньше. В логе `platform: openMiiEditor`, `platform: openUserProfile`,
+    `platform: openSystemUpdate result=...`, `app: network help opened
+    host=... dns_known=...`.
 18. **Экран блокировки (1.8.3, настройки/поведение 1.8.7):** Settings → System:
     строка 8 «Экран блокировки» (тумблер Вкл/Выкл, работает и тачем, и
     Left/Right/A), строка 9 «Пароль» (отдельный тумблер: Вкл запускает ввод
@@ -356,15 +376,18 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `config.json` есть только `lockSalt`/`lockHash`/`lockLength`, без
     последовательности. **По умолчанию без пароля** при включённом экране
     блокировки на экране написано «Нажмите на экран или любую кнопку»:
-    разблокируют тап в любом месте экрана или любая кнопка (A/B/X/Y/D-pad и
-    др.). С паролем экран в оформлении текущей темы (Glass/SOCOMA/Win98/macOS/
+    разблокируют тап в любом месте экрана или любая кнопка контроллера, включая
+    HOME, SL/SR и дополнительные кнопки (A/B/X/Y/D-pad/стики/L/R/ZL/ZR/+/-).
+    С паролем экран в оформлении текущей темы (Glass/SOCOMA/Win98/macOS/
     PSP/Switch/Vita): часы, дата, батарея, аватар/имя профиля; неверный
     пароль — «Неверный пароль», верный — вход; B стирает. Проверить блокировку
     при перезапуске с включённым «Экран блокировки» и после сна/пробуждения (в
     host-режиме `qlaunch: wake`, `app: lifecycle wake`, `app: lock screen locked
     reason=wake`), авто-сон через ~20 с (`app: lock screen idle auto-sleep`).
-    Забыли пароль — удалить поля `lockSalt`/`lockHash`/`lockLength` из
-    `config.json` (пароль не восстанавливается).
+    В 1.8.8 после разблокировки проверьте плавный выход с замка и блокировку
+    ввода во время него по отдельному блоку 1.8.8 ниже. Забыли пароль —
+    удалить поля `lockSalt`/`lockHash`/`lockLength` из `config.json` (пароль не
+    восстанавливается).
 19. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
@@ -400,11 +423,11 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
       даже когда фокус на другой плитке; после «Закрыть игру» или выхода игры
       свечение исчезает. На зелёных обоях проверьте, что ореол всё равно
       заметен.
-    - **Свайп и Reduced Motion:** при включённом Reduced Motion (как в текущем
-      конфиге консоли) свайп по рабочему столу и L/R дают заметный плавный
-      кроссфейд ~0.20 с (раньше ~0.11 с выглядел мгновенным); при выключенном
-      Reduced Motion — слайд полосы контента 0.20 с в сторону свайпа; при
-      «Анимации: выкл» — мгновенно.
+    - **Свайп и Reduced Motion (1.8.7; в 1.8.8 заменено на SlideFade):** при
+      включённом Reduced Motion свайп по рабочему столу и L/R в 1.8.7 давали
+      кроссфейд ~0.20 с; с 1.8.8 — короткий проезд плиток с растворением
+      (см. блок 1.8.8 ниже). При выключенном Reduced Motion — полный слайд
+      полосы контента в сторону свайпа; при «Анимации: выкл» — мгновенно.
     - **Профиль:** выбор профиля в топбаре сохраняется, запуск игры в qlaunch
       host идёт от выбранного uid (в логе `qlaunch: launch app ... uid=...`,
       `qlaunch: preselected user parameter sent uid=...`, `qlaunch: app started
@@ -418,6 +441,83 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
       переключаются корректно; в диалогах подтверждения при фокусе на
       «Отмене» подсказка показывает «A / B — отмена».
 
+### Пользовательские изменения 1.8.8 (свайп плиток, выход с блокировки, пробуждение, DNS)
+
+- **Свайп и L/R (плитки едут):** обычные анимации — полный слайд полосы
+  контента y 64..636 за 0.24 с с `easeOutCubic`: входящий стол едет справа
+  налево (назад — слева направо), уходящий отстаёт на 35% (параллакс), у шва
+  мягкая тень 18 px (в Win98 тонкая линия), низ растворяется в док за 12 px;
+  верхняя панель и док стоят на месте, заголовок выбранной игры в теме Switch
+  едет вместе с плитками. **Reduced Motion** — короткий `SlideFade` 0.204 с:
+  плитки уезжают на 25% ширины и растворяются с мягким краем 48 px, новый стол
+  проявляется на месте (это не fade-only). **Анимации: выкл** — мгновенно.
+  Проверить L/R и свайп в обе стороны на Aurora/Switch/Win98, отсутствие шва и
+  рывка на первом кадре (в логе `app: page start kind=slide|slidefade dir=...
+  dur_ms=240|204 work_ms=...` — `work_ms` первого кадра перехода не должен
+  быть аномально большим; `main: perf` вокруг перехода без регулярных
+  `max_ms > 33`).
+- **Выход с экрана блокировки:** при включённом экране блокировки (без пароля
+  и с паролем) нажать A / тап / ввести верный пароль / завершить или отменить
+  мастер пароля. В обычном режиме старый кадр замка плавно поднимается до 44 px
+  и растворяется поверх рабочего стола за 0.32 с (20 кадров на 60 Гц); в
+  Reduced Motion — мягкое растворение 0.18 с (11 кадров) без подъёма; при
+  «Анимации: выкл» — мгновенно. Во время выхода ввод в рабочий стол
+  игнорируется: случайное нажатие/тап не запускает плитку и не открывает меню;
+  удержанная кнопка разблокировки после выхода не становится новым нажатием.
+  Проверить все 7 тем и лог `app: unlocked reason=...` → `app: lock exit
+  start dur_ms=...` → `app: lock exit done`; при Reduced Motion / Animations
+  off — соответственно.
+- **Пробуждение из сна и «любая кнопка»:** при включённом экране блокировки
+  усыпить консоль (Power → Сон), разбудить Power/HOME и замерить время до
+  появления замка (в логе `qlaunch: wake foreground=... focus=...` →
+  `app: lifecycle wake` → `app: lock screen locked reason=wake` →
+  `app: wake first_frame work_ms=... lock=1`; `qlaunch: foreground` — время
+  системного handoff AM, не DeskNX). Сразу после появления замка одно свежее
+  нажатие любой кнопки (A/B/X/Y, L/R, ZL/ZR, +/-, D-pad, стики, клики
+  стиков, HOME, SL/SR) или тап в любом месте должны разблокировать без
+  «второго нажатия»; удержание кнопки из кадра пробуждения не должно
+  разблокировать/запустить плитку; палец, уже лежавший на экране в момент
+  пробуждения (без нового touchDown), после отпускания замок не снимает, а
+  новый тап снимает. Повторные Focus/Dock-события в первые 0.5 с после
+  пробуждения не должны проглатывать свежее нажатие или запускать второй
+  полный опрос сервисов; отложенный refresh выполняется примерно через 0.35 с
+  (в логе не раньше первого кадра; `platform: system info ...` после
+  `app: wake first_frame`).
+- **Сеть и DNS (read-only + инструкция):** Settings → System → «Системные
+  настройки Switch (Wi-Fi, DNS)» (строка 3) и новая последняя строка 18 «Сеть
+  и DNS: как настроить», а также строка 0 в «Функциях Switch» открывают оверлей
+  «Сеть и DNS». В нём должны быть: текущая сеть/IP и DNS из активного профиля
+  (автоматически/вручную с адресами, либо честно «Недоступно»/«Нет активного
+  подключения» без активной сети), пошаговая инструкция для Wi-Fi и провода;
+  фокус по умолчанию на «Закрыть», в host-режиме Right + A — «Вернуться в
+  системный лаунчер» с подтверждением, Cancel возвращает в оверлей. После
+  подтверждения возврата консоль перезагружается в системный лаунчер; в
+  системном HOME откройте «Системные настройки» → «Интернет» → «Настройки
+  подключения» → «Зарегистрированные сети» → ваша сеть → «Изменить настройки»
+  → «Настройки DNS» → «Вручную» → Primary/Secondary (удерживайте B, чтобы
+  стереть нули) → «Сохранить» → «Подключиться к этой сети»/«Проверить
+  подключение». Для провода: «Проводное подключение» → изменить настройки →
+  DNS. Вернуть DeskNX как HOME-меню: удерживайте R при запуске игры → DeskNX →
+  Настройки → Система → «Меню и лаунчер» → «Установить DeskNX как HOME-меню» →
+  перезагрузка. DeskNX по-прежнему не записывает DNS/Wi-Fi (ручной экран DNS
+  запланирован на 1.9.0 после проверки на консоли); в логе `app: network help
+  opened host=... dns_known=...`. Проверить также, что строка «Обновление
+  системы Switch» в режиме апплета открывает только System Update (SAMS
+  0x0b), а не выдаётся за Internet Settings.
+- **Настройки и Reduced Motion:** в Settings видны 9 строк, справа тонкий
+  скроллбар, внизу — описание выбранной строки в 2 строки; в «Функциях Switch»
+  сверху карточка про Wi-Fi/DNS; в Quick Settings приписка про Wi-Fi/DNS/
+  Bluetooth; при «Анимации: выкл» тосты появляются/исчезают без fade и
+  сдвига. Тексты Reduced Motion обновлены под короткий проезд плиток и fade
+  выхода с замка.
+- **Граница автоматических проверок:** host-тесты `lockspec`/`systemspec`
+  подают биты `Btn::Home`/`Btn::Extra` напрямую в `App` и проверяют, что они
+  разблокируют замок без пароля и являются no-op в разблокированном UI/оверлее;
+  реальный маппинг `padGetButtons → Btn::Extra` (SL/SR и дополнительные
+  кнопки), `#ifdef DESKNX_QLAUNCH`-ветка `qlHomePressPending_ → Btn::Home` и
+  сброс `qlSleeping_`/focus в `qlSetForeground` компилируются и исполняются
+  только в Switch-сборке и проверяются в консольном чек-листе ниже.
+
 ## 3. Лог и отчёт
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
@@ -425,13 +525,19 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
   `sdmc:/switch/DeskNX/desknx-live.log` (закрытый файл, хвост последних
   64 КиБ; пишется на старте, в пределах ~15 с после новых строк, в том числе
   в фоне qlaunch, и при выходе); отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.7 log start`, `main: start version=1.8.7
-  build=...`, `qlaunch: start version=1.8.7`, `qlaunch: initial focus=`,
+- Полезные маркеры: `=== DeskNX 1.8.8 log start`, `main: start version=1.8.8
+  build=...`, `qlaunch: start version=1.8.8`, `qlaunch: initial focus=`,
   `qlaunch: host ready`, `qlaunch: request-to-display handling`,
   `qlaunch: applet msg=`, `qlaunch: approve display`,
   `qlaunch: transition buffer cleared stage=launch|resume`,
   `qlaunch: preselected user parameter sent uid=`,
   `main: present stopped for foreground handoff`,
+  `app: page start kind=slide|slidefade dir=... dur_ms=... work_ms=...`,
+  `app: lock exit start dur_ms=...`, `app: lock exit done`,
+  `app: wake first_frame work_ms=... lock=0|1`,
+  `qlaunch: wake foreground=... focus=...`,
+  `qlaunch: wake flag cleared by foreground`,
+  `app: network help opened host=... dns_known=...`,
   `app: power reboot|shutdown ok=`, `launch: executing`,
   `platform: serial check state=`, `update: check ok`,
   `update: download begin`, `update: download retry`, `update: download fail`,

@@ -151,9 +151,12 @@ bool App::detectStateChanges() {
         kind = TransitionKind::Fade;
         base = 0.12f;
     } else if (desktopOnly) {
+        // Desktop paging: tiles glide across (full incoming slide with a
+        // 35% outgoing parallax in normal mode; short glide + dissolve in
+        // Reduced Motion so paging still reads as "tiles moving", not a fade).
         kind = TransitionKind::Slide;
         dir = pendingSlideDir_ >= 0 ? 1 : -1;
-        base = 0.20f;
+        base = 0.24f;
     } else {
         // Theme, accent, effects or wallpaper changed.
         kind = TransitionKind::Fade;
@@ -161,12 +164,15 @@ bool App::detectStateChanges() {
     }
     pendingSlideDir_ = 1;
     if (config_.reduceMotion) {
-        // Reduced Motion keeps a gentle crossfade for every state change
-        // without sliding/large movement. Desktop paging (swipes and L/R)
-        // gets a slightly longer fade so the change is still clearly visible
-        // instead of feeling instant; "Animations off" still switches instantly.
-        kind = TransitionKind::Fade;
-        base = desktopOnly ? 0.24f : 0.13f;
+        if (desktopOnly) {
+            kind = TransitionKind::SlideFade;
+            base = 0.24f;
+        } else if (kind != TransitionKind::Fade) {
+            kind = TransitionKind::Fade;
+            base = 0.13f;
+        }
+        // Overlay (0.12) and theme/wallpaper (0.16) fades keep their bases;
+        // motionDuration trims them further for Reduced Motion.
     }
     pendingTransKind_ = kind;
     pendingTransDir_ = dir;
@@ -233,11 +239,48 @@ void fadeComposite(RGBA *dst, const RGBA *a, const RGBA *b, size_t bytes, int ti
 // Static chrome stays in place while only the content strip slides: the top bar
 // (profile, desktop pill, quick buttons, clock, battery) and the bottom dock /
 // key hints come from the new frame, while only the desktop/library content
-// area moves horizontally.
-constexpr int kSlideContentTop = 84;
-constexpr int kSlideContentBottom = 630;
+// area moves horizontally. The band starts right below the top bar (64) and
+// ends at the dock (636), so the Switch theme's selected-title line (y 67..82)
+// and the focus glow edges travel together with the tiles. A short bottom
+// feather hides the seam between the old strip and the new dock on desktops
+// with different wallpapers.
+constexpr int kPageTop = 64;
+constexpr int kPageBottom = 636;
+constexpr int kPageFeather = 12;
+constexpr int kSeamShadow = 18;
+constexpr float kPageParallax = 0.35f;
+constexpr float kRmTravel = 0.25f;
+constexpr float kRmFadeStart = 0.15f;
+constexpr int kRmEdgeSoft = 48;
 
-void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p, int dir) {
+inline void darkenRgb(RGBA &p, float k) {
+    p.r = static_cast<uint8_t>(std::clamp(p.r * k, 0.0f, 255.0f));
+    p.g = static_cast<uint8_t>(std::clamp(p.g * k, 0.0f, 255.0f));
+    p.b = static_cast<uint8_t>(std::clamp(p.b * k, 0.0f, 255.0f));
+}
+
+inline RGBA mixNewOld(RGBA n, RGBA o, int wOld256) {
+    const int wNew = 256 - wOld256;
+    return RGBA{
+        static_cast<uint8_t>((static_cast<int>(n.r) * wNew + static_cast<int>(o.r) * wOld256) >> 8),
+        static_cast<uint8_t>((static_cast<int>(n.g) * wNew + static_cast<int>(o.g) * wOld256) >> 8),
+        static_cast<uint8_t>((static_cast<int>(n.b) * wNew + static_cast<int>(o.b) * wOld256) >> 8),
+        static_cast<uint8_t>((static_cast<int>(n.a) * wNew + static_cast<int>(o.a) * wOld256) >> 8),
+    };
+}
+
+inline void applyPageFeather(RGBA *dRow, const RGBA *nRow, int w, int y) {
+    const int featherStart = kPageBottom - kPageFeather;
+    if (y < featherStart || y >= kPageBottom) return;
+    const int i = y - featherStart + 1; // 1..kPageFeather
+    const int oldW = static_cast<int>(
+        (static_cast<float>(kPageFeather + 1 - i) / static_cast<float>(kPageFeather + 1)) * 256.0f + 0.5f);
+    if (oldW <= 0) return;
+    for (int x = 0; x < w; ++x) dRow[x] = mixNewOld(nRow[x], dRow[x], oldW);
+}
+
+void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p, int dir,
+                    bool flatSeam) {
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (p >= 0.9995f) {
         std::memcpy(dstPx, newPx, n * sizeof(RGBA));
@@ -245,31 +288,131 @@ void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, in
     }
     // Chrome (top bar, dock, hints) is always the current/new frame.
     std::memcpy(dstPx, newPx, n * sizeof(RGBA));
-    int offset = static_cast<int>(std::lround(std::clamp(p, 0.0f, 1.0f) * static_cast<float>(w)));
-    offset = std::clamp(offset, 0, w);
-    const int y0 = std::max(0, kSlideContentTop);
-    const int y1 = std::min(h, kSlideContentBottom);
-    if (offset >= w) return;
+    const float pc = std::clamp(p, 0.0f, 1.0f);
+    const int aIn = std::clamp(static_cast<int>(std::lround(pc * static_cast<float>(w))), 0, w);
+    const int aOut = std::clamp(static_cast<int>(std::lround(pc * static_cast<float>(w) * kPageParallax)), 0, aIn);
+    const int y0 = std::max(0, kPageTop);
+    const int y1 = std::min(h, kPageBottom);
+    if (aIn >= w) return;
     const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGBA);
-    const size_t oldBytes = static_cast<size_t>(w - offset) * sizeof(RGBA);
-    const size_t newBytes = static_cast<size_t>(offset) * sizeof(RGBA);
+    const int seam = w - aIn; // width of the visible outgoing layer
     for (int y = y0; y < y1; ++y) {
         const RGBA *oRow = oldPx + static_cast<size_t>(y) * static_cast<size_t>(w);
         const RGBA *nRow = newPx + static_cast<size_t>(y) * static_cast<size_t>(w);
         RGBA *dRow = dstPx + static_cast<size_t>(y) * static_cast<size_t>(w);
-        if (offset == 0) {
+        if (aIn <= 0) {
+            // Transition just started: content is still the old frame, chrome
+            // is already the new frame. No seam inside the band.
             std::memcpy(dRow, oRow, rowBytes);
             continue;
         }
         if (dir >= 0) {
-            // Forward: old content exits left, new content enters from the right.
-            if (oldBytes > 0) std::memcpy(dRow, oRow + offset, oldBytes);
-            if (newBytes > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + oldBytes, nRow, newBytes);
+            // Forward: incoming layer enters from the right; outgoing slides
+            // left by 35% of the incoming travel (parallax).
+            if (seam > 0) std::memcpy(dRow, oRow + aOut, static_cast<size_t>(seam) * sizeof(RGBA));
+            if (aIn > 0) std::memcpy(dRow + seam, nRow, static_cast<size_t>(aIn) * sizeof(RGBA));
+            if (seam > 0 && aIn > 0 && aIn < w) {
+                if (flatSeam) {
+                    for (int x = std::max(0, seam - 2); x < seam; ++x) darkenRgb(dRow[x], 0.72f);
+                } else {
+                    const int sh = std::min(kSeamShadow, seam);
+                    for (int i = 0; i < sh; ++i) {
+                        const int x = seam - 1 - i;
+                        const float d = static_cast<float>(i) / static_cast<float>(kSeamShadow);
+                        darkenRgb(dRow[x], 1.0f - 0.26f * (1.0f - d) * (1.0f - d));
+                    }
+                }
+            }
         } else {
-            // Backward: old content exits right, new content enters from the left.
-            if (newBytes > 0) std::memcpy(dRow, nRow + (w - offset), newBytes);
-            if (oldBytes > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + newBytes, oRow, oldBytes);
+            // Backward: incoming enters from the left; outgoing slides right
+            // by the same parallax amount.
+            if (aIn > 0) std::memcpy(dRow, nRow + (w - aIn), static_cast<size_t>(aIn) * sizeof(RGBA));
+            if (seam > 0) std::memcpy(dRow + aIn, oRow + (aIn - aOut), static_cast<size_t>(seam) * sizeof(RGBA));
+            if (seam > 0 && aIn > 0 && aIn < w) {
+                // Backward split is at x = aIn (new layer on the left, old
+                // layer on the right); shade the old side just right of it.
+                const int boundary = aIn;
+                if (flatSeam) {
+                    for (int x = boundary; x < std::min(w, boundary + 2); ++x) darkenRgb(dRow[x], 0.72f);
+                } else {
+                    const int sh = std::min(kSeamShadow, w - boundary);
+                    for (int i = 0; i < sh; ++i) {
+                        const int x = boundary + i;
+                        const float d = static_cast<float>(i) / static_cast<float>(kSeamShadow);
+                        darkenRgb(dRow[x], 1.0f - 0.26f * (1.0f - d) * (1.0f - d));
+                    }
+                }
+            }
         }
+        applyPageFeather(dRow, nRow, w, y);
+    }
+}
+
+// Reduced Motion desktop paging: the outgoing desktop glides a short distance
+// (25% of the width) and dissolves behind the incoming desktop, which fades in
+// on the spot. This keeps the "tiles move" cue without a full-screen sweep.
+void slideFadeComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p, int dir) {
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::memcpy(dstPx, newPx, n * sizeof(RGBA));
+    if (p >= 0.9995f) return;
+    const float pc = std::clamp(p, 0.0f, 1.0f);
+    const int s = std::clamp(static_cast<int>(std::lround(pc * kRmTravel * static_cast<float>(w))), 0, w);
+    const float dissolve = ui::smooth01(std::clamp((pc - kRmFadeStart) / (1.0f - kRmFadeStart), 0.0f, 1.0f));
+    const float keep = 1.0f - dissolve;
+    const int keep256 = std::clamp(static_cast<int>(std::lround(keep * 256.0f)), 0, 256);
+    if (keep256 <= 0) return;
+    const int R = std::min(kRmEdgeSoft, s);
+    const int tiNew = 256 - keep256;
+    const int y0 = std::max(0, kPageTop);
+    const int y1 = std::min(h, kPageBottom);
+    for (int y = y0; y < y1; ++y) {
+        const RGBA *oRow = oldPx + static_cast<size_t>(y) * static_cast<size_t>(w);
+        const RGBA *nRow = newPx + static_cast<size_t>(y) * static_cast<size_t>(w);
+        RGBA *dRow = dstPx + static_cast<size_t>(y) * static_cast<size_t>(w);
+        const int cover = w - s;
+        if (cover <= 0) continue;
+        if (dir >= 0) {
+            // Old layer shifted left by s: dst[x] = old[x + s], x in [0, w-s).
+            const int softStart = (R > 0) ? std::max(0, cover - R) : cover;
+            const int interiorLen = softStart;
+            if (interiorLen > 0) {
+                if (tiNew <= 0) std::memcpy(dRow, oRow + s, static_cast<size_t>(interiorLen) * sizeof(RGBA));
+                else if (tiNew < 256)
+                    fadeComposite(dRow, oRow + s, dRow, static_cast<size_t>(interiorLen) * sizeof(RGBA), tiNew);
+            }
+            if (R > 0) {
+                for (int x = softStart; x < cover; ++x) {
+                    const float e = ui::smooth01(static_cast<float>(cover - 1 - x) / static_cast<float>(R));
+                    const int wOld = std::clamp(static_cast<int>(std::lround(keep * e * 256.0f)), 0, 256);
+                    if (wOld <= 0) continue;
+                    if (wOld >= 256) dRow[x] = oRow[x + s];
+                    else dRow[x] = mixNewOld(dRow[x], oRow[x + s], wOld);
+                }
+            }
+        } else {
+            // Old layer shifted right by s: dst[x] = old[x - s], x in [s, w).
+            const int softLen = std::min(R, cover);
+            const int softEnd = s + softLen;
+            const int interiorStart = softEnd;
+            const int interiorLen = w - interiorStart;
+            if (softLen > 0) {
+                for (int x = s; x < softEnd; ++x) {
+                    const float e = ui::smooth01(static_cast<float>(x - s) / static_cast<float>(R));
+                    const int wOld = std::clamp(static_cast<int>(std::lround(keep * e * 256.0f)), 0, 256);
+                    if (wOld <= 0) continue;
+                    if (wOld >= 256) dRow[x] = oRow[x - s];
+                    else dRow[x] = mixNewOld(dRow[x], oRow[x - s], wOld);
+                }
+            }
+            if (interiorLen > 0) {
+                const RGBA *oStart = oRow + (interiorStart - s);
+                RGBA *dStart = dRow + interiorStart;
+                if (tiNew <= 0) std::memcpy(dStart, oStart, static_cast<size_t>(interiorLen) * sizeof(RGBA));
+                else if (tiNew < 256)
+                    fadeComposite(dStart, oStart, dStart, static_cast<size_t>(interiorLen) * sizeof(RGBA), tiNew);
+            }
+        }
+        applyPageFeather(dRow, nRow, w, y);
     }
 }
 
@@ -284,8 +427,13 @@ void App::compositeTransition(Canvas &canvas, float t) {
     }
     const float clamped = std::clamp(t, 0.0f, 1.0f);
     if (transKind_ == TransitionKind::Slide) {
-        const float p = config_.reduceMotion ? clamped : ui::smooth01(clamped);
-        slideComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.w, canvas.h, p, transDir_);
+        slideComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.w, canvas.h,
+                       ui::easeOutCubic(clamped), transDir_, pal_.chrome == ThemeChrome::Win98);
+        return;
+    }
+    if (transKind_ == TransitionKind::SlideFade) {
+        slideFadeComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.w, canvas.h,
+                           ui::smooth01(clamped), transDir_);
         return;
     }
     const float p = ui::smooth01(clamped);
@@ -299,6 +447,54 @@ void App::compositeTransition(Canvas &canvas, float t) {
         return;
     }
     fadeComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.px.size() * sizeof(RGBA), ti);
+}
+
+// Lock-screen exit: the old lock frame lifts up (44 px, normal mode only) and
+// dissolves over the already rendered destination screen. Rows are blended via
+// the same NEON-friendly fadeComposite used by crossfades.
+void App::compositeLockExit(Canvas &canvas) {
+    if (!lockExitActive_ || !lockExitBaseValid_) return;
+    if (lockExitFrom_.w != canvas.w || lockExitFrom_.h != canvas.h || lockExitTo_.w != canvas.w ||
+        lockExitTo_.h != canvas.h || lockExitFrom_.px.size() != canvas.px.size() ||
+        lockExitTo_.px.size() != canvas.px.size()) {
+        lockExitActive_ = false;
+        lockExitBaseValid_ = false;
+        lockExitT_ = 0.0f;
+        dirty_ = true;
+        return;
+    }
+    const float t = std::clamp(lockExitT_, 0.0f, 1.0f);
+    const float p = ui::easeOutCubic(t);
+    int lift = config_.reduceMotion ? 0 : static_cast<int>(std::lround(44.0f * p));
+    const float alpha = 1.0f - ui::smooth01(t);
+    const int tiNew = std::clamp(static_cast<int>(std::lround((1.0f - alpha) * 256.0f)), 0, 256);
+    const size_t totalBytes = canvas.px.size() * sizeof(RGBA);
+    if (tiNew >= 256) {
+        std::memcpy(canvas.px.data(), lockExitTo_.px.data(), totalBytes);
+        return;
+    }
+    if (tiNew <= 0 && lift <= 0) {
+        std::memcpy(canvas.px.data(), lockExitFrom_.px.data(), totalBytes);
+        return;
+    }
+    if (lift <= 0) {
+        fadeComposite(canvas.px.data(), lockExitFrom_.px.data(), lockExitTo_.px.data(), totalBytes, tiNew);
+        return;
+    }
+    const int w = canvas.w, h = canvas.h;
+    lift = std::min(lift, h);
+    const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGBA);
+    for (int y = 0; y < h; ++y) {
+        RGBA *dRow = canvas.px.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+        const RGBA *bRow = lockExitTo_.px.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+        const int srcY = y + lift;
+        if (srcY >= h) {
+            std::memcpy(dRow, bRow, rowBytes);
+        } else {
+            const RGBA *lRow = lockExitFrom_.px.data() + static_cast<size_t>(srcY) * static_cast<size_t>(w);
+            fadeComposite(dRow, lRow, bRow, rowBytes, tiNew);
+        }
+    }
 }
 
 void App::updateCardMorphs(float dt) {

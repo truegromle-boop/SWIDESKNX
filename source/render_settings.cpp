@@ -53,7 +53,7 @@ const char *sectionSubRu(int s) {
     case 1: return "Столы, сетка и поведение интерфейса";
     case 2: return "Консоль, диагностика и восстановление";
     case 3: return "Кнопки и жесты";
-    case 5: return "Системные настройки, обновление, HOME-меню, Album, контроллеры, Mii и профиль";
+    case 5: return "Wi-Fi/DNS, обновление, HOME-меню, Album, контроллеры, Mii и профиль";
     default: return "Версия и обслуживание";
     }
 }
@@ -64,7 +64,7 @@ const char *sectionSubEn(int s) {
     case 1: return "Desktops, grid and interface behaviour";
     case 2: return "Console, lock screen, diagnostics and recovery";
     case 3: return "Buttons and gestures";
-    case 5: return "System settings, update, HOME menu, Album, controllers, Mii and profile";
+    case 5: return "Wi-Fi/DNS, update, HOME menu, Album, controllers, Mii and profile";
     default: return "Version and maintenance";
     }
 }
@@ -191,7 +191,7 @@ void App::drawSettingsSidebar(Canvas &c, float x, float y, float w, float h) {
 // Setting rows (appearance, desktops, system, about)
 // ---------------------------------------------------------------------------
 
-void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
+void App::drawSettingRows(Canvas &c, float x, float y, float w, int section, float descY) {
     auto rows = settingRows(section);
     const int n = static_cast<int>(rows.size());
     if (n <= 0) return;
@@ -355,31 +355,81 @@ void App::drawSettingRows(Canvas &c, float x, float y, float w, int section) {
         }
         }
     }
+
+    // Scrollbar indicator when the section has more rows than fit at once.
+    if (n > visibleRows) {
+        const float trackX = rx + rw - 7.0f;
+        const float trackY = y;
+        const float trackH = static_cast<float>(visibleRows) * step - gap;
+        c.fillRoundRect(trackX, trackY, 3.0f, trackH, 1.5f, alphaOf(pal_.text, 26));
+        const float thumbH = std::max(18.0f, trackH * static_cast<float>(visibleRows) / static_cast<float>(n));
+        const int maxTop = std::max(1, n - visibleRows);
+        const float thumbY = trackY + (trackH - thumbH) * (static_cast<float>(std::clamp(settingsTopRow_, 0, maxTop)) /
+                                                           static_cast<float>(maxTop));
+        c.fillRoundRect(trackX, thumbY, 3.0f, thumbH, 1.5f, alphaOf(pal_.accent, 200));
+    }
+
+    // Description of the focused row, wrapped to two compact lines at the
+    // bottom of the panel (previously descriptions were visible only in Quick
+    // Settings, leaving Settings rows without explanations).
+    if (descY > 0.0f && settingsRow_ >= 0 && settingsRow_ < n) {
+        const std::string &desc = rows[static_cast<size_t>(settingsRow_)].description;
+        if (!desc.empty()) {
+            TextStyle ds{FontWeight::Regular, 11.6f, pal_.textDim};
+            const auto lines = text_.wrap(w - 6.0f, ds, desc, 2);
+            float ly = descY + (lines.size() == 1 ? 8.0f : 0.0f);
+            for (const std::string &line : lines) {
+                textVL(c, rx + 2.0f, ly, 16.0f, ds, line);
+                ly += 16.0f;
+            }
+        }
+    }
 }
 
 void App::drawAppearanceSection(Canvas &c, float x, float y, float w, float h) {
-    (void)h;
-    drawSettingRows(c, x, y, w, 0);
+    drawSettingRows(c, x, y, w, 0, y + h - 42.0f);
 }
 
 void App::drawDesktopsSection(Canvas &c, float x, float y, float w, float h) {
-    (void)h;
-    drawSettingRows(c, x, y, w, 1);
+    drawSettingRows(c, x, y, w, 1, y + h - 42.0f);
 }
 
 void App::drawSystemSection(Canvas &c, float x, float y, float w, float h) {
-    (void)h;
-    drawSettingRows(c, x, y, w, 2);
+    drawSettingRows(c, x, y, w, 2, y + h - 42.0f);
 }
 
 void App::drawAboutSection(Canvas &c, float x, float y, float w, float h) {
-    (void)h;
-    drawSettingRows(c, x, y, w, 4);
+    drawSettingRows(c, x, y, w, 4, y + h - 42.0f);
 }
 
 void App::drawSwitchSection(Canvas &c, float x, float y, float w, float h) {
-    (void)h;
-    drawSettingRows(c, x, y, w, 5);
+    // Read-only explanation card: on retail Switch 1 Wi-Fi/DNS live in the
+    // stock System Settings (inside qlaunch), not in a separate applet.
+    const float cardH = 72.0f;
+    c.fillRoundRect(x, y, w, cardH, 14.0f, alphaOf(pal_.accent, pal_.dark ? 20 : 16));
+    c.strokeRoundRect(x + 0.5f, y + 0.5f, w - 1.0f, cardH - 1.0f, 13.5f, 1.0f, alphaOf(pal_.accent, 90));
+    c.fillCircle(x + 34.0f, y + 36.0f, 16.0f, alphaOf(pal_.accent, 42));
+    c.strokeCircle(x + 34.0f, y + 36.0f, 16.0f, 1.0f, alphaOf(pal_.accent, 110));
+    drawIcon(c, Icon::Wifi, x + 34.0f, y + 36.0f, 18.0f, pal_.accent);
+    TextStyle title{FontWeight::SemiBold, 13.8f, pal_.text};
+    textVL(c, x + 62.0f, y + 8.0f, 22.0f, title,
+           text_.ellipsize(w - 86.0f, title,
+                           tr("Wi-Fi и DNS меняются в системных настройках Switch",
+                              "Wi-Fi and DNS are changed in Switch system settings")));
+    TextStyle body{FontWeight::Regular, 11.3f, pal_.textDim};
+    const auto lines = text_.wrap(
+        w - 86.0f, body,
+        tr("DeskNX не меняет DNS и Wi-Fi напрямую. Системные настройки → «Интернет» → «Настройки подключения» → "
+           "сеть → «Настройки DNS». В HOME-меню DeskNX сначала предложит вернуться в системный лаунчер.",
+           "DeskNX does not change DNS or Wi-Fi directly. System Settings → Internet → Internet Settings → "
+           "your network → DNS Settings. In HOME-menu mode DeskNX first offers to return to the stock launcher."),
+        2);
+    float ly = y + 32.0f;
+    for (const std::string &line : lines) {
+        textVL(c, x + 62.0f, ly, 15.0f, body, line);
+        ly += 15.0f;
+    }
+    drawSettingRows(c, x, y + 82.0f, w, 5, y + h - 42.0f);
 }
 
 // ---------------------------------------------------------------------------

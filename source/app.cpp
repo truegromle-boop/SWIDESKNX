@@ -277,6 +277,9 @@ void App::showError(const std::string &title, const std::string &message, Overla
 void App::refreshDate() { now_ = DateTime{}; platform_.getDateTime(now_); }
 
 void App::refreshSystem(bool full) {
+    // An explicit full poll supersedes a deferred wake refresh (avoid a second
+    // full IPC sweep shortly after the first one).
+    if (full) wakeRefreshPending_ = false;
     const SystemInfo prev = sysInfo_;
     sysInfo_ = platform_.querySystemInfo(full);
     // Memory/SD figures change by tiny byte amounts; compare what is actually
@@ -312,6 +315,10 @@ void App::refreshSystem(bool full) {
         if (a.nicknameKnown != b.nicknameKnown || a.nickname != b.nickname) return false;
         if (a.serialStatus != b.serialStatus || a.serialDisplay != b.serialDisplay) return false;
         if (a.atmosphere != b.atmosphere || a.fullApplication != b.fullApplication) return false;
+        if (a.dns.known != b.dns.known || a.dns.automatic != b.dns.automatic ||
+            a.dns.profileName != b.dns.profileName || a.dns.primary != b.dns.primary ||
+            a.dns.secondary != b.dns.secondary)
+            return false;
         return true;
     };
     if (!sameSystemInfo(prev, sysInfo_)) dirty_ = true;
@@ -1445,6 +1452,9 @@ void App::navigate(uint32_t p) {
     case Overlay::Update:
         navigateUpdate(p);
         return;
+    case Overlay::NetHelp:
+        navigateNetworkHelp(p);
+        return;
     case Overlay::None:
         break;
     }
@@ -1835,6 +1845,15 @@ void App::handleAction(const std::string &action) {
         dirty_ = true;
         return;
     }
+    if (action == "nethelp:close" || action == "nethelp:outside") {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    if (action == "nethelp:return") {
+        activateNetworkHelpAction(1);
+        return;
+    }
     if (action == "overlay:outside") {
         if (overlay_ == Overlay::Confirm) {
             cancelConfirm();
@@ -2174,36 +2193,62 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
     if (docked) LOG_INFO("app: lifecycle mode=docked");
     if (handheld) LOG_INFO("app: lifecycle mode=handheld");
     if (events & LifecyclePerformanceChanged) LOG_INFO("app: lifecycle performance mode changed");
-    // Resume from HOME/sleep or dock/undock: re-read clock and sensors right
-    // away, recentre the gyro posture and drop any button/touch held from the
-    // old session so stale input cannot activate a tile on the first frame.
-    if (focusGained || docked || handheld || woke) {
-        refreshSystem(true);
+
+    const bool inWakeBurst = animTime_ < wakeBurstUntil_;
+    if (woke) wakeBurstUntil_ = animTime_ + 0.50f;
+    // A tap armed before sleep must not unlock an already-locked screen on
+    // wake; a fresh touchDown on this same wake frame re-arms it in updateLock.
+    if (woke) lockTouchArmed_ = false;
+    const bool resumeEvent = focusGained || docked || handheld || woke;
+    // Extra focus/dock events often arrive in separate frames right after a
+    // wake (NRO pause + focus state, a second foreground message, dock change).
+    // They belong to the same resume: do not swallow a fresh press again and do
+    // not run a second full service poll.
+    const bool burstFollowup = inWakeBurst && !woke && resumeEvent;
+    if (resumeEvent) {
         refreshDate();
         dateTimer_ = 1.0f;
-        sysTimer_ = 4.0f;
-        gyroBaseValid_ = false;
-        gyroSmoothX_ = gyroSmoothY_ = 0.0f;
-        gyroInvalidTime_ = 0.0f;
-        parallaxAnimating_ = false;
-        touchTapPending_ = false;
-        touchDragging_ = false;
-        touchScrollAccum_ = 0.0f;
-        editTouchDrag_ = false;
-        editTouchMoved_ = false;
-        editTouchTapCandidate_ = false;
-        desktopTouchPending_ = false;
-        desktopTouchIndex_ = -1;
-        desktopTouchHold_ = 0.0f;
-        desktopSwipeTracking_ = false;
-        desktopSwipeActive_ = false;
-        for (int i = 0; i < 4; ++i) {
-            holdTime_[i] = 0.0f;
-            nextRepeat_[i] = 0.38f;
+        if (burstFollowup) {
+            dirty_ = true;
+        } else {
+            sysTimer_ = 4.0f;
+            gyroBaseValid_ = false;
+            gyroSmoothX_ = gyroSmoothY_ = 0.0f;
+            gyroInvalidTime_ = 0.0f;
+            parallaxAnimating_ = false;
+            touchTapPending_ = false;
+            touchDragging_ = false;
+            touchScrollAccum_ = 0.0f;
+            editTouchDrag_ = false;
+            editTouchMoved_ = false;
+            editTouchTapCandidate_ = false;
+            desktopTouchPending_ = false;
+            desktopTouchIndex_ = -1;
+            desktopTouchHold_ = 0.0f;
+            desktopSwipeTracking_ = false;
+            desktopSwipeActive_ = false;
+            for (int i = 0; i < 4; ++i) {
+                holdTime_[i] = 0.0f;
+                nextRepeat_[i] = 0.38f;
+            }
+            if (!locked_) {
+                // Unlocked UI: drop stale held input so it cannot activate a
+                // tile on the first visible frame. Locked screens handle their
+                // own edges in updateLock() and must not lose a fresh press.
+                prevHeld_ = input.held;
+                swallowInput = true;
+            }
+            if (woke) {
+                // The full service poll can block on slow IPC right after
+                // resume; draw the first frame/lock screen with cached values
+                // and refresh shortly after instead.
+                wakeRefreshPending_ = true;
+                wakeRefreshDelay_ = 0.35f;
+            } else {
+                refreshSystem(true);
+            }
+            dirty_ = true;
         }
-        prevHeld_ = input.held;
-        swallowInput = true;
-        dirty_ = true;
     }
     if (woke && config_.lockScreen && !locked_) lockNow("wake");
     if (focusLost) dirty_ = true;
@@ -2215,7 +2260,9 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     const auto workStart = std::chrono::steady_clock::now();
     dt = std::clamp(dt, 0.001f, 0.05f);
     bool swallowInput = false;
-    applyLifecycle(platform_.pollLifecycle(), input, swallowInput);
+    const uint32_t lifecycleEvents = platform_.pollLifecycle();
+    const bool wokeThisFrame = (lifecycleEvents & LifecycleWake) != 0;
+    applyLifecycle(lifecycleEvents, input, swallowInput);
     animTime_ += dt;
     if (!bootHealthyMarked_) {
         bootHealthyTimer_ += dt;
@@ -2257,14 +2304,14 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
 
     updateParallax(dt);
     const bool uiActive = input.held != 0 || input.touchDown || input.touchUp || input.touchHeld || transActive_ ||
-                          focusAnimActive_ || parallaxAnimating_ || launching_ || scan_.active;
+                          lockExitActive_ || focusAnimActive_ || parallaxAnimating_ || launching_ || scan_.active;
     if (uiActive) inputQuiet_ = 0.0f;
     else inputQuiet_ = std::min(inputQuiet_ + dt, 10.0f);
 
     updateScan(dt);
     // Decode icons only after the interface has been quiet for a moment, so a
     // 100+ ms JPEG decode never lands in the middle of an animation or scroll.
-    if (!transActive_ && !focusAnimActive_ && inputQuiet_ > 0.30f) updateIcons(dt);
+    if (!transActive_ && !lockExitActive_ && !focusAnimActive_ && inputQuiet_ > 0.30f) updateIcons(dt);
     pollSteamGrid();
     pollUpdate();
     if (overlay_ == Overlay::Wallpapers && wpicker_.tab == 1) updateWallpaperThumbs();
@@ -2305,14 +2352,59 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
     updateCardMorphs(dt);
 
+    const bool wasLockedBeforeUpdate = locked_;
     if (locked_) {
         updateLock(dt, input, swallowInput);
     } else if (launching_) {
         launchElapsed_ += dt;
         dirty_ = true;
         prevHeld_ = input.held;
+    } else if (lockExitActive_ && lockExitBaseValid_) {
+        // Ignore desktop input while the lock screen is visibly dissolving;
+        // keep held buttons from becoming fresh presses when the exit ends.
+        prevHeld_ = input.held;
+        touchTapPending_ = false;
+        touchDragging_ = false;
+        touchScrollAccum_ = 0.0f;
+        editTouchDrag_ = false;
+        editTouchMoved_ = false;
+        editTouchTapCandidate_ = false;
+        desktopTouchPending_ = false;
+        desktopTouchIndex_ = -1;
+        desktopTouchHold_ = 0.0f;
+        desktopSwipeTracking_ = false;
+        desktopSwipeActive_ = false;
     } else if (!swallowInput) {
         handleInput(input, dt);
+    }
+
+    // updateLock() may unlock the screen this frame (button, tap, correct
+    // password, setup cancel/finish). Capture the last presented lock frame and
+    // start the exit animation over the destination screen.
+    if (wasLockedBeforeUpdate && !locked_ && !lockExitActive_) {
+        if (canvasHoldsLockFrame_ && hasRenderedFrame_) {
+            copyCanvasBuffer(lockExitFrom_, canvas);
+            lockExitDur_ = config_.animations ? (config_.reduceMotion ? 0.18f : 0.32f) : 0.0f;
+            lockExitT_ = 0.0f;
+            lockExitBaseValid_ = false;
+            lockExitActive_ = lockExitDur_ > 0.004f;
+            transActive_ = false;
+            if (lockExitActive_) {
+                LOG_INFO("app: lock exit start dur_ms=%.0f", lockExitDur_ * 1000.0f);
+            }
+        }
+    }
+
+    // Deferred full service poll after wake: run only once the first frame /
+    // lock entry / lock exit is done so it cannot stall an animation.
+    if (wakeRefreshPending_) {
+        wakeRefreshDelay_ = std::max(0.0f, wakeRefreshDelay_ - dt);
+        const bool idleForRefresh =
+            !transActive_ && !lockExitActive_ && !launching_ && (!locked_ || lockAnim_ >= 1.0f);
+        if (wakeRefreshDelay_ <= 0.0f && idleForRefresh) {
+            wakeRefreshPending_ = false;
+            refreshSystem(true);
+        }
     }
 
     trackCardGeometry();
@@ -2320,7 +2412,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     // Motion). This is a tiny highlight overlay over cached layers.
     {
         bool glowVisible = false;
-        if (config_.animations && overlay_ == Overlay::None && !transActive_ && !launching_) {
+        if (config_.animations && overlay_ == Overlay::None && !transActive_ && !lockExitActive_ && !launching_) {
             if (screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
                 const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
                 const Desktop &d = config_.desktops[static_cast<size_t>(di)];
@@ -2350,11 +2442,14 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         }
     }
     const bool stateChanged = detectStateChanges();
-    const bool startAnim = stateChanged && hasRenderedFrame_ && config_.animations && pendingTransDur_ > 0.004f;
+    const bool startAnim = stateChanged && hasRenderedFrame_ && config_.animations && pendingTransDur_ > 0.004f &&
+                           !lockExitActive_;
     if (startAnim) copyCanvasBuffer(transOld_, canvas);
 
-    const bool needsRender = dirty_ || stateChanged;
+    const bool lockExitAdvance = lockExitActive_ && lockExitBaseValid_;
+    const bool needsRender = (dirty_ || stateChanged) && !lockExitAdvance;
     bool redrawn = needsRender;
+    bool pageStartedThisFrame = false;
     if (needsRender) {
         if (!firstRenderLogged) {
             firstRenderLogged = true;
@@ -2371,6 +2466,12 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
             transDur_ = pendingTransDur_;
             transT_ = 0.0f;
             transActive_ = true;
+            pageStartedThisFrame =
+                (transKind_ == TransitionKind::Slide || transKind_ == TransitionKind::SlideFade) &&
+                screen_ == Screen::Desktop && overlay_ == Overlay::None;
+        } else if (lockExitActive_ && !lockExitBaseValid_) {
+            copyCanvasBuffer(lockExitTo_, canvas);
+            lockExitBaseValid_ = true;
         } else if (transActive_ && !stateChanged) {
             copyCanvasBuffer(transNew_, canvas);
         } else if (stateChanged) {
@@ -2392,6 +2493,33 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
             compositeTransition(canvas, transT_);
         }
         redrawn = true;
+    }
+    if (lockExitActive_) {
+        if (!lockExitBaseValid_) {
+            // Defensive: the destination was not rendered yet (should not happen
+            // on normal unlock frames); drop the animation and let the next
+            // dirty frame draw the destination cleanly instead of animating
+            // lock -> lock.
+            lockExitActive_ = false;
+            lockExitBaseValid_ = false;
+            lockExitT_ = 0.0f;
+            transActive_ = false;
+            dirty_ = true;
+            redrawn = true;
+        } else {
+            lockExitT_ += dt / std::max(0.001f, lockExitDur_);
+            if (lockExitT_ >= 1.0f) {
+                lockExitT_ = 1.0f;
+                lockExitActive_ = false;
+                lockExitBaseValid_ = false;
+                copyCanvasBuffer(canvas, lockExitTo_);
+                dirty_ = true;
+                LOG_INFO("app: lock exit done");
+            } else {
+                compositeLockExit(canvas);
+            }
+            redrawn = true;
+        }
     }
 
     if (configSavePending_) {
@@ -2426,6 +2554,13 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     for (size_t i = 0; i < n; ++i) sorted[i] = frameSamples_[i];
     std::sort(sorted, sorted + n);
     frameWorkP95Ms_ = n ? sorted[static_cast<size_t>(static_cast<float>(n - 1) * 0.95f)] : 0.0f;
+    if (pageStartedThisFrame) {
+        LOG_INFO("app: page start kind=%s dir=%d dur_ms=%.0f work_ms=%.1f",
+                 transKind_ == TransitionKind::SlideFade ? "slidefade" : "slide", transDir_, transDur_ * 1000.0f, workMs);
+    }
+    if (wokeThisFrame) {
+        LOG_INFO("app: wake first_frame work_ms=%.1f lock=%d", workMs, locked_ ? 1 : 0);
+    }
     return redrawn;
 }
 

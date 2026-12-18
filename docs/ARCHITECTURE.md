@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.7)
+# DeskNX — архитектура (v1.8.8)
 
-Документ описывает фактическое устройство проекта в версии 1.8.7 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.8 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -66,15 +66,37 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
    `appletGetFocusState`, `appletGetOperationMode` и `appletGetPerformanceMode`
    с базой из `init()` и возвращает битовую маску `LifecycleFocusLost/Gained`,
    `LifecycleDocked/Handheld`, `LifecyclePerformanceChanged`. `App::applyLifecycle`
-   на возврат из HOME/сна или смену дока немедленно перечитывает часы и систему,
-   сбрасывает базу гироскопа и плавный параллакс (перецентровка после смены
-   положения), сбрасывает touch-жесты и проглатывает один кадр ввода, запоминая
+   на возврат из HOME/сна или смену дока перечитывает часы и систему (обычный
+   возврат/смена дока — сразу), сбрасывает базу гироскопа и плавный параллакс
+   (перецентровка после смены положения), сбрасывает touch-жесты и для
+   **незаблокированного** UI проглатывает один кадр ввода, запоминая
    удерживаемые кнопки в `prevHeld_`, чтобы «залипшая» A/B не запустила плитку
    на первом видимом кадре. Логи: `app: lifecycle resumed`, `mode=docked/handheld`.
-   **Wake (1.8.3):** добавлен `LifecycleWake` — в host-режиме он приходит с
-   сообщением 26 (и при пробуждении из сна через HOME), в NRO-режиме — при
+   **Wake (1.8.3, 1.8.8):** добавлен `LifecycleWake` — в host-режиме он приходит
+   с сообщением 26 (и при пробуждении из сна через HOME), в NRO-режиме — при
    паузе между кадрами ≥3 с (сон/возврат из другого приложения). Если включён
    `config.lockScreen`, `App::applyLifecycle` сразу вызывает `lockNow("wake")`.
+   С 1.8.8 wake-серия длится 0.5 с (`wakeBurstUntil_`): повторные
+   `FocusGained/Docked/Handheld` в этом окне относятся к тому же пробуждению,
+   не выставляют `swallowInput`/`prevHeld_` заново, не запускают второй полный
+   опрос и не могут проглотить свежее нажатие. Полный `refreshSystem(true)` на
+   самом wake-кадре не выполняется: он откладывается на ~0.35 с
+   (`wakeRefreshPending_/wakeRefreshDelay_`) и запускается только когда нет
+   активного перехода/выхода с замка и (`!locked_` или `lockAnim_ >= 1`), чтобы
+   первый кадр замка/рабочего стола рисовался с кэшированными данными; в лог
+   пишется `app: wake first_frame work_ms=... lock=...`. На кадре swallow
+   `updateLock` больше не делает ранний `return`: кнопочные фронты этого кадра
+   игнорируются (удержанная из сна кнопка не разблокирует), а свежий
+   `touchDown` всегда взводит `lockTouchArmed_`, чтобы `touchUp` на следующем
+   кадре разблокировал; `touchHeld` без `touchDown` (палец лежал через сон)
+   взвод не даёт. `updateLock` всегда синхронизирует `prevHeld_`. В qlaunch
+   `qlSetForeground(true)` сбрасывает залипший `qlSleeping_` (и при необходимости
+   выставляет `LifecycleWake`), `qlHandleHomeRequest` при уже foreground-DeskNX
+   выдаёт `qlHomePressPending_` — одно-кадровый бит `Btn::Home`; `pollInput`
+   также помечает `Btn::Extra` любые непокрытые кнопки контроллера (SL/SR,
+   дополнительные кнопки), и оба бита считаются «любой кнопкой» на замке без
+   пароля. Лог пробуждения: `qlaunch: wake foreground=... focus=...`,
+   `qlaunch: wake flag cleared by foreground`.
 5. **Выход.** `App::shutdown()`: пометка здорового запуска, отмена SGDB, сброс
    несохранённого конфига, `platform_.shutdown()` (отмена/join воркера, затем
    `curl_global_cleanup`, `socketExit`, выход из сервисов).
@@ -196,12 +218,19 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   Details, `Back` закрывает шторку, `Left` возвращает к сетке. Карточки macOS —
   светлые матовые с тёмным текстом; остальные тёмные темы — тёмные, Win98 —
   классические серые.
-- **Настройки (1.8.3):** компактный сайдбар-список (6 разделов: Оформление 11
-  строк, Рабочие столы 11, Система 18, Управление — гайд, О программе 6,
-  Функции Switch 7), основная панель 10×45 px строк без постоянного блока
-  описания. Исправлены устаревшие `settingsRowCount()` (ранее нижние строки
-  «Системы» и строка Exit/Return в «О программе» были недоступны навигацией).
-  Контролы рисуются по `cy`, поэтому масштаб текста 1.15 не ломает строки.
+- **Настройки (1.8.3, 1.8.8):** компактный сайдбар-список (6 разделов:
+  Оформление 11 строк, Рабочие столы 11, Система 19, Управление — гайд,
+  О программе 6, Функции Switch 7), основная панель `kSetVisibleRows = 9`
+  строк шагом 45 px, тонкий скроллбар при `n > visibleRows` и нижняя строка
+  описания выбранной строки (2 строки Regular 11.6, ранее описания были видны
+  только в Quick Settings). В «Функциях Switch» сверху рисуется
+  неинтерактивная карточка про Wi-Fi/DNS (72 px), список начинается с y+82;
+  индексы строк не сдвигались. Строка 3 «Система» и строка 0 «Функции
+  Switch» переименованы в «Системные настройки Switch (Wi-Fi, DNS)», в конец
+  «Системы» добавлена строка 18 «Сеть и DNS: как настроить». Исправлены
+  устаревшие `settingsRowCount()` (ранее нижние строки «Системы» и строка
+  Exit/Return в «О программе» были недоступны навигацией). Контролы рисуются
+  по `cy`, поэтому масштаб текста 1.15 не ломает строки.
 - **Tools/Profiles/Diagnostics (1.8.3):** Tools — компактная панель 1100×256 с
   пятью карточками без бейджей «Доступно» (Power, Arrange, Add Widgets, Quick
   Settings, Diagnostics); «Меню и лаунчер» перенесено в Settings → System →
@@ -384,28 +413,42 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   сравниваются в `refreshSystem()`, показываются строкой «Серийный номер» в
   Settings → System (warning-цвет для Blanked/Invalid) и строкой в Diagnostics
   (`drawKeyValue`) и в `diagnostics.txt` (`serial_status=... serial_masked=...`).
-- **Функции Switch и системные настройки (1.8.3):** на retail Switch 1
-  системные настройки и обновление встроены в qlaunch (`set` 010000000000100E
-  на retail отсутствует), поэтому запустить их отдельным апплетом нельзя.
-  `Platform` получил `StockAppletResult openSystemSettings/openSystemUpdate/
-  openStockHomeMenu`, `openMiiEditor` (`miiLaShowMiiEdit`) и
-  `openUserProfile` (`friendsLaShowMyProfile{,ForHomeMenu}`); в qlaunch host
-  с 1.8.5 вместо этих синхронных libnx-хелперов используется асинхронный путь
-  выше, а в NRO/title-override режиме синхронные `miiLaShowMiiEdit` и
-  `friendsLaShowMyProfile` остаются прежними. В режиме
-  апплета `SwitchPlatform` отправляет SAMS `0x0b`
-  (`libappletRequestJumpToSystemUpdate` — экран настроек/обновления) и `0x02`
-  (`libappletRequestHomeMenu`); в host-режиме возвращает `HomeMenuHost`, в
-  title override — `RequiresAppletMode`; `App::handleStockResult` показывает
-  ошибку/подтверждение возврата в системный лаунчер. Settings → System:
-  строка «Системные настройки Switch»; раздел «Функции Switch»: системные
-  настройки, обновление, системное HOME-меню, Альбом, Контроллеры,
-  Mii-редактор, профиль пользователя.
-- **Экран блокировки (1.8.3, настройки/поведение 1.8.7):** `source/lock_check.h` (чистые проверки
+- **Функции Switch и системные настройки (1.8.3, DNS-гид 1.8.8):** на retail
+  Switch 1 системные настройки и обновление встроены в qlaunch (`set`
+  010000000000100E на retail отсутствует), поэтому запустить их отдельным
+  апплетом нельзя; SAMS `0x0b` (`libappletRequestJumpToSystemUpdate`) открывает
+  только раздел System Update, а не Internet Settings. `Platform` получил
+  `StockAppletResult openSystemSettings/openSystemUpdate/openStockHomeMenu`,
+  `openMiiEditor` (`miiLaShowMiiEdit`) и `openUserProfile`
+  (`friendsLaShowMyProfile{,ForHomeMenu}`); в qlaunch host с 1.8.5 вместо этих
+  синхронных libnx-хелперов используется асинхронный путь выше, а в
+  NRO/title-override режиме синхронные `miiLaShowMiiEdit` и
+  `friendsLaShowMyProfile` остаются прежними. С 1.8.8 строка «Системные
+  настройки Switch (Wi-Fi, DNS)» (System row 3 и Functions row 0) и новая
+  System row 18 открывают `Overlay::NetHelp` (`drawNetworkHelpOverlay`):
+  read-only DNS из `nifmGetCurrentNetworkProfile` (`SystemInfo.dns:
+  DnsSettingsInfo known/automatic/profileName/primary/secondary`, в
+  `SwitchPlatform::querySystemInfo`; запрос выполняется только при `full` —
+  init, wake refresh, ручное «Обновить сведения» и открытие гида — и
+  кэшируется в `dnsCache_`, чтобы 4-секундный фоновый тик не делал лишних
+  nifm IPC; для automatic дополнительно `nifmGetCurrentIpConfigInfo`, если
+  доступно; структура профиля с Wi-Fi passphrase затирается `secureZero`
+  после извлечения только имени/DNS), пошаговая инструкция Wi-Fi/
+  провод, в host-режиме кнопка «Вернуться в системный лаунчер»
+  (`requestStockAccessViaLauncher(Overlay::NetHelp)`, Close по умолчанию,
+  Cancel возвращает в оверлей), в остальных режимах — пояснение про HOME/
+  закрытие DeskNX. В host-режиме подтверждение по-прежнему отключает
+  автозапуск HOME-меню и перезагружает консоль; в лог пишется `app: network
+  help opened host=... dns_known=...`. DeskNX не пишет DNS/Wi-Fi; ручной экран
+  DNS — кандидат на 1.9.0 после консольной проверки. Строка «Обновление
+  системы Switch» по-прежнему использует SAMS `0x0b` в applet-режиме и
+  `handleStockResult` с честной ошибкой title override; `openStockHomeMenu`
+  отправляет `0x02`.
+- **Экран блокировки (1.8.3, настройки 1.8.7, выход/пробуждение 1.8.8):** `source/lock_check.h` (чистые проверки
   формы 4–8 нажатий `UDLR`, соль `makeSalt`, `hashPattern` = SHA-256 от
   `salt:desknx-lock:<presses>`, `verify`) и `source/lock_ui.cpp`. Состояние в
   `App`: `locked_`, `lockSetup_`, `lockMode_` (Unlock/Make/Again), ввод,
-  анимация/ошибка/ idle. Пароль хранится в конфиге только как
+  анимация/ошибка/idle. Пароль хранится в конфиге только как
   `lockSalt/lockHash/lockLength`; `sanitizeConfig` сбрасывает повреждённые
   данные. Блокировка: при старте (`config.lockScreen`), по `LifecycleWake`,
   вручную из Settings; в Settings → System теперь три строки: тумблер
@@ -416,9 +459,28 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   на экран или любую кнопку»), с паролем ввод сравнивается
   автоматически по достижении длины, ошибка — тряска/красный текст, ввод
   пароля дважды (Make → Again), совпадение сохраняет соль/хеш и возвращает в
-  Settings → System. Ввод на экране блокировки — только по фронтам кнопок
-  (без автоповтора), touchUp принимается лишь после touchDown уже на
-  заблокированном экране, а `LifecycleWake` сбрасывает удержанный ввод.
+  Settings → System. **1.8.8 exit-анимация:** при разблокировке в `frame()`
+  (флаг `wasLockedBeforeUpdate`) кадр замка копируется в `lockExitFrom_`,
+  целевой экран рендерится в `canvas` и копируется в `lockExitTo_`; затем
+  `lockExitActive_` проигрывает `compositeLockExit` — построчный
+  NEON-совместимый blend через `fadeComposite`: старый кадр поднимается на
+  44 px * `easeOutCubic(t)` и растворяется `1 - smooth01(t)` за 0.32 с
+  (Reduced Motion — без подъёма, 0.18 с; Animations off — 0 с). Во время
+  выхода `handleInput` не вызывается, `prevHeld_` синхронизируется,
+  touch-флаги сбрасываются, `render`/`updateIcons`/свечение приостановлены;
+  по завершении копируется `lockExitTo_`, ставится `dirty_` и пишется
+  `app: lock exit done` (старт — `app: lock exit start dur_ms=...`).
+  `lockNow`/`startLockPasswordSetup` отменяют активный exit и переход.
+  `render()` выставляет `canvasHoldsLockFrame_` для захвата старого кадра.
+  Обои замка кэшируются в `lockBgCache_` (raw 1280×720, ключ wpId|theme|fx)
+  и копируются `memcpy` вместо билинейного масштабирования каждый тик/на
+  пробуждении. Ввод на экране блокировки — только по фронтам кнопок (без
+  автоповтора); `updateLock` больше не выходит рано на swallow-кадре:
+  кнопочные фронты этого кадра игнорируются, `prevHeld_` синхронизируется, а
+  свежий `touchDown` всегда взводит `lockTouchArmed_` (touchUp на следующем
+  кадре разблокирует; `touchHeld` без `touchDown` через сон — нет).
+  `Btn::Home` (одно-кадровый импульс из qlaunch HOME-запроса) и `Btn::Extra`
+  (SL/SR и дополнительные кнопки) также разблокируют замок без пароля.
   Через 20 с без ввода — `requestSleep()` (в host-режиме реально усыпляет,
   в NRO недоступно). В NRO-режиме эвристика пробуждения по паузе ≥3 с
   подавляется один раз после известных блокирующих запусков (Album,
@@ -455,14 +517,22 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   возвращает ошибку. На рабочем столе горизонтальный свайп (`desktopSwipe*`,
   порог 72 px, доминирование по X 1.2, slop 18 px) на отпускании вызывает
   `switchDesktop(±1, true)` с учётом `desktopWrap`; вертикальный скраб
-  отменяет tap/long-press, но не переключает стол. `slideComposite` в
-  `motion.cpp` учитывает `transDir_` (вперёд — новый контент входит справа,
-  назад — слева). **1.8.7:** при `reduceMotion` смена только рабочего стола
-  (свайп или L/R) использует fade с базой 0.24 (итог ~0.20 с), тогда как
-  остальные переходы — 0.13 (~0.11 с), чтобы переключение столов было явно
-  заметным без крупного слайда; с `animations=false` всё мгновенно.
-  Сценарий `deskspec` покрывает свайпы, подтверждение запуска и закрытие
-  свёрнутой игры; `touchspec` проверяет drag и тап-меню в edit mode.
+  отменяет tap/long-press, но не переключает стол. **1.8.8:** смена только
+  рабочего стола (`desktopOnly`) в обычном режиме — `TransitionKind::Slide`,
+  база 0.24 с, `easeOutCubic`; полоса контента `y 64..636` (заголовок Switch
+  едет с плитками), входящий слой входит на 100% ширины, уходящий отстаёт на
+  35% (параллакс), у шва тень 18 px (в Win98 тонкая линия 2 px), нижние 12 px
+  растворяются в док. При `reduceMotion` смена только стола — новый
+  `TransitionKind::SlideFade` (база 0.24, итог 0.204 с, `smooth01`): уходящий
+  слой сдвигается на 25% ширины (до 320 px) и растворяется с мягким краем
+  48 px, входящий проявляется на месте; остальные Reduced Motion переходы —
+  Fade (экран 0.13 база, оверлей 0.12, тема 0.16). При `animations=false` всё
+  мгновенно (0 кадров). `pendingSlideDir_` задаёт направление; `app: page
+  start kind=slide|slidefade dir=... dur_ms=... work_ms=...` логирует старт
+  перехода. Сценарий `motionspec` проверяет кадры/сдвиг старого слоя/статичный
+  хром/обратное направление для всех трёх режимов; `deskspec` покрывает
+  свайпы, подтверждение запуска и закрытие свёрнутой игры; `touchspec`
+  проверяет drag и тап-меню в edit mode.
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -490,7 +560,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.7`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.8`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -505,11 +575,12 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `cache_codec.*`, `scanner.*`, `qlaunch.*`, `stockapplet.*`, `logring.*`,
   `updateretry.*`, `update.*`, `serial.*`, `lock.*`);
   сценарии `menuspec`, `homespec`, `upspec`, `serialspec`, `systemspec`,
-  `lockspec`, `deskspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню
-  интеграцию, GitHub-обновление, статус серийного номера, функции Switch,
-  экран блокировки, свайпы/подтверждение/закрытие свёрнутой игры, события
-  возврата/дока и лимиты библиотеки; код возврата
-  ненулевой при любом провале.
+  `lockspec`, `deskspec`, `motionspec`, `lifecycle`, `stress` покрывают
+  hbmenu/HOME-меню интеграцию, GitHub-обновление, статус серийного номера,
+  функции Switch и read-only DNS-гид, экран блокировки и его выход,
+  переходы столов (Slide/SlideFade/off), свайпы/подтверждение/закрытие
+  свёрнутой игры, события возврата/дока, отложенный wake-refresh и лимиты
+  библиотеки; код возврата ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/
   new_handler/assert; диагностический отчёт `diagnostics.txt` пишется атомарно.

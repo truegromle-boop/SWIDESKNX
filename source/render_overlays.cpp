@@ -149,9 +149,182 @@ void App::renderOverlays(Canvas &c) {
     case Overlay::Wallpapers: drawWallpapersOverlay(c); break;
     case Overlay::Onboarding: drawOnboardingOverlay(c); break;
     case Overlay::Update: drawUpdateOverlay(c); break;
+    case Overlay::NetHelp: drawNetworkHelpOverlay(c); break;
     case Overlay::None:
     case Overlay::Launching: break; // launching is drawn last by render()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Network / DNS help (read-only current DNS + how to reach stock settings)
+// ---------------------------------------------------------------------------
+
+void App::drawNetworkHelpOverlay(Canvas &c) {
+    drawScrim(c, rgba255(4, 7, 16, 160));
+    addHit("nethelp:outside", 0.0f, 0.0f, kW, kH);
+    const float pw = 1020.0f, ph = 604.0f;
+    const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
+    drawOverlayPanel(c, px, py, pw, ph, 26.0f, rgba255(31, 37, 68, 252), rgba255(13, 16, 32, 252),
+                     rgba255(0, 0, 0, 175));
+    addHit("swallow", px, py, pw, ph);
+
+    const bool host = platform_.isHomeMenuHost();
+    c.fillCircle(px + 44.0f, py + 38.0f, 17.0f, alphaOf(pal_.accent, 42));
+    c.strokeCircle(px + 44.0f, py + 38.0f, 17.0f, 1.1f, alphaOf(pal_.accent, 120));
+    drawIcon(c, Icon::Wifi, px + 44.0f, py + 38.0f, 19.0f, pal_.accent);
+    TextStyle ts{FontWeight::SemiBold, 22.0f, pal_.text};
+    textVL(c, px + 72.0f, py + 14.0f, 32.0f, ts, tr("Сеть и DNS", "Network & DNS"));
+    TextStyle sub{FontWeight::Regular, 12.4f, pal_.textDim};
+    textVL(c, px + 73.0f, py + 44.0f, 20.0f, sub,
+           text_.ellipsize(pw - 110.0f, sub,
+                           tr("Как настроить DNS в системных настройках Nintendo Switch",
+                              "How to configure DNS in Nintendo Switch system settings")));
+    c.fillRect(px + 26.0f, py + 72.0f, pw - 52.0f, 1.0f, alphaOf(pal_.text, 26));
+
+    // Read-only current DNS card.
+    const float sx = px + 32.0f, sy = py + 84.0f, sw = pw - 64.0f, sh = 58.0f;
+    c.fillRoundRect(sx, sy, sw, sh, 14.0f, alphaOf(pal_.accent, pal_.dark ? 18 : 14));
+    c.strokeRoundRect(sx + 0.5f, sy + 0.5f, sw - 1.0f, sh - 1.0f, 13.5f, 1.0f, alphaOf(pal_.accent, 80));
+    TextStyle ks{FontWeight::SemiBold, 11.6f, pal_.textDim};
+    textVL(c, sx + 18.0f, sy + 8.0f, 18.0f, ks, tr("СЕЙЧАС", "NOW"));
+    TextStyle vs{FontWeight::Medium, 13.0f, pal_.text};
+    const auto statusLines = text_.wrap(sw - 42.0f, vs, dnsStatusText(), 2);
+    float sly = sy + (statusLines.size() == 1 ? 29.0f : 14.0f);
+    for (const std::string &line : statusLines) {
+        text_.draw(c, sx + 18.0f, sly, vs, line);
+        sly += 17.0f;
+    }
+
+    // Explanation + steps.
+    TextStyle body{FontWeight::Regular, 12.35f, pal_.textDim};
+    std::vector<std::string> paras;
+    if (host) {
+        paras.push_back(tr(
+            "На Switch 1 системные настройки (Wi-Fi, DNS, дата, обновление) встроены в системное HOME-меню. DeskNX "
+            "сейчас заменяет его, поэтому открыть «Интернет» и DNS можно только из системного лаунчера.",
+            "On Switch 1, System Settings (Wi-Fi, DNS, date, updates) are built into the stock HOME menu. DeskNX "
+            "currently replaces it, so Internet and DNS settings can only be opened from the stock launcher."));
+        paras.push_back(tr(
+            "1. Нажмите «Вернуться в системный лаунчер» ниже, подтвердите отключение автозапуска и перезагрузку.",
+            "1. Press “Return to system launcher” below and confirm disabling autostart and the reboot."));
+        paras.push_back(tr(
+            "2. В системном HOME: «Системные настройки» → «Интернет» → «Настройки подключения» → «Зарегистрированные "
+            "сети» → ваша сеть → «Изменить настройки» → «Настройки DNS» → «Вручную».",
+            "2. In the stock HOME: System Settings → Internet → Internet Settings → Registered Networks → your network "
+            "→ Change Settings → DNS Settings → Manual."));
+        paras.push_back(tr(
+            "3. Введите основной и дополнительный DNS (например, 1.1.1.1 и 1.0.0.1; удерживайте B, чтобы стереть "
+            "нули), «Сохранить» → «Подключиться к этой сети». Для провода: «Проводное подключение» → изменить "
+            "настройки → DNS.",
+            "3. Enter primary and secondary DNS (for example 1.1.1.1 and 1.0.0.1; hold B to erase the zeros), Save → "
+            "Connect to This Network. Wired: Wired Connection → Change Settings → DNS."));
+        paras.push_back(tr(
+            "4. DNS хранится отдельно для каждой сети; уже открытые соединения не переключаются сразу — переподключите "
+            "сеть или перезагрузите консоль. При выключенном Wi-Fi задайте DNS в системных настройках.",
+            "4. DNS is stored per network; existing connections do not switch instantly — reconnect the network or "
+            "reboot the console. When Wi-Fi is off, configure DNS in System Settings."));
+        paras.push_back(tr(
+            "5. Вернуть DeskNX как HOME-меню: удерживайте R при запуске любой игры → DeskNX → Настройки → Система → "
+            "«Меню и лаунчер» → «Установить DeskNX как HOME-меню» → перезагрузка.",
+            "5. Restore DeskNX as the HOME menu: hold R while starting any game → DeskNX → Settings → System → Menus & "
+            "launcher → Install DeskNX as the HOME menu → reboot."));
+    } else {
+        paras.push_back(tr(
+            "Системные настройки (Wi-Fi, DNS, дата, обновление) встроены в системное HOME-меню Switch. DeskNX не меняет "
+            "DNS и Wi-Fi напрямую.",
+            "System Settings (Wi-Fi, DNS, date, updates) are built into the Switch HOME menu. DeskNX does not change "
+            "DNS or Wi-Fi directly."));
+        paras.push_back(tr(
+            "1. Нажмите HOME (или закройте DeskNX) и откройте в системном HOME-меню «Системные настройки» → «Интернет» "
+            "→ «Настройки подключения» → «Зарегистрированные сети» → ваша сеть → «Изменить настройки» → «Настройки "
+            "DNS» → «Вручную».",
+            "1. Press HOME (or close DeskNX) and open in the stock HOME menu: System Settings → Internet → Internet "
+            "Settings → Registered Networks → your network → Change Settings → DNS Settings → Manual."));
+        paras.push_back(tr(
+            "2. Введите основной и дополнительный DNS (например, 1.1.1.1 и 1.0.0.1; удерживайте B, чтобы стереть "
+            "нули), «Сохранить» → «Подключиться к этой сети».",
+            "2. Enter primary and secondary DNS (for example 1.1.1.1 and 1.0.0.1; hold B to erase the zeros), Save → "
+            "Connect to This Network."));
+        paras.push_back(tr(
+            "3. DNS хранится отдельно для каждой сети; после сохранения переподключите сеть или перезагрузите консоль. "
+            "Для провода: «Проводное подключение» → изменить настройки → DNS.",
+            "3. DNS is stored per network; after saving, reconnect the network or reboot the console. Wired: Wired "
+            "Connection → Change Settings → DNS."));
+    }
+    const float textX = px + 42.0f;
+    const float textW = pw - 84.0f;
+    float ty = sy + sh + 12.0f;
+    for (const std::string &p : paras) {
+        const auto lines = text_.wrap(textW, body, p, 3);
+        for (const std::string &line : lines) {
+            textVL(c, textX, ty, 16.0f, body, line);
+            ty += 16.5f;
+        }
+        ty += 3.0f;
+    }
+
+    // Buttons: Close is focused by default; Return to stock launcher is opt-in.
+    const float by = py + ph - 74.0f, bh = 42.0f;
+    auto drawButton = [&](float bx, float bw, const std::string &label, bool focused, bool danger, bool enabled,
+                          const char *action) {
+        if (focused && enabled) {
+            RGBA base = danger ? mixc(pal_.danger, rgb(255, 255, 255), 0.12f) : pal_.accent;
+            RGBA base2 = danger ? pal_.danger : pal_.accent2;
+            c.softShadow(bx, by, bw, bh, 21.0f, 12.0f, 1.2f, alphaOf(danger ? pal_.danger : pal_.accent, 96));
+            ui::roundVGrad(c, bx, by, bw, bh, 21.0f, base, base2);
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 20.5f, 1.6f,
+                              danger ? alphaOf(pal_.danger, 230) : alphaOf(pal_.accent, 180));
+        } else {
+            RGBA fill = danger ? RGBA{pal_.danger.r, pal_.danger.g, pal_.danger.b, 52}
+                               : (pal_.dark ? rgba255(255, 255, 255, 24) : alphaOf(pal_.text, 20));
+            c.fillRoundRect(bx, by, bw, bh, 21.0f, fill);
+            c.strokeRoundRect(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f, 20.5f, 1.0f,
+                              danger ? alphaOf(pal_.danger, 140)
+                                     : (pal_.dark ? rgba255(255, 255, 255, 76) : alphaOf(pal_.text, 80)));
+        }
+        RGBA ink = pal_.text;
+        if (focused && enabled) {
+            if (danger) {
+                // Pick readable ink for the red gradient: bright red danger
+                // colours (macOS/Vita) take dark text, classic Win98 red takes
+                // white text (contrast ~5:1 instead of ~3:1).
+                auto lin = [](uint8_t v) {
+                    const float c = static_cast<float>(v) / 255.0f;
+                    return c <= 0.03928f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+                };
+                const RGBA bg = pal_.danger;
+                const float lum = 0.2126f * lin(bg.r) + 0.7152f * lin(bg.g) + 0.0722f * lin(bg.b);
+                ink = (lum + 0.05f) / 0.05f > 1.05f / (lum + 0.05f) ? rgb(38, 8, 14) : rgb(255, 255, 255);
+            } else {
+                ink = pal_.onAccent;
+            }
+        } else if (danger) {
+            ink = mixc(pal_.danger, rgb(255, 255, 255), pal_.dark ? 0.30f : 0.08f);
+        }
+        TextStyle bts{FontWeight::SemiBold, 14.0f, ink};
+        textVC(c, bx + bw * 0.5f, by, bh, bts, text_.ellipsize(bw - 28.0f, bts, label));
+        if (enabled) addHit(action, bx, by, bw, bh);
+    };
+    if (host) {
+        const float closeW = 190.0f;
+        const float retW = 360.0f;
+        const float gap = 12.0f;
+        const float bxClose = px + 34.0f;
+        const float bxRet = px + pw - 34.0f - retW;
+        (void)gap;
+        drawButton(bxClose, closeW, tr("Закрыть", "Close"), netHelpFocus_ == 0, false, true, "nethelp:close");
+        drawButton(bxRet, retW, tr("Вернуться в системный лаунчер", "Return to system launcher"),
+                   netHelpFocus_ == 1, true, true, "nethelp:return");
+    } else {
+        const float closeW = 220.0f;
+        const float bxClose = (kW - closeW) * 0.5f;
+        drawButton(bxClose, closeW, tr("Закрыть", "Close"), true, false, true, "nethelp:close");
+    }
+    TextStyle hs{FontWeight::Regular, 11.5f, pal_.textFaint};
+    const std::string hint = host ? tr("A — выбрать · ← → — кнопки · B — закрыть",
+                                       "A select · ← → buttons · B close")
+                                  : tr("A или B — закрыть", "A or B - close");
+    textVR(c, px + pw - 34.0f, by + bh + 5.0f, 18.0f, hs, hint);
 }
 
 // ---------------------------------------------------------------------------

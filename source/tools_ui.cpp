@@ -289,8 +289,8 @@ std::vector<SettingRow> App::quickSettingRows() const {
                     !config_.animations ? tr("—", "—") : (config_.reduceMotion ? tr("Вкл", "On") : tr("Выкл", "Off")),
                     config_.animations,
                     config_.animations
-                        ? tr("Уменьшает интенсивность движения: переходы становятся короче, состояния остаются понятными.",
-                             "Reduces motion intensity: transitions are shorter while state changes stay clear.")
+                        ? tr("Короткое затухание экранов и выхода с блокировки; столы — короткий проезд плиток. Фокус и карточки без анимации.",
+                             "Short fade for screens and lock exit; desktops use a short tile glide. Focus and cards do not animate.")
                         : tr("Недоступно, пока анимации выключены. Включите анимации, чтобы настроить Reduced Motion.",
                              "Unavailable while animations are off. Turn animations on to configure Reduced Motion.")});
     rows.push_back({SettingRow::Action, tr("Рабочие столы", "Desktops"), tr("Открыть", "Open"), true,

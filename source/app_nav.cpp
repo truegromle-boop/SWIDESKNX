@@ -129,6 +129,7 @@ void App::applyWallpaperNow(bool animate) {
     // (fade/slide); never double-draw two scaled wallpapers per frame.
     wpFrom_ = wpTo_ = target;
     wpFade_ = 1.0f;
+    lockBgCacheValid_ = false;
     dirty_ = true;
 }
 
@@ -1150,7 +1151,7 @@ int App::settingsRowCount() const {
     switch (settingsSection_) {
     case 0: return 11;
     case 1: return 11;
-    case 2: return 18;
+    case 2: return 19;
     case 3: return 0;
     case 4: return 6;
     case 5: return 7;
@@ -1192,8 +1193,8 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Toggle, tr("Reduced Motion", "Reduced Motion"),
                         !config_.animations ? tr("—", "—") : (config_.reduceMotion ? yes : no), config_.animations,
                         config_.animations
-                            ? tr("Без крупных движений: смена экранов и столов идёт коротким плавным затуханием (fade), фокус и прокрутка меняются сразу, карточки не перетекают. В отличие от «Анимации: выкл», мягкие переходы остаются.",
-                                 "Less motion without removing feedback: screen/desktop changes use a short gentle crossfade, focus and scrolling update instantly, cards do not morph. Unlike Animations off, soft fades remain.")
+                            ? tr("Меньше движения: смена экранов и выход с блокировки — короткое плавное затухание; перелистывание столов — короткий проезд и растворение плиток. Фокус, прокрутка и карточки без анимации. «Анимации: выкл» отключает всё.",
+                                 "Less motion: screen changes and lock exit use a short gentle fade; desktop paging lets tiles glide a short distance and dissolve. Focus, scrolling and cards do not animate. Animations off disables everything.")
                             : tr("Недоступно, пока анимации выключены. Включите анимации, чтобы пользоваться Reduced Motion.",
                                  "Unavailable while animations are off. Turn animations on to use Reduced Motion.")});
         rows.push_back({SettingRow::Toggle, tr("Живые обои (свечение и параллакс)", "Live wallpaper (glow & parallax)"),
@@ -1263,10 +1264,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Action, tr("Обновление из GitHub", "Update from GitHub"), updateSettingValue(), true,
                         tr("Проверить последний релиз DeskNX на GitHub и установить desknx.nro и desknx_qlaunch.nsp. Нужна сеть; при ошибке текущая версия остаётся на месте.",
                            "Check the latest DeskNX release on GitHub and install desknx.nro and desknx_qlaunch.nsp. Requires network access; on failure the current version stays intact.")});
-        rows.push_back({SettingRow::Action, tr("Системные настройки Switch", "Switch system settings"),
-                        platform_.isHomeMenuHost() ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
-                        tr("На retail Switch системные настройки встроены в HOME-меню, а не в отдельный апплет. В режиме апплета откроется системный экран настроек (раздел «Обновление системы»); в режиме HOME-меню DeskNX предложит вернуться в системный лаунчер.",
-                           "On retail Switch System Settings are built into the HOME menu, not a separate applet. In applet mode this opens the system settings screen (System Update section); in HOME-menu mode DeskNX offers to return to the system launcher.")});
+        rows.push_back({SettingRow::Action, tr("Системные настройки Switch (Wi-Fi, DNS)", "Switch system settings (Wi-Fi, DNS)"),
+                        platform_.isHomeMenuHost() ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Guide"), true,
+                        tr("DNS, Wi-Fi, дата и обновление консоли меняются только в системных настройках Switch. DeskNX откроет инструкцию с текущим DNS и предложит вернуться в системный лаунчер (в режиме HOME-меню) или открыть системные настройки из HOME-меню (в режиме апплета/Title override).",
+                           "DNS, Wi-Fi, date and console updates are changed only in Switch system settings. DeskNX opens a guide with the current DNS and offers to return to the system launcher (HOME-menu mode) or open system settings from the HOME menu (applet/title-override mode).")});
         std::string fw = tr("Недоступно", "Unavailable");
         if (sysInfo_.firmwareKnown) fw = "Atmosphère " + sysInfo_.firmware;
         rows.push_back({SettingRow::Info, tr("Прошивка", "Firmware"), fw, true,
@@ -1335,6 +1336,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         tr("Сбросить", "Reset"), true,
                         tr("Вернуть оформление, анимации и поведение рабочего пространства к значениям по умолчанию. Столы, избранное и файлы сохраняются.",
                            "Restore appearance, motion and workspace behaviour to defaults. Desktops, favourites and files are kept.")});
+        rows.push_back({SettingRow::Action, tr("Сеть и DNS: как настроить", "Network & DNS: how to set up"),
+                        tr("Инструкция", "Guide"), true,
+                        tr("Текущий DNS (только чтение) и пошаговая инструкция для системных настроек Switch: Интернет → Настройки подключения → сеть → Настройки DNS.",
+                           "Read-only current DNS and step-by-step instructions for Switch system settings: Internet → Internet Settings → network → DNS Settings.")});
     } else if (section == 4) {
         rows.push_back({SettingRow::Info, tr("Версия DeskNX", "DeskNX version"), DESKNX_VERSION, true,
                         tr("Версия DeskNX и дата сборки приложения.", "DeskNX version and app build.")});
@@ -1365,10 +1370,10 @@ std::vector<SettingRow> App::settingRows(int section) const {
         }
     } else if (section == 5) {
         const bool host = platform_.isHomeMenuHost();
-        rows.push_back({SettingRow::Action, tr("Системные настройки Switch", "Switch system settings"),
+        rows.push_back({SettingRow::Action, tr("Системные настройки Switch (Wi-Fi, DNS)", "Switch system settings (Wi-Fi, DNS)"),
                         host ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
-                        tr("Стандартные системные настройки Switch. На retail Switch они встроены в HOME-меню; в режиме апплета откроется системный экран настроек (раздел «Обновление системы»).",
-                           "Standard Switch system settings. On retail Switch they are built into the HOME menu; in applet mode this opens the system settings screen (System Update section).")});
+                        tr("Стандартные системные настройки Switch (Wi-Fi, DNS, дата, обновление). На retail Switch они встроены в HOME-меню; DeskNX откроет инструкцию и (в host-режиме) предложит вернуться в системный лаунчер.",
+                           "Standard Switch system settings (Wi-Fi, DNS, date, updates). On retail Switch they are built into the HOME menu; DeskNX opens a guide and, in HOME-menu mode, offers to return to the system launcher.")});
         rows.push_back({SettingRow::Action, tr("Обновление системы Switch", "Switch system update"),
                         host ? tr("Через лаунчер", "Via launcher") : tr("Открыть", "Open"), true,
                         tr("Системное обновление прошивки Switch (System Update внутри системных настроек).",
@@ -1729,6 +1734,8 @@ void App::activateSetting() {
             openDiagnostics();
         } else if (row == 17) {
             requestResetAllSettings();
+        } else if (row == 18) {
+            openNetworkHelp();
         }
     } else if (settingsSection_ == 5) {
         activateSwitchFunction(row);
@@ -1749,19 +1756,107 @@ void App::activateSetting() {
     }
 }
 
-void App::requestStockAccessViaLauncher() {
+void App::requestStockAccessViaLauncher(Overlay returnTo) {
     ConfirmState cs;
-    cs.title = tr("Открыть системные функции Switch?", "Open Switch system functions?");
-    cs.message = tr("На retail Switch системные настройки и обновление встроены в системное HOME-меню, которое сейчас заменяет DeskNX. DeskNX отключит автозапуск HOME-меню, при наличии восстановит прежнюю замену и перезагрузит консоль в системный лаунчер — откройте там «Настройки» или «Обновление системы».",
-                    "On retail Switch, System Settings and System Update are built into the stock HOME menu that DeskNX currently replaces. DeskNX will disable HOME-menu autostart, restore any previous override and reboot into the system launcher — open Settings or System Update there.");
+    cs.title = tr("Открыть системные настройки Switch?", "Open Switch system settings?");
+    cs.message = tr("DeskNX отключит автозапуск HOME-меню, восстановит прежнюю замену (если была) и перезагрузит консоль в системный лаунчер. Там откройте «Системные настройки» → «Интернет» для настройки Wi-Fi и DNS. Файлы DeskNX останутся на SD; вернуть HOME-меню можно из NRO DeskNX, удерживая R при запуске игры.",
+                    "DeskNX will disable HOME-menu autostart, restore any previous override and reboot into the system launcher. There open System Settings → Internet to configure Wi-Fi and DNS. DeskNX files stay on the SD card; reinstall the HOME menu from the DeskNX NRO by holding R while starting a game.");
     cs.confirmLabel = tr("Отключить и перезагрузить", "Disable & reboot");
     cs.cancelLabel = tr("Отмена", "Cancel");
     cs.action = ConfirmAction::ReturnToSystemLauncher;
     cs.destructive = true;
     cs.showCancel = true;
     cs.focus = 1;
-    cs.returnTo = Overlay::None;
+    cs.returnTo = returnTo;
     openConfirm(cs);
+}
+
+std::string App::dnsStatusText() const {
+    if (!sysInfo_.dns.known) {
+        if (sysInfo_.netKnown && !sysInfo_.netConnected)
+            return tr("Нет активного подключения — DNS не прочитан", "No active connection — DNS not read");
+        return tr("DNS: Недоступно", "DNS: Unavailable");
+    }
+    std::string s;
+    if (!sysInfo_.dns.profileName.empty())
+        s += sanitizeUtf8(sysInfo_.dns.profileName, 40, true);
+    else if (sysInfo_.netType == 2)
+        s += "Ethernet";
+    else if (sysInfo_.netType == 1)
+        s += "Wi-Fi";
+    if (!sysInfo_.ip.empty()) {
+        if (!s.empty()) s += " · ";
+        s += sanitizeUtf8(sysInfo_.ip, 24, true);
+    }
+    if (!s.empty()) s += " · ";
+    if (sysInfo_.dns.automatic) {
+        s += tr("DNS автоматически", "DNS automatic");
+        if (!sysInfo_.dns.primary.empty()) {
+            s += " (" + sysInfo_.dns.primary;
+            if (!sysInfo_.dns.secondary.empty()) s += ", " + sysInfo_.dns.secondary;
+            s += ")";
+        }
+    } else {
+        s += tr("DNS вручную: ", "DNS manual: ");
+        s += sysInfo_.dns.primary.empty() ? std::string("--") : sysInfo_.dns.primary;
+        if (!sysInfo_.dns.secondary.empty()) s += ", " + sysInfo_.dns.secondary;
+    }
+    return s;
+}
+
+void App::openNetworkHelp() {
+    refreshSystem(true);
+    overlay_ = Overlay::NetHelp;
+    netHelpFocus_ = 0; // Close is focused by default; Return to stock is opt-in
+    focusArea_ = FocusArea::Content;
+    focusAnim_ = 1.0f;
+    focusAnimActive_ = false;
+    dirty_ = true;
+    LOG_INFO("app: network help opened host=%d dns_known=%d", platform_.isHomeMenuHost() ? 1 : 0,
+             sysInfo_.dns.known ? 1 : 0);
+}
+
+void App::activateNetworkHelpAction(int index) {
+    if (platform_.isHomeMenuHost() && index == 1) {
+        requestStockAccessViaLauncher(Overlay::NetHelp);
+        return;
+    }
+    overlay_ = Overlay::None;
+    dirty_ = true;
+}
+
+void App::navigateNetworkHelp(uint32_t p) {
+    if (p & (Btn::Back | Btn::Context)) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        return;
+    }
+    const bool canReturn = platform_.isHomeMenuHost();
+    if (canReturn) {
+        int dx = (p & Btn::Right ? 1 : 0) - (p & Btn::Left ? 1 : 0);
+        const int dy = (p & Btn::Down ? 1 : 0) - (p & Btn::Up ? 1 : 0);
+        if (dx) {
+            netHelpFocus_ = ((netHelpFocus_ + dx) % 2 + 2) % 2;
+            bumpFocus();
+            dirty_ = true;
+            return;
+        }
+        if (dy) {
+            netHelpFocus_ = dy > 0 ? 1 : 0;
+            bumpFocus();
+            dirty_ = true;
+            return;
+        }
+        if (p & Btn::Confirm) {
+            activateNetworkHelpAction(netHelpFocus_);
+            return;
+        }
+        return;
+    }
+    if (p & Btn::Confirm) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+    }
 }
 
 void App::handleStockResult(StockAppletResult res, const char *failRu, const char *failEn) {
@@ -1785,13 +1880,11 @@ void App::handleStockResult(StockAppletResult res, const char *failRu, const cha
 }
 
 void App::openSwitchSystemSettings() {
-    if (platform_.isHomeMenuHost()) {
-        requestStockAccessViaLauncher();
-        return;
-    }
-    const StockAppletResult res = platform_.openSystemSettings();
-    LOG_INFO("app: openSystemSettings result=%d", static_cast<int>(res));
-    handleStockResult(res, "Не удалось открыть системные настройки Switch", "Could not open Switch system settings");
+    // On retail Switch 1 System Settings (Internet/DNS/Wi-Fi) are part of the
+    // stock qlaunch; SAMS 0x0b only reaches System Update and DeskNX as the
+    // HOME menu cannot open Internet Settings directly. Show the honest guide
+    // with read-only current DNS and (in host mode) a return-to-stock button.
+    openNetworkHelp();
 }
 
 void App::openSwitchSystemUpdate() {

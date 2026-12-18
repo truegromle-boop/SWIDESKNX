@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 
@@ -47,6 +48,9 @@ bool App::lockPasswordSet() const {
 
 void App::lockNow(const char *reason) {
     locked_ = true;
+    lockExitActive_ = false;
+    lockExitBaseValid_ = false;
+    transActive_ = false;
     lockSetup_ = false;
     lockMode_ = LockEntryMode::Unlock;
     lockPresses_.clear();
@@ -79,6 +83,9 @@ void App::lockNow(const char *reason) {
 
 void App::startLockPasswordSetup() {
     locked_ = true;
+    lockExitActive_ = false;
+    lockExitBaseValid_ = false;
+    transActive_ = false;
     lockSetup_ = true;
     lockMode_ = LockEntryMode::Make;
     lockPresses_.clear();
@@ -320,12 +327,14 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
             if (!platform_.requestSleep()) LOG_INFO("app: sleep request not supported here");
         }
     }
-    if (swallowInput) return;
-
-    // Edge-only input: holding a D-pad direction must insert exactly one
-    // password press (addNav would repeat after 0.38 s).
-    const uint32_t pressed = input.held & ~prevHeld_;
+    // Edge-only button input: holding a D-pad direction must insert exactly one
+    // password press (addNav would repeat after 0.38 s). On a lifecycle swallow
+    // frame (e.g. the wake frame that re-locks) stale held buttons are ignored,
+    // but prevHeld_ is still synchronised; touchDown is always armed below so a
+    // fresh tap that starts on the wake frame still unlocks on its touchUp.
+    const uint32_t rawPressed = input.held & ~prevHeld_;
     prevHeld_ = input.held;
+    const uint32_t pressed = swallowInput ? 0u : rawPressed;
     // Default lock screen without a password: any pressed button unlocks, in
     // addition to tapping anywhere on the screen.
     if (!lockSetup_ && !lockPasswordSet() && pressed != 0) {
@@ -352,6 +361,10 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
         activity = true;
     }
     if (input.touchDown) {
+        // A finger that is newly down on the wake frame is fresh input: arm the
+        // tap so its release next frame can unlock. A finger already resting on
+        // the screen through sleep only produces touchHeld (no touchDown) and
+        // therefore never arms an unlock.
         lockTouchArmed_ = true;
         activity = true;
     }
@@ -369,6 +382,18 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
         lockIdle_ = 0.0f;
         lockSleepTried_ = false;
     }
+}
+
+void App::drawLockBackdrop(Canvas &c, const std::string &wpId) {
+    const std::string key = wpId + "|" + config_.theme + (config_.wallpaperEffects ? "|fx" : "|plain");
+    if (!lockBgCacheValid_ || lockBgCache_.w != c.w || lockBgCache_.h != c.h || lockBgKey_ != key) {
+        lockBgCache_.resize(c.w, c.h);
+        drawWallpaper(lockBgCache_, wpId, 0, 0, static_cast<float>(c.w), static_cast<float>(c.h), 1.0f);
+        lockBgKey_ = key;
+        lockBgCacheValid_ = true;
+    }
+    if (lockBgCache_.px.size() == c.px.size())
+        std::memcpy(c.px.data(), lockBgCache_.px.data(), c.px.size() * sizeof(RGBA));
 }
 
 void App::drawLockAvatar(Canvas &c, float cx, float cy, float r, RGBA fallbackA, RGBA fallbackB, bool ring,
@@ -567,7 +592,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ Glass
     if (chrome == ThemeChrome::Glass) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(5, 8, 22, 135), rgba255(5, 8, 22, 205));
         c.fillCircle(140, 120, 330, rgba255(79, 227, 193, 16));
         // Left: clock, date, battery, brand.
@@ -625,7 +650,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ macOS
     if (chrome == ThemeChrome::MacOS) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(10, 14, 30, 118), rgba255(4, 6, 14, 178));
         // Menu bar.
         c.fillRect(0, 0, kW, 36.0f, rgba255(255, 255, 255, 28));
@@ -670,7 +695,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ SOCOMA
     if (chrome == ThemeChrome::Socoma) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(0, 0, 0, 165), rgba255(0, 0, 0, 215));
         TextStyle dts{FontWeight::Medium, 19.0f, rgba255(255, 255, 255, 175)};
         textVC(c, kW * 0.5f, 66.0f + rise, 28.0f, dts, dateStr);
@@ -716,7 +741,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ Win98
     if (chrome == ThemeChrome::Win98) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillRect(0, 0, kW, kH, rgba255(0, 0, 0, 70));
         // Taskbar.
         c.fillRect(0, 686.0f, kW, 34.0f, rgb(192, 192, 192));
@@ -796,7 +821,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ PSP
     if (chrome == ThemeChrome::PSP) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(2, 10, 38, 150), rgba255(1, 4, 18, 205));
         for (int w = 0; w < 3; ++w) {
             const float baseY = 420.0f + static_cast<float>(w) * 42.0f;
@@ -857,7 +882,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ SwitchHome
     if (chrome == ThemeChrome::SwitchHome) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(0, 0, 0, 118), rgba255(0, 0, 0, 168));
         c.fillRoundRect(40.0f, 32.0f, 128.0f, 38.0f, 8.0f, rgba255(255, 255, 255, 22));
         c.strokeRoundRect(40.5f, 32.5f, 127.0f, 37.0f, 7.5f, 1.0f, rgba255(255, 255, 255, 62));
@@ -907,7 +932,7 @@ void App::drawLockScreen(Canvas &c) {
 
     // ------------------------------------------------------------------ PS Vita
     if (chrome == ThemeChrome::Vita) {
-        drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+        drawLockBackdrop(c, wpId);
         c.fillVGradient(0, 0, kW, kH, rgba255(8, 40, 112, 70), rgba255(4, 18, 64, 120));
         TextStyle cts{FontWeight::Bold, 86.0f, rgb(255, 255, 255)};
         textVL(c, 74.0f, 48.0f + rise, 104.0f, cts, timeStr);
@@ -954,7 +979,7 @@ void App::drawLockScreen(Canvas &c) {
     }
 
     // Fallback: Glass layout for any future chrome.
-    drawWallpaper(c, wpId, 0, 0, kW, kH, 1.0f);
+    drawLockBackdrop(c, wpId);
     c.fillVGradient(0, 0, kW, kH, rgba255(5, 8, 22, 135), rgba255(5, 8, 22, 205));
     const float cw = 560.0f, ch = 420.0f;
     const float cx = (kW - cw) * 0.5f + shake, cy = 150.0f + rise;

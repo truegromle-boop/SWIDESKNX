@@ -154,11 +154,17 @@ public:
     int openMiiCalls = 0;
     int openUserProfileCalls = 0;
     std::string lastUserProfileUid;
+    // Simulated read-only DNS profile (nifm:u) for the network/DNS help overlay.
+    bool dnsKnown = true;
+    bool dnsAutomatic = true;
+    std::string dnsPrimary = "192.168.1.1";
+    std::string dnsSecondary;
+    std::string dnsProfileName = "Home Wi-Fi";
     // Simulated console serial (PRODINFO blanking check).
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.8";
+    std::string updateLatestVersion = "1.8.9";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
     bool updateAutoComplete = true; // false: updateCheck leaves a busy Checking phase

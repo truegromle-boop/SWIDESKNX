@@ -115,6 +115,24 @@ static std::string makeLockCfg(const std::string &theme, const std::string &wall
     return cfg;
 }
 
+static std::string withMotionFlags(std::string cfg, bool reduceMotion, bool animations) {
+    const std::string flags = std::string("\"animations\": ") + (animations ? "true" : "false") +
+                              ",\"reduceMotion\": " + (reduceMotion ? "true" : "false") + ",";
+    // kRichRu already contains "animations": true; replace it instead of adding
+    // a duplicate JSON key, then insert reduceMotion next to it.
+    const std::string orig = "\"animations\": true,";
+    if (cfg.find(orig) != std::string::npos) return replaceOnce(cfg, orig, flags);
+    return replaceOnce(cfg, "\"firstRun\": false,", flags + "\"firstRun\": false,");
+}
+
+static std::string makeMotionCfg(bool reduceMotion, bool animations) {
+    return withMotionFlags(makeCfg("aurora", "auto", "ru", 0), reduceMotion, animations);
+}
+
+static std::string makeMotionLockCfg(bool reduceMotion, bool animations) {
+    return withMotionFlags(makeLockCfg("aurora", "aurora", false), reduceMotion, animations);
+}
+
 // ---------------------------------------------------------------------------
 // Session wrapper
 // ---------------------------------------------------------------------------
@@ -235,6 +253,72 @@ static int gFailures = 0;
 static void check(bool ok, const std::string &name) {
     std::printf("[check] %s: %s\n", name.c_str(), ok ? "ok" : "FAIL");
     if (!ok) ++gFailures;
+}
+
+static int pxDiffSum(RGBA a, RGBA b) {
+    return std::abs(int(a.r) - int(b.r)) + std::abs(int(a.g) - int(b.g)) + std::abs(int(a.b) - int(b.b));
+}
+
+static long long diffPixelCount(const Canvas &a, const Canvas &b, int threshold) {
+    if (a.w != b.w || a.h != b.h || a.px.size() != b.px.size()) return -1;
+    long long n = 0;
+    for (size_t i = 0; i < a.px.size(); ++i)
+        if (pxDiffSum(a.px[i], b.px[i]) >= threshold) ++n;
+    return n;
+}
+
+// Average per-channel error of mid row [x0,x1) against ref row shifted by
+// `shift` (mid[x] ~= ref[x + shift]). Used to prove the incoming/outgoing
+// desktop actually slides instead of crossfading.
+static int rowShiftError(const Canvas &mid, const Canvas &ref, int y, int x0, int x1, int shift) {
+    if (y < 0 || y >= mid.h || y >= ref.h || x0 < 0 || x1 > mid.w || x1 > ref.w) return 999;
+    long long sum = 0;
+    int count = 0;
+    const RGBA *mRow = mid.px.data() + static_cast<size_t>(y) * static_cast<size_t>(mid.w);
+    const RGBA *rRow = ref.px.data() + static_cast<size_t>(y) * static_cast<size_t>(ref.w);
+    for (int x = x0; x < x1; ++x) {
+        const int sx = x + shift;
+        if (sx < 0 || sx >= ref.w) continue;
+        sum += pxDiffSum(mRow[x], rRow[sx]);
+        ++count;
+    }
+    if (count < (x1 - x0) / 2) return 999;
+    return static_cast<int>(sum / (static_cast<long long>(count) * 3));
+}
+
+static int bestRowShift(const Canvas &mid, const Canvas &ref, int y, int x0, int x1, int sMin, int sMax,
+                        int &bestShift) {
+    int best = 999;
+    bestShift = 0;
+    for (int s = sMin; s <= sMax; ++s) {
+        const int e = rowShiftError(mid, ref, y, x0, x1, s);
+        if (e < best) {
+            best = e;
+            bestShift = s;
+        }
+    }
+    return best;
+}
+
+static RGBA expectedBlend(RGBA oldPx, RGBA newPx, int keep256) {
+    const int tiNew = 256 - keep256;
+    return RGBA{
+        static_cast<uint8_t>((static_cast<int>(oldPx.r) * keep256 + static_cast<int>(newPx.r) * tiNew) >> 8),
+        static_cast<uint8_t>((static_cast<int>(oldPx.g) * keep256 + static_cast<int>(newPx.g) * tiNew) >> 8),
+        static_cast<uint8_t>((static_cast<int>(oldPx.b) * keep256 + static_cast<int>(newPx.b) * tiNew) >> 8),
+        static_cast<uint8_t>((static_cast<int>(oldPx.a) * keep256 + static_cast<int>(newPx.a) * tiNew) >> 8),
+    };
+}
+
+static float testSmooth01(float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    return v * v * (3.0f - 2.0f * v);
+}
+
+static float testEaseOutCubic(float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    const float u = 1.0f - v;
+    return 1.0f - u * u * u;
 }
 
 static float testChannel(uint8_t c) {
@@ -2372,6 +2456,235 @@ static void scnCorruptConfig() {
     }
 }
 
+static void scnMotionSpec() {
+    // Desktop paging: normal = full slide with 35% outgoing parallax and
+    // easeOutCubic (0.24 s); Reduced Motion = short slide+dissolve (SlideFade,
+    // 0.204 s) where tiles still move; Animations off = instant.
+    {
+        struct PageCase {
+            const char *name;
+            bool reduce;
+            bool animations;
+            int minFrames;
+            int maxFrames;
+        };
+        const PageCase cases[] = {
+            {"normal", false, true, 13, 17},
+            {"reduced", true, true, 11, 14},
+            {"off", false, false, 1, 1},
+        };
+        for (const PageCase &pc : cases) {
+            Session s(std::string("motion_page_") + pc.name, makeMotionCfg(pc.reduce, pc.animations));
+            s.boot();
+            Canvas before = s.canvas;
+            RawInput r;
+            r.held = Btn::Next;
+            s.frame(r, 1.0f / 60.0f);
+            const bool activeAfterPress = s.app.isTransitionActive();
+            int frames = 1;
+            Canvas mid;
+            Canvas late;
+            while (s.app.isTransitionActive() && frames < 120) {
+                s.frame({}, 1.0f / 60.0f);
+                ++frames;
+                if (frames == 3) {
+                    mid = s.canvas;
+                    s.shot(std::string("motion_") + pc.name + "_mid");
+                }
+                if (pc.reduce && frames == 9) {
+                    late = s.canvas;
+                    s.shot("motion_reduced_late");
+                }
+            }
+            if (mid.px.empty()) mid = s.canvas;
+            Canvas done = s.canvas;
+            const long long oldNewDiff = diffPixelCount(before, done, 24);
+            int shift = 0;
+            int shiftErr = 0;
+            int topErr = 0;
+            if (pc.animations) {
+                shiftErr = bestRowShift(mid, before, 300, 50, 350, 0, 500, shift);
+                topErr = rowShiftError(mid, done, 16, 50, 500, 0);
+            }
+            // Reduced Motion late frame: verify the dissolve actually happens
+            // (old layer weight keep < 1), the blended interior matches the
+            // expected keep/new mix, and the 48 px soft edge fades to the new
+            // frame at the trailing edge.
+            bool dissolveOk = true;
+            int lateErr = -1;
+            int keep256 = 256;
+            long long lateOldDiff = 0;
+            long long lateNewDiff = 0;
+            if (pc.reduce) {
+                const float t = 9.0f / 60.0f / 0.204f;
+                const float pcv = testSmooth01(t);
+                const int sPred = static_cast<int>(std::lround(pcv * 0.25f * 1280.0f));
+                const float dis = testSmooth01(std::clamp((pcv - 0.15f) / 0.85f, 0.0f, 1.0f));
+                keep256 = std::clamp(static_cast<int>(std::lround((1.0f - dis) * 256.0f)), 0, 256);
+                const int sx = std::clamp(200 + sPred, 0, 1279);
+                const RGBA oldPx = before.px[static_cast<size_t>(300) * 1280 + static_cast<size_t>(sx)];
+                const RGBA newPx = done.px[static_cast<size_t>(300) * 1280 + 200];
+                const RGBA expect = expectedBlend(oldPx, newPx, keep256);
+                const RGBA got = late.px[static_cast<size_t>(300) * 1280 + 200];
+                lateErr = std::max({std::abs(int(got.r) - int(expect.r)), std::abs(int(got.g) - int(expect.g)),
+                                    std::abs(int(got.b) - int(expect.b))});
+                lateOldDiff = diffPixelCount(late, before, 24);
+                lateNewDiff = diffPixelCount(late, done, 24);
+                const int cover = 1280 - sPred;
+                const RGBA edgeGot = late.px[static_cast<size_t>(300) * 1280 + static_cast<size_t>(cover - 1)];
+                const RGBA edgeNew = done.px[static_cast<size_t>(300) * 1280 + static_cast<size_t>(cover - 1)];
+                const bool edgeFaded = pxDiffSum(edgeGot, edgeNew) <= 6;
+                dissolveOk = keep256 > 0 && keep256 < 220 && lateErr <= 14 && lateOldDiff > 20000 &&
+                             lateNewDiff > 20000 && edgeFaded;
+            }
+            const bool timingOk = frames >= pc.minFrames && frames <= pc.maxFrames;
+            const bool activeOk = activeAfterPress == pc.animations;
+            bool ok = activeOk && oldNewDiff > 50000 && timingOk;
+            if (pc.animations) {
+                ok = ok && shift >= 20 && shiftErr <= (pc.reduce ? 8 : 3) && topErr <= 4 && dissolveOk;
+            } else {
+                ok = ok && !activeAfterPress;
+            }
+            std::printf("[motionspec] page=%s frames=%d active=%d old_new_diff=%lld shift=%d shift_err=%d top_err=%d "
+                        "keep256=%d late_err=%d late_old=%lld late_new=%lld dissolve=%d\n",
+                        pc.name, frames, activeAfterPress ? 1 : 0, oldNewDiff, shift, shiftErr, topErr, keep256,
+                        lateErr, lateOldDiff, lateNewDiff, dissolveOk ? 1 : 0);
+            check(ok, std::string("motionspec.page_") + pc.name);
+        }
+    }
+    // Backward desktop paging: outgoing content slides right (negative source shift).
+    {
+        Session s("motion_page_back", makeMotionCfg(false, true));
+        s.boot();
+        RawInput r;
+        r.held = Btn::Next;
+        s.frame(r, 1.0f / 60.0f);
+        int warm = 1;
+        while (s.app.isTransitionActive() && warm < 120) {
+            s.frame({}, 1.0f / 60.0f);
+            ++warm;
+        }
+        Canvas before = s.canvas;
+        RawInput l;
+        l.held = Btn::Prev;
+        s.frame(l, 1.0f / 60.0f);
+        int frames = 1;
+        Canvas mid;
+        while (s.app.isTransitionActive() && frames < 120) {
+            s.frame({}, 1.0f / 60.0f);
+            ++frames;
+            if (frames == 3) {
+                mid = s.canvas;
+                s.shot("motion_backward_mid");
+            }
+        }
+        int shift = 0;
+        const int shiftErr = mid.px.empty() ? 999 : bestRowShift(mid, before, 300, 800, 1150, -500, 0, shift);
+        // Backward seam shadow: boundary at x = aIn; old layer on the right
+        // (source x - aOut) is darkened next to the boundary and unchanged
+        // farther right.
+        long long seamDarkSum = 0;
+        int seamSamples = 0;
+        int cleanErr = 999;
+        {
+            const float t = 3.0f / 60.0f / 0.24f;
+            const float p = testEaseOutCubic(t);
+            const int aIn = std::clamp(static_cast<int>(std::lround(p * 1280.0f)), 0, 1280);
+            const int aOut = std::clamp(static_cast<int>(std::lround(p * 1280.0f * 0.35f)), 0, aIn);
+            const int boundary = aIn;
+            for (int x = boundary; x < std::min(1280, boundary + 18); ++x) {
+                const int sx = x - aOut;
+                if (sx < 0 || sx >= 1280) continue;
+                const RGBA src = before.px[static_cast<size_t>(300) * 1280 + static_cast<size_t>(sx)];
+                const RGBA got = mid.px[static_cast<size_t>(300) * 1280 + static_cast<size_t>(x)];
+                seamDarkSum += (int(src.r) - int(got.r)) + (int(src.g) - int(got.g)) + (int(src.b) - int(got.b));
+                ++seamSamples;
+            }
+            cleanErr = rowShiftError(mid, before, 300, std::min(1250, boundary + 40), std::min(1275, boundary + 80),
+                                     -aOut);
+        }
+        const bool seamOk = seamSamples >= 10 && seamDarkSum > 50 && cleanErr <= 1;
+        const bool ok = frames >= 13 && frames <= 17 && shift <= -20 && shiftErr <= 3 && seamOk;
+        std::printf("[motionspec] page=backward frames=%d shift=%d shift_err=%d seam_dark=%lld clean_err=%d\n", frames,
+                    shift, shiftErr, seamDarkSum, cleanErr);
+        check(ok, "motionspec.page_backward_slides_right");
+    }
+    // Lock-screen exit: normal lift+fade 0.32 s, Reduced Motion gentle fade
+    // 0.18 s, Animations off instant. The mid frame must differ from both the
+    // old lock frame and the final desktop.
+    {
+        struct LockCase {
+            const char *name;
+            bool reduce;
+            bool animations;
+            int minFrames;
+            int maxFrames;
+        };
+        const LockCase cases[] = {
+            {"normal", false, true, 18, 22},
+            {"reduced", true, true, 9, 13},
+            {"off", false, false, 1, 1},
+        };
+        for (const LockCase &lc : cases) {
+            Session s(std::string("motion_lock_") + lc.name, makeMotionLockCfg(lc.reduce, lc.animations));
+            s.boot();
+            const bool lockedAtBoot = s.app.isLocked();
+            Canvas lockFrame = s.canvas;
+            RawInput a;
+            a.held = Btn::Confirm;
+            s.frame(a, 1.0f / 60.0f);
+            const bool unlocked = !s.app.isLocked();
+            const bool exitAfterPress = s.app.isLockExitActive();
+            int frames = 1;
+            Canvas mid;
+            while (s.app.isLockExitActive() && frames < 120) {
+                s.frame({}, 1.0f / 60.0f);
+                ++frames;
+                if (frames == 5) {
+                    mid = s.canvas;
+                    s.shot(std::string("motion_lock_") + lc.name + "_mid");
+                }
+            }
+            if (mid.px.empty()) mid = s.canvas;
+            Canvas finalFrame = s.canvas;
+            const long long midLockDiff = diffPixelCount(mid, lockFrame, 24);
+            const long long midFinalDiff = diffPixelCount(mid, finalFrame, 24);
+            bool ok = lockedAtBoot && unlocked && frames >= lc.minFrames && frames <= lc.maxFrames;
+            if (lc.animations) {
+                ok = ok && exitAfterPress && midLockDiff > 50000 && midFinalDiff > 50000;
+            } else {
+                ok = ok && !exitAfterPress && frames == 1 && midLockDiff > 50000;
+            }
+            std::printf("[motionspec] lock_exit=%s frames=%d exit=%d unlocked=%d mid_lock=%lld mid_final=%lld\n",
+                        lc.name, frames, exitAfterPress ? 1 : 0, unlocked ? 1 : 0, midLockDiff, midFinalDiff);
+            check(ok, std::string("motionspec.lock_exit_") + lc.name);
+        }
+    }
+    // Input during the lock exit is ignored and a held unlock button never
+    // turns into a fresh press after the animation; after the exit input works.
+    {
+        Session s("motion_lock_input", makeMotionLockCfg(false, true));
+        s.boot();
+        RawInput a;
+        a.held = Btn::Confirm;
+        s.frame(a, 1.0f / 60.0f);
+        const bool started = s.app.isLockExitActive() && !s.app.isLocked();
+        for (int i = 0; i < 25; ++i) {
+            RawInput held;
+            held.held = Btn::Confirm;
+            s.frame(held, 1.0f / 60.0f);
+        }
+        const bool noAccidentalLaunch = s.plat.launchLog.empty();
+        s.frame({}, 1.0f / 60.0f);
+        s.press(Btn::Confirm);
+        s.settle(18, 0.02f);
+        const bool launchedAfter = !s.plat.launchLog.empty();
+        std::printf("[motionspec] lock_input started=%d no_launch=%d launched_after=%d\n", started ? 1 : 0,
+                    noAccidentalLaunch ? 1 : 0, launchedAfter ? 1 : 0);
+        check(started && noAccidentalLaunch && launchedAfter, "motionspec.lock_exit_blocks_input_and_held_a");
+    }
+}
+
 static void scnDeleteSpec() {
     {
         Session s("delete_game", kRichRu);
@@ -2806,24 +3119,34 @@ static void scnSerialSpec() {
     }
 }
 
+static bool containsText(const std::string &haystack, const std::string &needle) {
+    return needle.empty() || haystack.find(needle) != std::string::npos;
+}
+
 static void scnSystemSpec() {
     {
         Session s("systemspec", kRichRu);
         s.boot();
+        const std::string bootDns = s.app.dnsStatusText();
+        const bool dnsBootKnown = containsText(bootDns, "Home Wi-Fi") && containsText(bootDns, "автоматически");
         s.tap(926.0f, 38.0f); // top-bar settings gear
         s.settle(12, 0.02f);
         s.tap(164.0f, 491.0f); // sidebar item 5: Switch functions
         s.settle(12, 0.02f);
         s.shot("sys_01_switch_functions");
-        // Row 0: system settings; row 1: system update; row 2: stock HOME menu.
+        // Row 0 opens the read-only network/DNS guide (not a fake system settings screen).
         s.press(Btn::Confirm);
         s.settle(5, 0.02f);
+        const bool row0Guide = s.app.isNetHelpOpen();
+        s.press(Btn::Back);
+        s.settle(3, 0.02f);
+        const bool row0Closed = !s.app.isNetHelpOpen();
+        // Row 1: system update; row 2: stock HOME menu; rows 3..6: system applets.
         s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.settle(4, 0.02f);
-        // Row 3: Album, row 4: Controllers, row 5: Mii editor, row 6: User profile.
         s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.press(Btn::Down);
@@ -2838,12 +3161,27 @@ static void scnSystemSpec() {
             if (e == "openGallery") gallery = true;
             if (e == "openControllersMenu") pads = true;
         }
-        const bool functionsOk = s.plat.openSystemSettingsCalls == 1 && s.plat.openSystemUpdateCalls == 1 &&
+        const bool functionsOk = s.plat.openSystemSettingsCalls == 0 && s.plat.openSystemUpdateCalls == 1 &&
                                  s.plat.openStockHomeMenuCalls == 1 && s.plat.openMiiCalls == 1 &&
                                  s.plat.openUserProfileCalls == 1 && gallery && pads &&
-                                 s.plat.lastUserProfileUid == "00000000000000010000000000000001";
+                                 s.plat.lastUserProfileUid == "00000000000000010000000000000001" && row0Guide && row0Closed;
 
-        // Settings -> System row 3 also opens the stock system settings path.
+        // Title-override (Application) mode cannot push SAMS requests: the
+        // System Update row still shows the honest error dialog.
+        for (int i = 0; i < 5; ++i) s.press(Btn::Up); // row 6 -> row 1
+        s.plat.stockUpdateResult = StockAppletResult::RequiresAppletMode;
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("sys_03_applet_mode_required");
+        const bool overrideHandled = s.plat.openSystemUpdateCalls == 2;
+        s.press(Btn::Confirm); // close Error overlay
+        s.settle(4, 0.02f);
+
+        // Settings -> System row 3: guide with read-only manual DNS; row 18:
+        // guide with honest Unavailable DNS status when no profile is known.
+        s.plat.dnsAutomatic = false;
+        s.plat.dnsPrimary = "1.1.1.1";
+        s.plat.dnsSecondary = "1.0.0.1";
         s.tap(164.0f, 293.0f); // System section
         s.settle(10, 0.02f);
         for (int i = 0; i < 3; ++i) s.press(Btn::Down);
@@ -2851,19 +3189,27 @@ static void scnSystemSpec() {
         s.shot("sys_02_system_settings_row");
         s.press(Btn::Confirm);
         s.settle(5, 0.02f);
-        const bool systemRow = s.plat.openSystemSettingsCalls == 2;
-
-        // Title-override (Application) mode cannot push SAMS requests: honest error dialog.
-        s.plat.stockSettingsResult = StockAppletResult::RequiresAppletMode;
+        const bool row3Guide = s.app.isNetHelpOpen();
+        const std::string manualDns = s.app.dnsStatusText();
+        const bool manualOk = containsText(manualDns, "вручную") && containsText(manualDns, "1.1.1.1") &&
+                              containsText(manualDns, "1.0.0.1");
+        s.press(Btn::Back);
+        s.settle(3, 0.02f);
+        for (int i = 0; i < 15; ++i) s.press(Btn::Down); // row 3 -> row 18
+        s.settle(3, 0.02f);
+        s.plat.dnsKnown = false;
         s.press(Btn::Confirm);
-        s.settle(8, 0.02f);
-        s.shot("sys_03_applet_mode_required");
-        const bool overrideHandled = s.plat.openSystemSettingsCalls == 3;
-        s.press(Btn::Confirm); // close Error overlay
-        s.settle(4, 0.02f);
-        std::printf("[systemspec] functions=%d system_row=%d override_error=%d log=%zu\n", functionsOk ? 1 : 0,
-                    systemRow ? 1 : 0, overrideHandled ? 1 : 0, s.plat.launchLog.size());
-        check(functionsOk && systemRow && overrideHandled, "systemspec.stock_functions_and_override_error");
+        s.settle(5, 0.02f);
+        const bool row18Guide = s.app.isNetHelpOpen();
+        const bool unknownOk = containsText(s.app.dnsStatusText(), "Недоступно");
+        s.press(Btn::Back);
+        s.settle(3, 0.02f);
+        const bool systemGuidesOk = dnsBootKnown && row3Guide && manualOk && row18Guide && unknownOk && !s.app.isNetHelpOpen();
+        std::printf("[systemspec] functions=%d override_error=%d dns_guides=%d boot_dns=%d manual_dns=%d unknown_dns=%d log=%zu\n",
+                    functionsOk ? 1 : 0, overrideHandled ? 1 : 0, systemGuidesOk ? 1 : 0, dnsBootKnown ? 1 : 0,
+                    manualOk ? 1 : 0, unknownOk ? 1 : 0, s.plat.launchLog.size());
+        check(functionsOk && overrideHandled, "systemspec.stock_functions_and_override_error");
+        check(systemGuidesOk, "systemspec.network_dns_guide_readonly_status");
     }
     {
         Session s("systemspec_host", kRichRu);
@@ -2880,13 +3226,29 @@ static void scnSystemSpec() {
         s.settle(4, 0.02f);
         s.shot("sys_04_host_settings_row");
         s.press(Btn::Confirm);
-        s.settle(8, 0.02f);
-        s.shot("sys_05_host_confirm");
-        s.press(Btn::Confirm); // Cancel is focused by default
         s.settle(6, 0.02f);
-        const bool cancelProtected = s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0;
+        const bool helpOpen = s.app.isNetHelpOpen() && s.plat.homeMenuRestoreCalls == 0 && s.plat.homeMenuInstalled;
+        s.shot("sys_05_host_help");
+        // Home/Extra bits are lock-screen-only: they must be a no-op while the
+        // guide overlay is open (the HID/qlApplet mapping itself is Switch-only).
+        s.press(Btn::Home);
+        s.press(Btn::Extra);
+        s.settle(2, 0.02f);
+        const bool bitsNoop = s.app.isNetHelpOpen() && s.plat.homeMenuRestoreCalls == 0;
+        s.press(Btn::Confirm); // default focus: Close
+        s.settle(3, 0.02f);
+        const bool closeWorks = !s.app.isNetHelpOpen() && s.plat.homeMenuRestoreCalls == 0 && bitsNoop;
+        s.press(Btn::Confirm); // reopen guide
+        s.settle(4, 0.02f);
+        s.press(Btn::Right); // focus Return to system launcher
         s.press(Btn::Confirm);
         s.settle(6, 0.02f);
+        s.shot("sys_05_host_confirm");
+        s.press(Btn::Confirm); // Cancel is focused by default -> back to guide
+        s.settle(4, 0.02f);
+        const bool cancelProtected = s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 0 && s.app.isNetHelpOpen();
+        s.press(Btn::Confirm); // focus still on Return -> open confirm again
+        s.settle(4, 0.02f);
         s.press(Btn::Right);
         s.press(Btn::Confirm);
         s.settle(10, 0.02f);
@@ -2894,8 +3256,32 @@ static void scnSystemSpec() {
         bool rebooted = false;
         for (const auto &l : s.plat.launchLog) rebooted = rebooted || l == "requestReboot";
         const bool returned = !s.plat.homeMenuInstalled && s.plat.homeMenuRestoreCalls == 1 && rebooted;
-        std::printf("[systemspec] host_cancel=%d returned=%d\n", cancelProtected ? 1 : 0, returned ? 1 : 0);
-        check(cancelProtected && returned, "systemspec.host_settings_returns_to_system_launcher");
+        std::printf("[systemspec] host_open=%d close=%d host_cancel=%d returned=%d\n", helpOpen ? 1 : 0,
+                    closeWorks ? 1 : 0, cancelProtected ? 1 : 0, returned ? 1 : 0);
+        check(helpOpen && closeWorks && cancelProtected && returned,
+              "systemspec.host_settings_returns_to_system_launcher");
+    }
+    // Win98 host guide with focus on Return: visual check of the danger button
+    // contrast (white ink on classic red) and light/dark palette handling.
+    {
+        Session s("systemspec_win98_help", makeCfg("win98", "auto", "ru", 0));
+        s.plat.homeMenuHostMode = true;
+        s.plat.homeMenuInstalled = true;
+        s.plat.homeMenuUpToDate = true;
+        s.plat.homeMenuTargetPresent = true;
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(8, 0.02f);
+        s.tap(164.0f, 293.0f);
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(5, 0.02f);
+        s.press(Btn::Right);
+        s.settle(3, 0.02f);
+        s.shot("sys_07_win98_help_focus_return");
+        const bool ok = s.app.isNetHelpOpen();
+        check(ok, "systemspec.win98_nethelp_renders_focus_return");
     }
 }
 
@@ -2907,7 +3293,7 @@ static void scnLockSpec() {
         const bool lockedAtBoot = s.app.isLocked();
         s.shot("lock_01_aurora_no_password");
         s.press(Btn::Confirm);
-        s.settle(4, 0.02f);
+        s.settle(22, 0.02f); // finish the exit animation before the desktop screenshot
         const bool unlockedByA = !s.app.isLocked();
         s.shot("lock_02_unlocked_desktop");
         s.plat.lifecycleQueue = LifecycleWake; // wake-only event (NRO tick-gap shape)
@@ -2951,7 +3337,7 @@ static void scnLockSpec() {
         const bool lockedNow = s.app.isLocked();
         s.shot("lock_12_locked_no_password");
         s.press(Btn::Up); // any button unlocks when no password is set
-        s.settle(3, 0.02f);
+        s.settle(22, 0.02f);
         const bool unlockedAnyButton = !s.app.isLocked();
         s.shot("lock_13_unlocked_any_button");
         std::printf("[lockspec] settings_enable=%d locked=%d any_button_unlock=%d\n", cfgEnabled ? 1 : 0,
@@ -2988,7 +3374,7 @@ static void scnLockSpec() {
         s.press(Btn::Up);
         s.press(Btn::Down);
         s.press(Btn::Right); // matches UUDR -> save + return to Settings
-        s.settle(8, 0.02f);
+        s.settle(26, 0.02f); // let the smooth lock-screen exit finish before next input
         const bool savedAndUnlocked = !s.app.isLocked();
         std::string cfg;
         {
@@ -3020,7 +3406,7 @@ static void scnLockSpec() {
         s.press(Btn::Up);
         s.press(Btn::Down);
         s.press(Btn::Right);
-        s.settle(5, 0.02f);
+        s.settle(22, 0.02f); // finish the unlock exit animation
         const bool unlockedCorrect = !s.app.isLocked();
 
         // Wake with password locks again; the same gesture unlocks.
@@ -3031,7 +3417,7 @@ static void scnLockSpec() {
         s.press(Btn::Up);
         s.press(Btn::Down);
         s.press(Btn::Right);
-        s.settle(4, 0.02f);
+        s.settle(22, 0.02f); // finish the unlock exit animation
         const bool wakeUnlocked = !s.app.isLocked();
 
         // Password toggle Off (row 9): removes the password, lock screen stays on.
@@ -3062,7 +3448,7 @@ static void scnLockSpec() {
         s.settle(4, 0.02f);
         const bool mismatchStaysLocked = s.app.isLocked();
         s.press(Btn::Back); // empty presses -> cancel setup, back to Settings
-        s.settle(4, 0.02f);
+        s.settle(22, 0.02f); // finish the exit animation
         const bool cancelReturns = !s.app.isLocked();
 
         // Lock screen remains enabled without a password: wake relocks and any
@@ -3116,14 +3502,177 @@ static void scnLockSpec() {
         for (int i = 0; i < 10; ++i) s.press(Btn::Down);
         s.settle(4, 0.02f);
         s.shot("lock_09_touch_lock_row");
-        s.tap(1144.0f, 583.0f); // action button of row 10 "Заблокировать сейчас"
+        s.tap(1144.0f, 538.0f); // action button of row 10 "Заблокировать сейчас" (9 visible rows)
         s.settle(3, 0.02f);
         const bool lockedByTouch = s.app.isLocked();
         s.shot("lock_10_touch_locked");
         s.press(Btn::Confirm);
-        s.settle(3, 0.02f);
+        s.settle(22, 0.02f);
         const bool unlockedByA = !s.app.isLocked();
         check(lockedByTouch && unlockedByA, "lockspec.touch_lock_now_stays_locked");
+    }
+    // Wake burst: the wake frame ignores stale held buttons, but a fresh press
+    // on the following FocusGained frame (same resume burst) must unlock at once.
+    {
+        Session s("lockspec_wake_burst", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        s.press(Btn::Confirm);
+        s.settle(24, 0.02f);
+        const bool bootUnlocked = !s.app.isLocked();
+        s.plat.lifecycleQueue = LifecycleWake;
+        s.frame({}, 0.03f);
+        const bool wakeLocks = s.app.isLocked();
+        s.plat.lifecycleQueue = LifecycleFocusGained;
+        RawInput fresh;
+        fresh.held = Btn::Confirm;
+        s.frame(fresh, 0.03f);
+        const bool freshUnlocked = !s.app.isLocked();
+        const bool exitStarted = s.app.isLockExitActive();
+        s.frame({}, 0.03f);
+        s.settle(24, 0.02f);
+        const bool noStaleLaunch = s.plat.launchLog.empty();
+        std::printf("[lockspec] wake_burst unlocked=%d relock=%d fresh=%d exit=%d no_launch=%d\n",
+                    bootUnlocked ? 1 : 0, wakeLocks ? 1 : 0, freshUnlocked ? 1 : 0, exitStarted ? 1 : 0,
+                    noStaleLaunch ? 1 : 0);
+        check(bootUnlocked && wakeLocks && freshUnlocked && exitStarted && noStaleLaunch,
+              "lockspec.wake_burst_does_not_swallow_fresh_press");
+    }
+    // Touch starting on the wake frame arms the tap and unlocks on touchUp;
+    // a finger merely resting through the wake event (touchHeld only) does not.
+    {
+        Session s("lockspec_wake_touch", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        s.press(Btn::Confirm);
+        s.settle(24, 0.02f);
+        s.plat.lifecycleQueue = LifecycleWake;
+        RawInput down;
+        down.touchDown = true;
+        down.touchHeld = true;
+        down.touchX = 640.0f;
+        down.touchY = 400.0f;
+        s.frame(down, 0.03f);
+        const bool lockedAfterDown = s.app.isLocked();
+        RawInput up;
+        up.touchUp = true;
+        up.touchX = 640.0f;
+        up.touchY = 400.0f;
+        s.frame(up, 0.03f);
+        const bool unlockedAfterUp = !s.app.isLocked();
+        std::printf("[lockspec] wake_touch locked=%d unlocked=%d\n", lockedAfterDown ? 1 : 0, unlockedAfterUp ? 1 : 0);
+        check(lockedAfterDown && unlockedAfterUp, "lockspec.wake_touch_down_arms_and_unlocks_on_up");
+    }
+    {
+        Session s("lockspec_wake_touchheld", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        s.press(Btn::Confirm);
+        s.settle(24, 0.02f);
+        s.plat.lifecycleQueue = LifecycleWake;
+        RawInput heldTouch;
+        heldTouch.touchHeld = true;
+        heldTouch.touchX = 640.0f;
+        heldTouch.touchY = 400.0f;
+        s.frame(heldTouch, 0.03f);
+        const bool lockedAfterWake = s.app.isLocked();
+        s.frame(heldTouch, 0.03f);
+        RawInput up;
+        up.touchUp = true;
+        up.touchX = 640.0f;
+        up.touchY = 400.0f;
+        s.frame(up, 0.03f);
+        const bool stillLockedAfterRelease = s.app.isLocked();
+        s.tap(640.0f, 620.0f);
+        s.frame({});
+        const bool unlockedByFreshTap = !s.app.isLocked();
+        std::printf("[lockspec] wake_touchheld relock=%d held_release=%d fresh_tap=%d\n", lockedAfterWake ? 1 : 0,
+                    stillLockedAfterRelease ? 1 : 0, unlockedByFreshTap ? 1 : 0);
+        check(lockedAfterWake && stillLockedAfterRelease && unlockedByFreshTap,
+              "lockspec.touch_held_through_wake_does_not_unlock");
+    }
+    // HOME (applet message pulse) and extra controller buttons (SL/SR etc.)
+    // count as "any button" on the passwordless lock screen.
+    {
+        Session s("lockspec_home_button", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        const bool locked = s.app.isLocked();
+        s.press(Btn::Home);
+        s.settle(3, 0.02f);
+        const bool unlocked = !s.app.isLocked();
+        std::printf("[lockspec] home_button locked=%d unlocked=%d\n", locked ? 1 : 0, unlocked ? 1 : 0);
+        check(locked && unlocked, "lockspec.home_button_unlocks");
+    }
+    {
+        Session s("lockspec_extra_button", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        const bool locked = s.app.isLocked();
+        s.press(Btn::Extra);
+        s.settle(3, 0.02f);
+        const bool unlocked = !s.app.isLocked();
+        std::printf("[lockspec] extra_button locked=%d unlocked=%d\n", locked ? 1 : 0, unlocked ? 1 : 0);
+        check(locked && unlocked, "lockspec.extra_button_unlocks");
+    }
+    // Full service poll is deferred after wake so the first frame/lock screen is
+    // not blocked; it still happens shortly afterwards.
+    {
+        Session s("lockspec_wake_refresh", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        s.press(Btn::Confirm);
+        s.settle(24, 0.02f);
+        s.frame({}, 0.02f);
+        const int callsBefore = s.plat.systemInfoCalls;
+        s.plat.lifecycleQueue = LifecycleWake;
+        s.frame({}, 0.03f);
+        const int callsWakeFrame = s.plat.systemInfoCalls;
+        s.settle(24, 0.03f);
+        const int callsAfter = s.plat.systemInfoCalls;
+        std::printf("[lockspec] wake_refresh before=%d wake_frame=%d after=%d\n", callsBefore, callsWakeFrame, callsAfter);
+        check(callsWakeFrame == callsBefore && callsAfter > callsBefore,
+              "lockspec.wake_refresh_deferred_after_first_frame");
+    }
+    // If the screen was already locked before sleep, a tap armed before sleep
+    // must not unlock on release through the wake event.
+    {
+        Session s("lockspec_wake_armed_reset", makeLockCfg("aurora", "aurora", false));
+        s.boot();
+        RawInput preDown;
+        preDown.touchDown = true;
+        preDown.touchHeld = true;
+        preDown.touchX = 640.0f;
+        preDown.touchY = 400.0f;
+        s.frame(preDown, 0.03f);
+        const bool lockedAfterDown = s.app.isLocked();
+        s.plat.lifecycleQueue = LifecycleWake;
+        RawInput heldTouch;
+        heldTouch.touchHeld = true;
+        heldTouch.touchX = 640.0f;
+        heldTouch.touchY = 400.0f;
+        s.frame(heldTouch, 0.03f);
+        const bool lockedAfterWake = s.app.isLocked();
+        RawInput up;
+        up.touchUp = true;
+        up.touchX = 640.0f;
+        up.touchY = 400.0f;
+        s.frame(up, 0.03f);
+        const bool stillLockedAfterUp = s.app.isLocked();
+        s.tap(640.0f, 620.0f);
+        s.frame({});
+        const bool freshTapUnlocks = !s.app.isLocked();
+        std::printf("[lockspec] armed_touch_reset down=%d wake=%d up=%d fresh=%d\n", lockedAfterDown ? 1 : 0,
+                    lockedAfterWake ? 1 : 0, stillLockedAfterUp ? 1 : 0, freshTapUnlocks ? 1 : 0);
+        check(lockedAfterDown && lockedAfterWake && stillLockedAfterUp && freshTapUnlocks,
+              "lockspec.armed_touch_reset_on_wake_when_already_locked");
+    }
+    // Btn::Home / Btn::Extra are lock-screen-only; on an unlocked desktop they
+    // must not launch anything, switch desktops or corrupt the config.
+    {
+        Session s("lockspec_extra_noop", kRichRu);
+        s.boot();
+        s.press(Btn::Home);
+        s.press(Btn::Extra);
+        s.settle(10, 0.02f);
+        const bool noLaunch = s.plat.launchLog.empty();
+        const bool desk0 = readCfgText(s.cfgDir).find("\"activeDesktop\": 0") != std::string::npos;
+        std::printf("[lockspec] extra_noop no_launch=%d desk0=%d\n", noLaunch ? 1 : 0, desk0 ? 1 : 0);
+        check(noLaunch && desk0, "lockspec.home_extra_bits_are_noop_in_ui");
     }
 }
 
@@ -3300,6 +3849,7 @@ int main(int argc, char **argv) {
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
     if (want("deskspec")) scnDeskSpec();
+    if (want("motionspec")) scnMotionSpec();
     if (want("deletespec")) scnDeleteSpec();
     if (want("menuspec")) scnMenuSpec();
 if (want("homespec")) scnHomeSpec();

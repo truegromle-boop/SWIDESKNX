@@ -303,8 +303,8 @@ void App::drawQuickSettingsOverlay(Canvas &c) {
     }
     TextStyle note{FontWeight::Regular, 11.2f, pal_.textFaint};
     text_.drawEllipsized(c, px + 30.0f, py + 497.0f, pw - 60.0f, note,
-                         tr("Системные переключатели (Wi-Fi/Bluetooth) недоступны приложению: Settings → «Функции Switch».",
-                            "System switches (Wi-Fi/Bluetooth) are not available to apps: Settings → “Switch functions”."));
+                         tr("Wi-Fi, DNS и Bluetooth меняются в системных настройках: Settings → «Функции Switch».",
+                            "Wi-Fi, DNS and Bluetooth are changed in system settings: Settings → “Switch functions”."));
 
     float hx = px + 30.0f;
     const float hy = py + ph - 46.0f;

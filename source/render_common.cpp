@@ -902,10 +902,12 @@ void App::drawToast(Canvas &c) {
     if (!toast_.active || toast_.text.empty()) return;
     float t = toast_.age;
     float a = 1.0f;
-    const float fadeIn = 0.16f, fadeOut = 0.24f;
-    if (t < fadeIn) a = ui::smooth01(t / fadeIn);
-    else if (t > toast_.ttl - fadeOut) a = ui::smooth01((toast_.ttl - t) / fadeOut);
-    a = std::clamp(a, 0.0f, 1.0f);
+    if (config_.animations) {
+        const float fadeIn = 0.16f, fadeOut = 0.24f;
+        if (t < fadeIn) a = ui::smooth01(t / fadeIn);
+        else if (t > toast_.ttl - fadeOut) a = ui::smooth01((toast_.ttl - t) / fadeOut);
+        a = std::clamp(a, 0.0f, 1.0f);
+    }
     if (a <= 0.01f) return;
 
     TextStyle ts;
@@ -921,7 +923,7 @@ void App::drawToast(Canvas &c) {
     }
     float w = tw + 64.0f, h = 38.0f;
     float x = 640.0f - w * 0.5f;
-    float y = 578.0f - (1.0f - a) * 8.0f;
+    float y = 578.0f - (config_.animations ? (1.0f - a) * 8.0f : 0.0f);
     RGBA sh = pal_.shadow;
     sh.a = static_cast<uint8_t>(sh.a * a);
     c.softShadow(x, y + 6.0f, w, h, 19.0f, 18.0f, 2.0f, sh);
@@ -950,12 +952,14 @@ void App::render(Canvas &canvas) {
     hits_.clear();
     if (locked_) {
         drawLockScreen(canvas);
+        canvasHoldsLockFrame_ = true;
         if (trace) {
             LOG_INFO("render: lock screen complete hits=%zu", hits_.size());
             renderTrace_ = false;
         }
         return;
     }
+    canvasHoldsLockFrame_ = false;
     if (screen_ == Screen::Desktop) {
         renderDesktop(canvas); // handles cached background + cards
     } else {

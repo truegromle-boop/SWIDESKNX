@@ -200,6 +200,78 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.8** is a motion/wakeup/network-help release based on the 1.8.7 console
+  feedback (fade-only desktop paging, abrupt lock exit, slow wake and
+  unresponsive unlock buttons, missing DNS guidance):
+  - **Desktop paging (`motionspec`):** with normal animations L/R and swipe
+    use a 0.24 s `easeOutCubic` slide across the content band (y 64..636, so
+    the Switch selected-title line travels with the tiles), the outgoing
+    desktop trails at 35% (parallax), a soft 18 px seam shadow marks the split
+    (a thin classic line in Win98) and the bottom 12 px feathers into the
+    static dock. With **Reduced Motion** paging now uses a short `SlideFade`
+    (0.204 s): tiles glide 25% of the width and dissolve with a soft 48 px
+    trailing edge while the incoming desktop fades in place, so paging still
+    reads as tiles moving instead of a fade-only change. Animations off stays
+    instant. The new log line `app: page start kind=... dir=... dur_ms=...
+    work_ms=...` makes first-frame cost measurable on the console.
+  - **Lock-screen exit animation:** unlocking (button, tap, correct password,
+    finished/cancelled password setup) no longer cuts to the desktop. The last
+    lock frame lifts by up to 44 px and dissolves over the destination screen
+    in 0.32 s (`easeOutCubic` lift, `smooth01` fade); Reduced Motion uses a
+    gentle 0.18 s fade without lift; Animations off is instant. Input to the
+    desktop is ignored during the exit and a held unlock button is
+    synchronised so it cannot launch a tile afterwards. The lock wallpaper is
+    also cached at 1280×720, avoiding a full bilinear rescale on every lock
+    redraw/wake. Logs: `app: lock exit start dur_ms=...`,
+    `app: lock exit done`.
+  - **Wake and unlock responsiveness:** the wake frame still ignores stale
+    buttons held from before sleep, but a fresh `touchDown` on that frame now
+    arms the tap so its `touchUp` unlocks on the next frame, and a finger that
+    only rests on the screen through sleep (`touchHeld` without `touchDown`)
+    does not. Extra lifecycle events in the next 0.5 s (a second foreground/
+    focus event, dock/handheld) are coalesced into the same resume: they no
+    longer swallow a fresh press or run another full poll. The full service
+    refresh is deferred until after the first frame/lock entry (about 0.35 s)
+    instead of blocking the first wake frame; logs
+    `app: wake first_frame work_ms=... lock=...`. In qlaunch, foreground/
+    focus confirmation clears a stale sleeping render gate, and the HOME
+    button (plus SL/SR and other controller-specific buttons in the "extra"
+    bit) now counts as "any button" on the passwordless lock screen.
+  - **Network/DNS help and read-only current DNS:** a new **Сеть и DNS /
+    Network & DNS** overlay explains how to configure DNS on Switch 1 (the
+    stock System Settings live inside qlaunch, which DeskNX replaces in
+    HOME-menu mode), shows the active network profile and DNS read-only
+    through `nifm:u` (automatic/manual, primary/secondary or an honest
+    "Unavailable/no active connection" state) and adapts to the launch mode.
+    In HOME-menu host mode it offers **Return to system launcher** (Close
+    stays focused by default; the confirmation's Cancel returns to the guide)
+    and the confirm text now explains how to reach Internet settings and how
+    to restore the DeskNX HOME menu with R from the NRO. DeskNX never writes
+    DNS or Wi-Fi settings and does not fake system toggles; manual DNS editing
+    is planned for 1.9.0 only after console validation. The guide opens from
+    Settings -> System row 3 (renamed **Switch system settings (Wi-Fi, DNS)**),
+    from the new last System row **Network & DNS: how to set up**, and from
+    Switch functions row 0, which is now preceded by an explanatory Wi-Fi/DNS
+    card. SAMS `0x0b` is documented honestly as System Update only.
+  - **Settings readability:** Settings now shows 9 rows at once with a
+    scrollbar and a two-line description of the focused row at the bottom
+    (descriptions existed before but were visible only in Quick Settings),
+    and Quick Settings mentions where Wi-Fi/DNS are changed. Reduced Motion
+    labels/descriptions were updated to match the new motion behaviour; with
+    Animations off toasts also appear/disappear without a fade or shift.
+  - **Tests and versions:** new host scenario `motionspec` checks normal/
+    Reduced Motion/off desktop paging (frame counts, old-layer source shift,
+    static chrome, backward direction and seam shadow, late reduced frame
+    dissolve/soft edge, mid screenshots), lock exit timing and mid frames in
+    all three modes, and input blocking/held-A safety. `lockspec`
+    adds wake-burst fresh press, touchDown arming on the wake frame,
+    touchHeld-through-wake safety, HOME and Extra button unlock, and deferred
+    wake refresh. `systemspec` covers the read-only DNS states (automatic/
+    manual/unavailable), both guide entry points and the host return/cancel
+    flow. `Makefile`/`Makefile.qlaunch` use `APP_VERSION := 1.8.8`,
+    `source/version.h` fallback is `1.8.8`, host `updateLatestVersion` is
+    `1.8.9`. All 1.8.8 Switch-side changes still need the console checklist
+    in `docs/TESTING.md`; nothing here is claimed as console-verified.
 - **1.8.7** is a user-journey release based on console feedback and an
   independent user-perspective UX audit:
   - **Desktop context menu cleaned up:** a normal tile menu now contains only
@@ -420,8 +492,9 @@ controls, atomic config persistence, and honest error/unavailable states.
     Tools now contains five cards (Power, Arrange, Add Widgets, Quick
     Settings, Diagnostics).
   - **Themed lock screen:** optional lock on boot, after wake and from Settings
-    (**Экран блокировки**, **Пароль экрана блокировки**, **Сбросить пароль**,
-    **Заблокировать сейчас**). Without a password A or a tap unlocks; an
+    (rows renamed in 1.8.7 to **«Экран блокировки»**, the **«Пароль»** toggle and
+    **«Заблокировать сейчас»**; 1.8.8 adds the smooth exit animation and
+    HOME/extra-button unlock). Without a password A or a tap unlocks; an
     optional password is a 4–8 press D-pad gesture stored only as a salted
     SHA-256 digest (`lockSalt`/`lockHash`/`lockLength` in config, never the
     presses). Wrong entries shake/flag, setup asks for the gesture twice, the
@@ -564,19 +637,24 @@ controls, atomic config persistence, and honest error/unavailable states.
 - **Cards.** Games, Homebrew and widgets are distinct object types. Six sizes
   (`1×1`, `2×1`, `3×1`, `2×2`, `3×2`, `2×3`) with size-adaptive composition,
   rounded cover-first tiles, gradient legibility, animated flowing selection
-  glow, and themed fallback covers. Per-card menu: launch/open, favourite, move to
-  desktop, size, rename, cover style, **SteamGridDB cover…**, details, and
-  **remove tile** (does not uninstall games or delete files).
+  glow, and themed fallback covers. The desktop tile menu (X) contains Launch
+  (or **Close game** for a suspended running game), favorite, cover style,
+  details and **remove tile** (does not uninstall games or delete files);
+  **Move to desktop…** and **Size…** appear only in edit mode (X on a tile or
+  a short touch tap in edit mode), while Rename and **SteamGridDB cover…**
+  live in the Library details drawer and item menu.
 - **Library.** Full-width 4-column card grid (12 cards visible at 1280×720)
   with a compact single-row toolbar: search, filter chips with counts (All /
   Games / Homebrew / Widgets / Favorites / Recent; L/R cycles them from the
   controller), sort (name / recent / size), refresh, and a details toggle. The
   opaque details drawer overlays the right side and can be opened from the
   toolbar (controller or touch), navigated with the D-pad, or closed with the
-  X button; actions are Launch, Favorite, Add to desktop and Details. The
-  library item menu (X/More) also offers **Delete from console…** for games and
-  homebrew (destructive confirmation; uninstalls the title or deletes the NRO
-  file from the SD card). Result
+  X button; actions are Launch / Close game (for a suspended game), Favorite,
+  Add to desktop, Rename, **SteamGridDB cover** and Details (Homebrew has no
+  SteamGridDB; widgets omit game-only actions). The library item menu (X/More)
+  also offers Rename, SteamGridDB cover and **Delete from console…** for games
+  and homebrew (destructive confirmation; uninstalls the title or deletes the
+  NRO file from the SD card). Result
   merging is incremental and never wipes covers, favourites or layout. Recent
   lists items with a recorded launch newest first; unavailable/broken items
   stay visible with an explanation and sizes come from the system/FS only.
@@ -596,29 +674,34 @@ controls, atomic config persistence, and honest error/unavailable states.
   Readings are shown as “Unavailable” rather than fabricated when a service is
   missing.
 - **Motion & focus.** The main loop is capped at 60 Hz. Transitions render the
-  target frame once and composite two pre-rendered buffers: during slides only
-  the content area (tiles/wallpaper) slides while the top bar, profile chip,
-  quick buttons and dock stay fixed in place; overlays, themes and wallpapers
-  use a short crossfade (NEON blend on Switch, scalar fallback on host). The
-  desktop cards/widgets are cached on a transparent layer and the library grid
-  is cached, so the soft glow selection and edit guides draw as light overlays.
-  Config writes are debounced to SD-idle frames and icons are decoded only
-  while the UI is quiet. Focus is reachable with a controller across
-  cards/widgets, the top bar (Up from the top row) and the dock (Down from the
-  bottom row / last settings row). **Animations off** makes everything instant;
-  **Reduced Motion** removes sliding, card morphs, focus scaling and scroll
-  animation but keeps a short gentle crossfade (desktop paging via swipe or L/R
-  uses a slightly longer ~0.20 s fade so the change stays clearly visible);
-  gyro parallax remains available at a gentler 0.85× amplitude and slower
-  smoothing. **Live wallpaper (glow &
-  parallax)** turns the wallpaper glows/light waves on/off and enables the
-  six-axis background parallax when on (up to ±26/±16 px; plain static
-  background when off; Animations off also disables parallax). Selection uses a
-  flowing accent→accent2 glow with a travelling sheen on every theme, including
-  Win98 (overlay highlight over flat chrome). Holding
-  a finger on a desktop tile for ~2 seconds picks it up for drag-and-drop;
-  a horizontal swipe across the desktop pages to the next/previous desktop,
-  while a vertical scrub does not launch or move tiles.
+  target frame once and composite two pre-rendered buffers: during desktop
+  slides the content band (y 64..636, including the Switch selected-title line)
+  moves while the top bar, profile chip, quick buttons and dock stay fixed;
+  the outgoing desktop trails at 35% and a soft seam/bottom feather hides the
+  split. Reduced Motion desktop paging uses a shorter `SlideFade` (tiles glide
+  25% of the width and dissolve, incoming desktop fades in place); overlays,
+  screen changes and wallpapers use a short crossfade (NEON blend on Switch,
+  scalar fallback on host). The desktop cards/widgets are cached on a
+  transparent layer and the library grid is cached, so the soft glow selection
+  and edit guides draw as light overlays. Config writes are debounced to
+  SD-idle frames and icons are decoded only while the UI is quiet. Focus is
+  reachable with a controller across cards/widgets, the top bar (Up from the
+  top row) and the dock (Down from the bottom row / last settings row).
+  **Animations off** makes everything instant (including toasts); **Reduced
+  Motion** uses a short gentle fade for screen changes and the lock exit,
+  keeps the short tile glide + dissolve for desktop paging, removes card
+  morphs/focus scaling/scroll animation and leaves gyro parallax at a gentler
+  0.85× amplitude with slower smoothing. **Live wallpaper (glow & parallax)**
+  turns the wallpaper glows/light waves on/off and enables the six-axis
+  background parallax when on (up to ±26/±16 px; plain static background when
+  off; Animations off also disables parallax). Selection uses a flowing
+  accent→accent2 glow with a travelling sheen on every theme, including Win98
+  (overlay highlight over flat chrome). Holding a finger on a desktop tile for
+  ~2 seconds picks it up for drag-and-drop; a horizontal swipe across the
+  desktop pages to the next/previous desktop, while a vertical scrub does not
+  launch or move tiles. The lock screen exit lifts and dissolves the lock frame
+  over the destination (0.32 s; Reduced Motion fade 0.18 s; off instant) and
+  ignores desktop input until it finishes.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
   - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
@@ -706,24 +789,36 @@ controls, atomic config persistence, and honest error/unavailable states.
   лаунчер** (see below).
 - **Quick Settings.** Theme, active desktop wallpaper, Animations, Reduced
   Motion, Desktop manager entry and a shortcut to full Settings; every change
-  applies immediately with a toast/updated value. System Wi‑Fi/Bluetooth
+  applies immediately with a toast/updated value. System Wi‑Fi/DNS/Bluetooth
   switches are not available to apps, so no fake toggles are shown — a note
-  points to Settings → «Функции Switch».
-- **Settings.** Compact sidebar list + wide content panel (10 rows visible
-  without scrolling, no permanent description box). Sections: Appearance
-  (theme, theme-scoped accent, wallpaper, gallery picker, language, animations,
-  Reduced Motion, live wallpaper (glow & parallax), 24-hour clock, interface
-  font, UI scale Standard/Large), Workspace (desktop manager, rename/add/delete, wrap
-  desktops, anchored context panels, bottom key hints, fixed 6×3 grid),
-  System (console/firmware/serial-number check, **Switch system settings**,
-  **lock screen** toggle / gesture password / lock now, **Menus & launcher**,
-  memory/SD, SteamGridDB key, **Update from GitHub**, Diagnostics, component
-  summary, reset all settings), Controls guide, **Функции Switch / Switch
-  functions** (stock System Settings, System Update, stock HOME menu, Album,
+  points to Settings → «Функции Switch» and its Wi-Fi/DNS guide card.
+- **Settings.** Compact sidebar list + wide content panel (9 rows visible at
+  once with a slim scrollbar and a two-line description of the focused row at
+  the bottom). Sections: Appearance (theme, theme-scoped accent, wallpaper,
+  gallery picker, language, animations, Reduced Motion, live wallpaper (glow &
+  parallax), 24-hour clock, interface font, UI scale Standard/Large), Workspace
+  (desktop manager, rename/add/delete, wrap desktops, anchored context panels,
+  bottom key hints, fixed 6×3 grid), System (refresh, version, **Update from
+  GitHub**, **Switch system settings (Wi-Fi, DNS)** guide, firmware, launch
+  mode, nickname, serial-number check, **lock screen** toggle / password /
+  lock now, **Menus & launcher**, memory/SD, SteamGridDB key, **Diagnostics**,
+  component summary, reset all settings, **Network & DNS: how to set up**),
+  Controls guide, **Функции Switch / Switch functions** (Wi-Fi/DNS info card
+  plus the system-settings guide, System Update, stock HOME menu, Album,
   Controllers, Mii editor, user profile) and About (version + build id,
   repository, **Update from GitHub**, reset appearance, Exit / Return to
-  system launcher). Lists longer than ten rows snap-scroll and keep the
+  system launcher). Lists longer than nine rows snap-scroll and keep the
   focused row visible.
+- **Network/DNS guide (read-only + path to stock settings).** On retail
+  Switch 1, Wi-Fi/DNS/date/System Update live inside the stock qlaunch, so
+  DeskNX cannot open Internet Settings directly as the HOME menu. The Network
+  & DNS overlay shows the active profile's current DNS read-only
+  (`nifmGetCurrentNetworkProfile`, automatic/manual or an honest Unavailable
+  state), gives step-by-step Wi-Fi and wired DNS instructions, and in
+  HOME-menu mode offers **Return to system launcher** (with Cancel by default
+  and guidance on restoring the DeskNX HOME menu via R). DeskNX does not write
+  DNS or Wi-Fi profiles; manual DNS editing is a 1.9.0 candidate after console
+  validation.
 - **Runtime Diagnostics.** Two-column live view: build (version + git id),
   renderer, FPS with frame-work avg/p95/max and slow-frame counter, library and
   scan counters, process memory, SD space, network, controllers, firmware,
@@ -762,7 +857,7 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 | Input | Desktop | Library | Settings |
 | --- | --- | --- | --- |
 | D-pad / left stick | card focus | grid cursor; Up from the first row focuses the toolbar | rows (Up/Down) / values (Left/Right) |
-| A | launch game/Homebrew; widget → size menu; empty desktop → library | launch/action; on toolbar — search / sort / refresh | activate selected item |
+| A | launch game/Homebrew; widget → details; empty desktop → library | launch/action; on toolbar — search / sort / refresh | activate selected item |
 | B | — | grid → desktop; toolbar or detail actions → grid | back to previous screen |
 | X | card context menu | item menu | — |
 | Y | toggle favourite | toggle favourite | — |
@@ -791,9 +886,12 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
   note explains that the console will still launch games under the current
   user.
 - **Edit mode:** D-pad moves the cursor or the held card; A picks up / drops a
-  card (only free positions are valid); X opens the size menu for the card
-  under the cursor or held; Y toggles favourite; B cancels a held card, then
-  exits edit mode; ZL exits edit mode.
+  card (only free positions are valid); X opens the tile action menu for the
+  card under the cursor or held (the menu includes Move to desktop… and
+  Size…; Rename and SteamGridDB cover are in the Library); a short touch tap
+  on any cell of a tile opens the same menu, while dragging moves the tile;
+  Y toggles favourite; B cancels a held card, then exits edit mode; ZL exits
+  edit mode.
 - **Menus:** D-pad selects, A confirms, B closes; tapping outside closes the
   menu. **Confirmation dialogs:** Cancel is focused by default, so A cancels
   destructive actions; Left/Right moves focus between Confirm and Cancel, A
@@ -811,8 +909,11 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
   flips to the next/previous desktop on release (respecting “Wrap desktops”),
   while a vertical scrub is ignored; in the library grid a vertical swipe
   scrolls/advances the selection without activating the card (short taps still
-  activate). Slide transitions follow the travel direction in both directions.
-  Menus and dialogs capture all input.
+  activate). Tiles slide in the swipe direction (normal and Reduced Motion
+  SlideFade; instant with Animations off). On the lock screen a tap anywhere
+  or any controller button (including HOME and extra buttons such as SL/SR)
+  unlocks the passwordless mode; the unlock exit animation plays before
+  desktop input is accepted. Menus and dialogs capture all input.
 
 ## Build
 
@@ -935,11 +1036,30 @@ role of the Homebrew launcher (`hbmenu.nro`) while the NSP is the HOME menu.
    **Update the DeskNX HOME menu** and reboot.
 6. **Return to the system launcher:** while running as the HOME menu, Power →
    **«Вернуться в системный лаунчер» / “Return to system launcher”** (also on
-   the menu setup screen and Settings → About) disables DeskNX from qlaunch
-   autostart — it removes our `exefs.nsp` and restores the previous HOME-menu
-   override from `.desknx-backup` if present — and reboots into the system
-   launcher. Settings, files and `hbmenu.nro` stay on the SD card, so DeskNX
-   remains reachable as hbmenu.
+   the menu setup screen, Settings → About and the Network & DNS guide) disables
+   DeskNX from qlaunch autostart — it removes our `exefs.nsp` and restores the
+   previous HOME-menu override from `.desknx-backup` if present — and reboots
+   into the system launcher. Settings, files and `hbmenu.nro` stay on the SD
+   card, so DeskNX remains reachable as hbmenu; to restore DeskNX as the HOME
+   menu, hold **R** while starting any installed game, then open Settings →
+   System → Menus & launcher → Install DeskNX as the HOME menu and reboot.
+7. **How to configure DNS / Wi-Fi:** DeskNX does not write network profiles
+   and cannot open Internet Settings while it replaces qlaunch (SAMS `0x0b`
+   only opens System Update). Settings → System → **Switch system settings
+   (Wi-Fi, DNS)** (or the new **Network & DNS: how to set up** row, or the
+   card in Switch functions) opens the **Network & DNS** guide with the current
+   read-only DNS and step-by-step instructions. In HOME-menu mode choose
+   **Return to system launcher** and confirm; after the reboot open **System
+   Settings → Internet → Internet Settings → Registered Networks → your
+   network → Change Settings → DNS Settings → Manual**, enter primary and
+   secondary DNS (hold **B** to erase the zeros), Save and Connect/Test. For a
+   wired connection use **Wired Connection → Change Settings → DNS Settings**
+   with a compatible LAN adapter in the dock. DNS is stored per network and
+   existing connections need a reconnect or reboot; if Wi-Fi is off, enable it
+   or configure DNS in System Settings. Restore DeskNX as the HOME menu with
+   the R-at-game-start path above. In applet/title-override mode the guide
+   explains pressing HOME or closing DeskNX to reach the stock System Settings
+   (SAMS `0x0b` from the System Update row is System Update only).
 
 **Recovery with the console off:** remove or rename
 `sdmc:/atmosphere/contents/0100000000001000` (the `.desknx-backup` folder, if
@@ -974,7 +1094,11 @@ changes plus conservative qlaunch game-launch handoff fixes and diagnostics
 (transition-buffer clear, RequestToDisplay approval, opaque launch screen and
 0.18 s wait, applet/focus/handoff logs); these too must be smoke-tested on the
 console, especially whether the black bars seen at game start disappear and
-what the new log reports if they remain.
+what the new log reports if they remain. 1.8.8 adds the tile slide/SlideFade
+paging, lock-screen exit animation, wake coalescing/deferred refresh, HOME and
+extra-button unlock, read-only DNS guide and Settings description/scrollbar
+layout; these also require the 1.8.7/1.8.8 console checklist and nothing is
+claimed as console-verified until the user reports back.
 
 Runtime paths and notes:
 
@@ -1042,13 +1166,16 @@ install/update/remove/error, host-mode Sleep/return-to-system-launcher
 (`homespec`), GitHub update check/install/error/retry/cancel (`upspec`),
 console serial ok/blanked/invalid in settings, Diagnostics and report
 (`serialspec`), stock Switch function hub / SAMS results / host return
-confirmation (`systemspec`),
-lock screen setup/password/wrong/mismatch/wake/
-auto-sleep and all seven themed layouts (`lockspec`), resume/dock input safety
-(`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
-focus, touch drag/swipe, cross-desktop drag (touch + controller), desktop
-swipe paging and suspended-game launch confirmation / close action
-(`deskspec`), wallpapers
+confirmation plus the read-only Network & DNS guide and both guide entry
+points (`systemspec`), lock screen setup/password/wrong/mismatch/wake/
+auto-sleep, all seven themed layouts, wake-burst fresh press, touchDown
+arming, HOME/Extra button unlock and deferred wake refresh (`lockspec`),
+desktop slide/SlideFade/off/backward transitions, lock-screen exit animation
+normal/Reduced Motion/off and exit input blocking (`motionspec`), resume/dock
+input safety (`lifecycle`), library caps (`stress`), Reduced Motion
+persistence, top-bar focus, touch drag/swipe, cross-desktop drag (touch +
+controller), desktop swipe paging and suspended-game launch confirmation /
+close action (`deskspec`), wallpapers
 (album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
 unknown sensors and corrupt-config recovery. `hostbuild/` is git-ignored. See `docs/TESTING.md` for details and
 the device smoke-test checklist.

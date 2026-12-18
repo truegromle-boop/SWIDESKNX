@@ -23,6 +23,11 @@ constexpr uint32_t Rescan = 1u << 11;  // ZR
 constexpr uint32_t Plus = 1u << 12;    // +
 constexpr uint32_t Minus = 1u << 13;   // -
 constexpr uint32_t Tools = 1u << 14;   // L3 / R3 stick click
+// HOME button/applet request and other controller buttons (SL/SR, extra
+// controller-specific buttons). UI navigation does not use these bits; the
+// lock screen counts them as "any button" for passwordless unlock.
+constexpr uint32_t Home = 1u << 15;
+constexpr uint32_t Extra = 1u << 16;
 constexpr uint32_t NavMask = Up | Down | Left | Right;
 } // namespace Btn
 
@@ -79,6 +84,16 @@ struct ControllerPower {
     bool charging = false;
 };
 
+// Read-only view of the active network profile's DNS configuration (nifm:u).
+// Used by the network/DNS help overlay and diagnostics; DeskNX never writes it.
+struct DnsSettingsInfo {
+    bool known = false;
+    bool automatic = true;
+    std::string profileName;
+    std::string primary;
+    std::string secondary;
+};
+
 struct SystemInfo {
     bool batteryKnown = false;
     int batteryPercent = 0;
@@ -121,6 +136,8 @@ struct SystemInfo {
 
     bool atmosphere = false;
     bool fullApplication = false; // false in applet (album) mode
+
+    DnsSettingsInfo dns; // read-only active-profile DNS (nifm:u); may stay unknown
 };
 
 enum class ScanStepStatus {

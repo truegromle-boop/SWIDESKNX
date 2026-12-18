@@ -16,10 +16,11 @@
 
 enum class Screen { Desktop, Library, Settings };
 enum class Overlay { None, Menu, Details, DesktopManager, Confirm, Error, Launching, SteamGrid, Profiles,
-                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup, Update };
+                     Tools, QuickSettings, AddWidgets, Power, Diagnostics, Wallpapers, Onboarding, MenuSetup, Update,
+                     NetHelp };
 enum class LockEntryMode { Unlock, Make, Again };
 enum class FocusArea { Content, TopBar, Dock };
-enum class TransitionKind { None, Fade, Slide };
+enum class TransitionKind { None, Fade, Slide, SlideFade };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
                            InstallHomebrewMenu, RestoreHomebrewMenu, InstallHomeMenu, RestoreHomeMenu,
@@ -162,6 +163,11 @@ public:
 
     bool quitRequested() const { return quitRequested_; }
     bool isLocked() const { return locked_; }
+    // Lightweight test/diagnostic accessors (read-only).
+    bool isNetHelpOpen() const { return overlay_ == Overlay::NetHelp; }
+    bool isLockExitActive() const { return lockExitActive_; }
+    bool isTransitionActive() const { return transActive_; }
+    std::string dnsStatusText() const;
 
     // Layout constants.
     static constexpr float kW = 1280.0f;
@@ -218,6 +224,21 @@ private:
     FocusArea focusArea_ = FocusArea::Content;
     int topBarFocus_ = 0;
     int dockFocus_ = 0;
+    // Lock-screen exit (unlock) animation state. The old lock frame lifts a few
+    // pixels and dissolves over the already rendered destination screen.
+    Canvas lockExitFrom_;
+    Canvas lockExitTo_;
+    bool lockExitActive_ = false;
+    bool lockExitBaseValid_ = false;
+    float lockExitT_ = 0.0f;
+    float lockExitDur_ = 0.0f;
+    bool canvasHoldsLockFrame_ = false;
+    // Wake coalescing / deferred full refresh. A wake can be followed by extra
+    // focus/dock events in the next frames; they must not swallow fresh input or
+    // re-run the full service query on the first frame.
+    float wakeBurstUntil_ = 0.0f;
+    bool wakeRefreshPending_ = false;
+    float wakeRefreshDelay_ = 0.0f;
     struct CardMorph {
         RectF from;
         float t = 0.0f;
@@ -290,6 +311,11 @@ private:
     Canvas bgCache_;
     std::string bgCacheKey_;
     bool bgCacheValid_ = false;
+    // Cached raw wallpaper for the lock screen so a wake redraw does not
+    // rescale the 640x360 procedural image with bilinear filtering every tick.
+    Canvas lockBgCache_;
+    std::string lockBgKey_;
+    bool lockBgCacheValid_ = false;
     // Gyroscope wallpaper parallax state (smoothed tilt + current pixel offset).
     bool gyroBaseValid_ = false;
     float gyroBaseX_ = 0.0f, gyroBaseY_ = 0.0f, gyroBaseZ_ = 0.0f;
@@ -334,6 +360,7 @@ private:
     int diagFocus_ = 2; // 0 clear cache, 1 save report, 2 close
     std::vector<CacheCategory> cacheStats_;
     int onboardingFocus_ = 0; // 0 language, 1 theme, 2 UI scale, 3 start
+    int netHelpFocus_ = 0;    // 0 close, 1 return to system launcher (host only)
     // Homebrew Menu (hbmenu.nro) + HOME-menu (qlaunch) integration overlay state.
     int menuSetupFocus_ = 0; // 0 hbmenu install, 1 hbmenu restore, 2 HOME install, 3 HOME restore/return, 4 close
     HomebrewMenuState menuState_;
@@ -482,9 +509,14 @@ private:
     void openSwitchSystemSettings();
     void openSwitchSystemUpdate();
     void openSwitchStockHome();
-    void requestStockAccessViaLauncher();
+    void requestStockAccessViaLauncher(Overlay returnTo = Overlay::None);
     void handleStockResult(StockAppletResult res, const char *failRu, const char *failEn);
     void activateSwitchFunction(int index);
+    // Network/DNS help overlay (read-only current DNS + path to stock settings).
+    void openNetworkHelp();
+    void navigateNetworkHelp(uint32_t p);
+    void activateNetworkHelpAction(int index);
+    void drawNetworkHelpOverlay(Canvas &c);
     // Lock screen (lock_ui.cpp).
     void lockNow(const char *reason);
     void startLockPasswordSetup();
@@ -499,6 +531,7 @@ private:
     void unlockNow(const char *reason);
     void finishLockSetup();
     void drawLockScreen(Canvas &c);
+    void drawLockBackdrop(Canvas &c, const std::string &wpId);
     void drawLockAvatar(Canvas &c, float cx, float cy, float r, RGBA fallbackA, RGBA fallbackB, bool ring, RGBA ringCol);
 
     // ----- motion & transitions -----
@@ -508,6 +541,7 @@ private:
     void updateParallax(float dt);
     bool detectStateChanges();
     void compositeTransition(Canvas &canvas, float t);
+    void compositeLockExit(Canvas &canvas);
     void copyCanvasBuffer(Canvas &dst, const Canvas &src);
     void updateCardMorphs(float dt);
     void trackCardGeometry();
@@ -672,7 +706,7 @@ private:
     void drawItemBadge(Canvas &c, const LibraryItem &it, float x, float y, float h);
     void drawEmptyState(Canvas &c, const RectF &area);
     void renderSettings(Canvas &c);
-    void drawSettingRows(Canvas &c, float x, float y, float w, int section);
+    void drawSettingRows(Canvas &c, float x, float y, float w, int section, float descY = -1.0f);
     void drawSettingsSidebar(Canvas &c, float x, float y, float w, float h);
     void drawAppearanceSection(Canvas &c, float x, float y, float w, float h);
     void drawDesktopsSection(Canvas &c, float x, float y, float w, float h);

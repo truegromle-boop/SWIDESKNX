@@ -370,7 +370,7 @@ void App::drawMenuOverlay(Canvas &c) {
         if (!mi.hint.empty()) maxHintW = std::max(maxHintW, text_.width(hs, mi.hint));
     }
     TextStyle ls;
-    ls.weight = FontWeight::Medium;
+    ls.weight = FontWeight::SemiBold; // focused items use SemiBold; measure the wider face
     ls.size = 14.5f;
     float maxLabelW = 0.0f;
     for (const MenuItem &mi : menu_.items) maxLabelW = std::max(maxLabelW, text_.width(ls, mi.label));
@@ -378,8 +378,11 @@ void App::drawMenuOverlay(Canvas &c) {
     const float padX = 10.0f, topPad = 10.0f, bottomPad = 10.0f;
     const float titleH = title.empty() ? 0.0f : 34.0f;
     const float rowH = 44.0f;
-    float pw = std::clamp(std::max(maxLabelW + 40.0f + 22.0f + (maxHintW > 0 ? maxHintW + 18.0f : 0.0f), 252.0f) + padX * 2.0f,
-                          252.0f, 420.0f);
+    // Label starts after the icon column and a right-side reserve is kept for
+    // hints/current check, so size the panel from the actual text widths plus
+    // a small safety margin (float rounding and the focused SemiBold face).
+    const float neededW = maxLabelW + 108.0f + (maxHintW > 0 ? maxHintW + 14.0f : 0.0f);
+    float pw = std::clamp(std::max(neededW, 252.0f), 252.0f, 480.0f);
     float ph = topPad + titleH + static_cast<float>(n) * rowH + bottomPad;
 
     float px, py;
@@ -451,6 +454,7 @@ void App::drawMenuOverlay(Canvas &c) {
         float labelX = ix + 28.0f;
         float hintW = mi.hint.empty() ? 0.0f : text_.width(hs, mi.hint);
         float labelMaxW = rx + rw - 14.0f - labelX - (hintW > 0.0f ? hintW + 14.0f : (mi.current && !mi.hasIcon ? 0.0f : 22.0f));
+        labelMaxW += 1.0f; // guard against float rounding in labelMaxW vs text width
         float lh = text_.lineHeight(lts.weight, lts.size);
         text_.drawEllipsized(c, labelX, ry + (rh - lh) * 0.5f, std::max(40.0f, labelMaxW), lts, mi.label);
 
@@ -994,7 +998,9 @@ void App::drawConfirmOverlay(Canvas &c) {
     hs.size = 12.0f;
     hs.color = pal_.textFaint;
     textVC(c, px + pw * 0.5f, by + bh + 6.0f, 18.0f, hs,
-           showCancel ? tr("A подтвердить · B отмена", "A confirm · B cancel") : tr("A или B — закрыть", "A or B to close"));
+           showCancel ? (cancelFocus ? tr("A / B — отмена", "A / B — cancel")
+                                     : tr("A подтвердить · B отмена", "A confirm · B cancel"))
+                      : tr("A или B — закрыть", "A or B — close"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1063,7 +1069,7 @@ void App::drawErrorOverlay(Canvas &c) {
 // ---------------------------------------------------------------------------
 
 void App::drawLaunchingOverlay(Canvas &c) {
-    c.fillRect(0, 0, kW, kH, rgba255(5, 8, 18, 232));
+    c.fillRect(0, 0, kW, kH, rgba255(5, 8, 18, 255));
 
     const float cx = kW * 0.5f, cy = 322.0f;
     // Soft glow behind the spinner.

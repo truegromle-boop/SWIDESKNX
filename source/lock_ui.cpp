@@ -70,6 +70,7 @@ void App::lockNow(const char *reason) {
     desktopSwipeActive_ = false;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
+    editTouchTapCandidate_ = false;
     heldCard_ = -1;
     heldOrigDesktop_ = -1;
     LOG_INFO("app: lock screen locked reason=%s", reason ? reason : "manual");
@@ -101,6 +102,9 @@ void App::startLockPasswordSetup() {
     desktopSwipeActive_ = false;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
+    editTouchTapCandidate_ = false;
+    heldCard_ = -1;
+    heldOrigDesktop_ = -1;
     overlay_ = Overlay::None;
     screen_ = Screen::Settings;
     settingsSection_ = 2;
@@ -281,7 +285,7 @@ bool App::handleLockAction(const std::string &action) {
     lockIdle_ = 0.0f;
     lockSleepTried_ = false;
     if (action == "unlock") {
-        if (!lockPasswordSet() && !lockSetup_) unlockNow("button");
+        if (!lockPasswordSet() && !lockSetup_) unlockNow("tap");
         return true;
     }
     if (action == "ok") {
@@ -322,6 +326,12 @@ void App::updateLock(float dt, const RawInput &input, bool swallowInput) {
     // password press (addNav would repeat after 0.38 s).
     const uint32_t pressed = input.held & ~prevHeld_;
     prevHeld_ = input.held;
+    // Default lock screen without a password: any pressed button unlocks, in
+    // addition to tapping anywhere on the screen.
+    if (!lockSetup_ && !lockPasswordSet() && pressed != 0) {
+        unlockNow("button");
+        return;
+    }
     bool activity = false;
     const struct {
         uint32_t bit;
@@ -421,7 +431,7 @@ void App::drawLockScreen(Canvas &c) {
         prompt = wrong ? lockNote_ : tr("Введите пароль", "Enter password");
         hint = tr("Стрелки D-Pad · B — стереть", "D-pad arrows · B — clear");
     } else {
-        prompt = tr("Нажмите A, чтобы войти", "Press A to sign in");
+        prompt = tr("Нажмите на экран или любую кнопку", "Tap the screen or press any button");
         hint = tr("Экран блокировки DeskNX", "DeskNX lock screen");
     }
 
@@ -496,7 +506,7 @@ void App::drawLockScreen(Canvas &c) {
             items.push_back({"D-Pad", tr("Ввод", "Enter")});
             items.push_back({"B", tr("Стереть", "Clear")});
         } else {
-            items.push_back({"A", tr("Войти", "Sign in")});
+            items.push_back({tr("Любая", "Any"), tr("кнопка / тап", "button / tap")});
         }
         TextStyle ks{FontWeight::Bold, 10.4f, keyInk};
         TextStyle ls{FontWeight::Medium, 12.2f, labelInk};
@@ -778,7 +788,8 @@ void App::drawLockScreen(Canvas &c) {
                           true);
             TextStyle nts2{FontWeight::Regular, 11.5f, rgb(64, 64, 64)};
             textVL(c, dx + 42.0f, dy + 212.0f, 24.0f, nts2,
-                   tr("Пароль не задан — нажмите «Войти» или A.", "No password is set — press Sign in or A."));
+                   tr("Пароль не задан — нажмите на экран или любую кнопку.",
+                      "No password is set — tap the screen or press any button."));
         }
         return;
     }

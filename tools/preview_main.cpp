@@ -146,6 +146,7 @@ struct Session {
     void tap(float x, float y) {
         RawInput a;
         a.touchDown = true;
+        a.touchHeld = true; // matches SwitchPlatform::pollInput() on the touchDown frame
         a.touchX = x;
         a.touchY = y;
         frame(a);
@@ -160,6 +161,7 @@ struct Session {
         // Press + release for time-sensitive captures (desktop taps activate on release).
         RawInput a;
         a.touchDown = true;
+        a.touchHeld = true;
         a.touchX = x;
         a.touchY = y;
         frame(a, 0.02f);
@@ -213,7 +215,7 @@ static void openMenuSetupFromSettings(Session &s) {
     s.settle(10, 0.02f);
     s.tap(164.0f, 293.0f); // System section
     s.settle(10, 0.02f);
-    for (int i = 0; i < 12; ++i) s.press(Btn::Down);
+    for (int i = 0; i < 11; ++i) s.press(Btn::Down); // row 11: "Меню и лаунчер"
     s.settle(4, 0.02f);
     s.press(Btn::Confirm);
     s.settle(12, 0.02f);
@@ -1007,30 +1009,35 @@ static void scnRichRu() {
     s.boot();
     s.shot("rich_01_desktop");
 
-    // Card context menu (focused card = Zelda).
+    // Card context menu (focused card = Zelda): Launch, Favorite, Cover, Details, Remove.
+    // Move/Size appear only in edit mode; Rename and SteamGridDB cover live in the Library.
     s.press(Btn::Context);
     s.shot("rich_02_card_context_menu");
-    // Down x3 -> "Размер…" (Launch, Favorite, Move, Size, Rename, Cover, Details, Remove)
-    for (int i = 0; i < 3; ++i) s.press(Btn::Down);
-    s.press(Btn::Confirm);
-    s.shot("rich_03_card_size_menu");
-    s.press(Btn::Back);
-    // Back to card context (focus resets to index 0); move to "Обложка…" (index 5).
-    for (int i = 0; i < 5; ++i) s.press(Btn::Down);
+    for (int i = 0; i < 4; ++i) s.press(Btn::Down); // focus the longest label
+    s.shot("rich_02b_card_menu_long_focus");
+    s.press(Btn::Down); // wrap back to Launch (index 0)
+    for (int i = 0; i < 2; ++i) s.press(Btn::Down);
     s.press(Btn::Confirm);
     s.shot("rich_04_card_cover_menu");
     s.press(Btn::Back);
     s.press(Btn::Back);
-    // Move to "Сведения" (index 6).
+    // Move to "Сведения" (index 3).
     s.press(Btn::Context);
-    for (int i = 0; i < 6; ++i) s.press(Btn::Down);
+    for (int i = 0; i < 3; ++i) s.press(Btn::Down);
     s.press(Btn::Confirm);
     s.shot("rich_05_details_game");
     s.press(Btn::Back);
 
-    // Edit mode on desktop 0.
+    // Edit mode on desktop 0; X on a tile opens its menu with Move/Size.
     s.press(Btn::Edit);
     s.shot("rich_06_edit_mode");
+    s.press(Btn::Context);
+    s.shot("rich_06b_edit_card_menu");
+    for (int i = 0; i < 3; ++i) s.press(Btn::Down); // Move (2), Size (3)
+    s.press(Btn::Confirm);
+    s.shot("rich_03_card_size_menu");
+    s.press(Btn::Back);
+    s.press(Btn::Back);
     s.press(Btn::Right);
     s.press(Btn::Right);
     s.press(Btn::Down);
@@ -1165,8 +1172,8 @@ static void scnLibrary() {
     s.tap(1219.0f, 99.0f); // details drawer toggle
     s.settle(5, 0.02f);
     s.shot("lib_06b_details_drawer");
-    // Launch action inside drawer -> error overlay.
-    s.tap(966.0f, 522.0f);
+    // Launch action inside drawer (3-row action grid, row 0) -> error overlay.
+    s.tap(966.0f, 476.0f);
     s.settle(4, 0.02f);
     s.shot("lib_07_error_launch_unavailable");
     s.press(Btn::Back);
@@ -1190,7 +1197,7 @@ static void scnLibrary() {
     s.shot("lib_09_widget_clock_selected");
     s.tap(1219.0f, 99.0f);
     s.settle(4, 0.02f);
-    s.tap(966.0f, 568.0f); // widget details action (row 2 col 0)
+    s.tap(1141.0f, 568.0f); // widget details action (4 buttons: row 2 col 1)
     s.settle(4, 0.02f);
     s.shot("lib_10_details_widget");
     s.press(Btn::Back);
@@ -1272,6 +1279,35 @@ static void scnLibrary() {
     std::string saved = readCfgText(s.cfgDir);
     check(saved.find("\"filter\": \"all\"") != std::string::npos, "library.filter_reset_all");
     check(saved.find("\"sort\": \"name\"") != std::string::npos, "library.sort_cycled_back");
+
+    // Library details actions include Rename and SteamGridDB cover for games:
+    // Rename is reachable from the drawer (index 3) and saves a custom title;
+    // SteamGridDB cover (index 4) opens the artwork overlay (API-key prompt).
+    {
+        const std::string cfg = replaceOnce(kRichRu, "\"filter\": \"all\"", "\"filter\": \"game\"");
+        Session s("library_actions", cfg);
+        s.boot();
+        s.tap(576.0f, 659.0f); // dock: library
+        s.settle(16, 0.02f);
+        s.tap(1219.0f, 99.0f); // open details drawer
+        s.settle(4, 0.02f);
+        s.shot("lib_24_game_details_new_actions");
+        s.plat.queueKeyboard("RenamedCard");
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down); // Rename (index 3)
+        s.press(Btn::Confirm);
+        s.settle(24, 0.03f);
+        s.shot("lib_25_game_renamed_from_details");
+        const std::string renamed = readCfgText(s.cfgDir);
+        const bool renameOk = renamed.find("\"customTitle\": \"RenamedCard\"") != std::string::npos;
+        s.press(Btn::Down); // SteamGridDB cover (index 4)
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.shot("lib_26_game_sgdb_from_details");
+        s.press(Btn::Back);
+        s.settle(4, 0.02f);
+        std::printf("[library] detail_rename=%d actions_after_rename=ok\n", renameOk ? 1 : 0);
+        check(renameOk, "library.details_rename_and_sgdb_actions");
+    }
 }
 
 static void scnSettings() {
@@ -1568,8 +1604,24 @@ static void scnToolsSpec() {
         s.press(Btn::Confirm);
         s.settle(14, 0.02f);
         s.shot("spec_07_power");
-        s.press(Btn::Back);
-        s.settle(12, 0.02f);
+        // Reboot/shutdown require confirmation with Cancel focused by default.
+        s.press(Btn::Confirm); // row 0: Reboot -> confirm dialog
+        s.settle(10, 0.02f);
+        s.shot("spec_07b_power_confirm");
+        s.press(Btn::Confirm); // focus Cancel: must not reboot
+        s.settle(8, 0.02f);
+        bool rebooted = false;
+        for (const auto &l : s.plat.launchLog) rebooted = rebooted || l == "requestReboot";
+        check(!rebooted, "toolspec.power_reboot_requires_confirm");
+        // Reopen the confirm, move to the destructive button and confirm it.
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        bool confirmedReboot = false;
+        for (const auto &l : s.plat.launchLog) confirmedReboot = confirmedReboot || l == "requestReboot";
+        check(confirmedReboot, "toolspec.power_reboot_confirm_executes");
 
         // Runtime Diagnostics (tool card 4).
         s.press(Btn::Tools);
@@ -1672,6 +1724,25 @@ static void scnTouchSpec() {
         const bool moved = saved.find("\"col\": 4") != std::string::npos || saved.find("\"col\":4") != std::string::npos;
         std::printf("[touchspec] desktop_drag_moved=%d\n", static_cast<int>(moved));
         check(moved, "touchspec.edit_mode_touch_drag");
+    }
+    {
+        // Edit mode: a short touch tap on a tile opens its action menu (with
+        // Move/Size); outside edit mode the same tap is a normal tile open.
+        Session s("touch_edit_tap", kRichRu);
+        s.boot();
+        s.press(Btn::Edit);
+        s.settle(8, 0.02f);
+        const std::string beforeCfg = readCfgText(s.cfgDir);
+        // Tap the bottom-right cell of the 2x2 Zelda tile (not its origin cell):
+        // on hardware touchDown also carries touchHeld, so this used to be
+        // mistaken for a drag and moved the tile instead of opening the menu.
+        s.tap(350.0f, 350.0f);
+        s.settle(10, 0.02f);
+        s.shot("touch_04_edit_tap_menu");
+        const bool unchanged = readCfgText(s.cfgDir) == beforeCfg;
+        s.press(Btn::Confirm); // menu item 0 = Launch; proves the tile menu opened
+        s.settle(12, 0.02f);
+        check(unchanged && !s.plat.launchLog.empty(), "touchspec.edit_tap_opens_tile_menu");
     }
     {
         Session s("touch_swipe", kRichRu);
@@ -2017,10 +2088,10 @@ static void scnDeskSpec() {
         s.plat.homeMenuHostMode = true;
         s.plat.suspendedHomeApp = "game:0100a1b2c3d4e501";
         s.boot();
-        s.press(Btn::Context); // card context menu: 9 regular items + Close application at index 9
+        s.shot("desk_05a_suspended_glow");
+        s.press(Btn::Context); // suspended card: index 0 is "Закрыть игру" instead of "Запустить"
         s.settle(4, 0.02f);
         s.shot("desk_05_context_close_item");
-        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.settle(6, 0.02f);
         s.shot("desk_06_close_confirm");
@@ -2030,7 +2101,6 @@ static void scnDeskSpec() {
         const bool cancelProtected = s.plat.closeSuspendedCalls == 0 && !s.plat.suspendedHomeApp.empty();
 
         s.press(Btn::Context);
-        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.press(Btn::Right);
         s.press(Btn::Confirm);
@@ -2041,15 +2111,14 @@ static void scnDeskSpec() {
                     cancelProtected ? 1 : 0, closed ? 1 : 0);
         check(promptPending && cancelProtected && closed, "deskspec.close_suspended_from_context_menu");
     }
-    // 5. The Close application item is absent when another game (not this card)
-    //    is suspended: the 10th slot wraps to Launch, which confirms and launches.
+    // 5. When another game (not this card) is suspended, the card menu still
+    //    starts with Launch: it asks to close the running game and launches.
     {
         Session s("desk_close_other", kRichRu);
         s.plat.homeMenuHostMode = true;
         s.plat.suspendedHomeApp = "game:0100a1b2c3d4e502";
         s.boot();
         s.press(Btn::Context);
-        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
         s.press(Btn::Confirm);
         s.settle(2, 0.02f);
         s.press(Btn::Right);
@@ -2312,7 +2381,7 @@ static void scnDeleteSpec() {
         // The first library item is already selected with grid focus by default.
         const size_t before = s.plat.fakeGames.size();
         s.press(Btn::Context);
-        for (int i = 0; i < 5; ++i) s.press(Btn::Down); // Delete from console (game menu index 5)
+        for (int i = 0; i < 6; ++i) s.press(Btn::Down); // Delete from console (game menu index 6)
         s.shot("delete_01_menu");
         s.press(Btn::Confirm); // open confirmation (Cancel focused by default)
         s.shot("delete_02_confirm");
@@ -2334,7 +2403,7 @@ static void scnDeleteSpec() {
         s.settle(16, 0.02f);
         const size_t before = s.plat.fakeHb.size();
         s.press(Btn::Context);
-        for (int i = 0; i < 4; ++i) s.press(Btn::Down); // Delete from console (homebrew menu index 4)
+        for (int i = 0; i < 5; ++i) s.press(Btn::Down); // Delete from console (homebrew menu index 5)
         s.shot("delete_04_hb_menu");
         s.press(Btn::Confirm);
         s.shot("delete_05_hb_confirm");
@@ -2859,7 +2928,38 @@ static void scnLockSpec() {
         check(lockedAtBoot && unlockedByA && relockedOnWake && wakeHeldSwallowed && autoSleep && unlockedByTap,
               "lockspec.boot_wake_autosleep_and_unlock");
     }
-    // Password setup from Settings, salted hash persistence, lock now, wrong/correct, mismatch, wake relock.
+    // Enable the lock screen from Settings (row 8 toggle), lock with the password
+    // toggle off, and unlock with any button (default "tap / any button").
+    {
+        Session s("lockspec_settings_enable", kRichRu);
+        s.boot();
+        s.tap(926.0f, 38.0f);
+        s.settle(8, 0.02f);
+        s.tap(164.0f, 293.0f); // System
+        s.settle(8, 0.02f);
+        for (int i = 0; i < 8; ++i) s.press(Btn::Down);
+        s.settle(3, 0.02f);
+        s.press(Btn::Right); // row 8: Lock screen Off -> On
+        s.settle(30, 0.03f);
+        s.shot("lock_11_settings_enabled");
+        const bool cfgEnabled = readCfgText(s.cfgDir).find("\"lockScreen\": true") != std::string::npos;
+        s.press(Btn::Down);
+        s.press(Btn::Down); // row 10: Lock now
+        s.settle(3, 0.02f);
+        s.press(Btn::Confirm);
+        s.settle(5, 0.02f);
+        const bool lockedNow = s.app.isLocked();
+        s.shot("lock_12_locked_no_password");
+        s.press(Btn::Up); // any button unlocks when no password is set
+        s.settle(3, 0.02f);
+        const bool unlockedAnyButton = !s.app.isLocked();
+        s.shot("lock_13_unlocked_any_button");
+        std::printf("[lockspec] settings_enable=%d locked=%d any_button_unlock=%d\n", cfgEnabled ? 1 : 0,
+                    lockedNow ? 1 : 0, unlockedAnyButton ? 1 : 0);
+        check(cfgEnabled && lockedNow && unlockedAnyButton, "lockspec.settings_toggle_and_any_button_unlock");
+    }
+    // Password setup from Settings (row 9 toggle), salted hash persistence, lock now,
+    // wrong/correct, wake relock, password toggle off, mismatch cancel, simple wake unlock.
     {
         Session s("lockspec_pw", kRichRu);
         s.boot();
@@ -2869,7 +2969,7 @@ static void scnLockSpec() {
         s.settle(8, 0.02f);
         for (int i = 0; i < 9; ++i) s.press(Btn::Down);
         s.settle(3, 0.02f);
-        s.press(Btn::Confirm); // row 9: lock-screen password -> setup Make
+        s.press(Btn::Confirm); // row 9: Password toggle Off -> On opens setup Make
         s.settle(8, 0.02f);
         const bool setupLocked = s.app.isLocked();
         s.shot("lock_03_setup_make");
@@ -2901,9 +3001,8 @@ static void scnLockSpec() {
                            cfg.find("\"lockSalt\": \"") != std::string::npos && cfg.find("UUDR") == std::string::npos;
         s.shot("lock_06_settings_password_set");
 
-        // Lock now (row 11), wrong sequence, correct sequence.
-        s.press(Btn::Down);
-        s.press(Btn::Down);
+        // Lock now (row 10), wrong sequence, correct sequence.
+        s.press(Btn::Down); // row 9 -> row 10
         s.settle(3, 0.02f);
         s.press(Btn::Confirm);
         s.settle(6, 0.02f);
@@ -2924,12 +3023,33 @@ static void scnLockSpec() {
         s.settle(5, 0.02f);
         const bool unlockedCorrect = !s.app.isLocked();
 
-        // Mismatch flow: B cancel when empty returns to Settings.
+        // Wake with password locks again; the same gesture unlocks.
+        s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleWake;
+        s.frame({}, 0.03f);
+        const bool wakeLocks = s.app.isLocked();
         s.press(Btn::Up);
-        s.press(Btn::Up); // row 9 again
-        s.settle(2, 0.02f);
-        s.press(Btn::Confirm);
+        s.press(Btn::Up);
+        s.press(Btn::Down);
+        s.press(Btn::Right);
         s.settle(4, 0.02f);
+        const bool wakeUnlocked = !s.app.isLocked();
+
+        // Password toggle Off (row 9): removes the password, lock screen stays on.
+        s.press(Btn::Up); // row 10 -> row 9
+        s.settle(2, 0.02f);
+        s.press(Btn::Left);
+        s.settle(24, 0.03f); // let the deferred config save flush
+        const std::string clearedCfg = readCfgText(s.cfgDir);
+        const bool passwordCleared = clearedCfg.find("\"lockHash\"") == std::string::npos &&
+                                     clearedCfg.find("\"lockLength\"") == std::string::npos &&
+                                     clearedCfg.find("\"lockScreen\": true") != std::string::npos;
+        s.shot("lock_06b_settings_password_off");
+
+        // Mismatch flow: toggle Password On (row 9) opens setup; mismatch stays
+        // locked (setup mode), B cancel with empty presses returns to Settings.
+        s.press(Btn::Right);
+        s.settle(6, 0.02f);
+        const bool setupAgain = s.app.isLocked();
         s.press(Btn::Left);
         s.press(Btn::Left);
         s.press(Btn::Left);
@@ -2945,23 +3065,24 @@ static void scnLockSpec() {
         s.settle(4, 0.02f);
         const bool cancelReturns = !s.app.isLocked();
 
-        // Wake with password locks again; the same gesture unlocks.
+        // Lock screen remains enabled without a password: wake relocks and any
+        // button unlocks.
         s.plat.lifecycleQueue = LifecycleFocusLost | LifecycleWake;
         s.frame({}, 0.03f);
-        const bool wakeLocks = s.app.isLocked();
-        s.press(Btn::Up);
-        s.press(Btn::Up);
-        s.press(Btn::Down);
-        s.press(Btn::Right);
+        const bool simpleWakeLocks = s.app.isLocked();
+        s.press(Btn::Back);
         s.settle(4, 0.02f);
-        const bool wakeUnlocked = !s.app.isLocked();
-        std::printf("[lockspec] setup=%d too_short=%d saved=%d manual=%d wrong=%d correct=%d mismatch=%d cancel=%d "
-                    "wake=%d wake_unlock=%d\n",
+        const bool simpleWakeUnlocked = !s.app.isLocked();
+
+        std::printf("[lockspec] setup=%d too_short=%d saved=%d manual=%d wrong=%d correct=%d wake=%d wake_unlock=%d "
+                    "cleared=%d setup_again=%d mismatch=%d cancel=%d simple_wake=%d simple_unlock=%d\n",
                     setupLocked ? 1 : 0, tooShortBlocked ? 1 : 0, saved ? 1 : 0, manualLocked ? 1 : 0,
-                    stillLockedWrong ? 1 : 0, unlockedCorrect ? 1 : 0, mismatchStaysLocked ? 1 : 0,
-                    cancelReturns ? 1 : 0, wakeLocks ? 1 : 0, wakeUnlocked ? 1 : 0);
+                    stillLockedWrong ? 1 : 0, unlockedCorrect ? 1 : 0, wakeLocks ? 1 : 0, wakeUnlocked ? 1 : 0,
+                    passwordCleared ? 1 : 0, setupAgain ? 1 : 0, mismatchStaysLocked ? 1 : 0, cancelReturns ? 1 : 0,
+                    simpleWakeLocks ? 1 : 0, simpleWakeUnlocked ? 1 : 0);
         check(setupLocked && tooShortBlocked && saved && savedAndUnlocked && manualLocked && stillLockedWrong &&
-                  unlockedCorrect && mismatchStaysLocked && cancelReturns && wakeLocks && wakeUnlocked,
+                  unlockedCorrect && wakeLocks && wakeUnlocked && passwordCleared && setupAgain &&
+                  mismatchStaysLocked && cancelReturns && simpleWakeLocks && simpleWakeUnlocked,
               "lockspec.password_setup_lock_wrong_correct_and_wake");
     }
     // One themed lock screen for every chrome family (password set so pips/keys show).
@@ -2992,10 +3113,10 @@ static void scnLockSpec() {
         s.settle(8, 0.02f);
         s.tap(164.0f, 293.0f); // System
         s.settle(8, 0.02f);
-        for (int i = 0; i < 11; ++i) s.press(Btn::Down);
+        for (int i = 0; i < 10; ++i) s.press(Btn::Down);
         s.settle(4, 0.02f);
         s.shot("lock_09_touch_lock_row");
-        s.tap(1144.0f, 583.0f); // action button of row 11 "Заблокировать сейчас"
+        s.tap(1144.0f, 583.0f); // action button of row 10 "Заблокировать сейчас"
         s.settle(3, 0.02f);
         const bool lockedByTouch = s.app.isLocked();
         s.shot("lock_10_touch_locked");

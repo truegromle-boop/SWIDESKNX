@@ -73,29 +73,33 @@ SANITIZE=1 HOSTBUILD_DIR=hostbuild/ci-asan bash tools/run_host_tests.sh
 
 ### Сценарии
 
-В 1.8.6 новых host-сценариев нет (изменения в Switch/libcurl/log модулях),
-но в `selftest` добавлены проверки `logring.*` и `updateretry.*`; существующие
-сценарии остаются, включая `stockapplet.*`, `deskspec`, `systemspec` и
-остальные, и должны оставаться зелёными.
+В 1.8.7 новых host-сценариев нет: проверки добавлены в существующие сценарии
+(`library.details_rename_and_sgdb_actions`, `lockspec.settings_toggle_and_any_button_unlock`,
+`touchspec.edit_tap_opens_tile_menu`, `toolspec.power_reboot_requires_confirm`,
+`toolspec.power_reboot_confirm_executes`);
+вместе с `logring.*`/`updateretry.*`/`stockapplet.*`, `deskspec`, `systemspec`
+и остальными сценариями они должны оставаться зелёными. В 1.8.6 в `selftest`
+были добавлены `logring.*` и `updateretry.*`.
 
 `first` (онбординг ru↔en, тема/масштаб, game-first стол без авто-виджетов,
 запуск игры), `rich` (меню карточки, размеры, обложки, детали, edit mode,
 столы, ошибки запуска), `edit` (перенос в edit mode), `launch` (запуск игры и
 Homebrew + chain-load quit), `library` (фильтры L/R, карточка Lost Quest,
 шторка деталей, запуск/ошибка, детали, виджет, поиск RU/EN, пустой результат,
-сброс, rescan, сортировка, скролл, меню, «На стол»), `settings` (разделы,
+сброс, rescan, сортировка, скролл, меню, «На стол», Rename/SteamGridDB в шторке), `settings` (разделы,
 тема/акцент/обои, язык EN, сохранение + `.bak`), `confirm`, `dm` (менеджер
 столов, добавление/переименование/удаление), `themes`, `profiles` (галерея,
 контроллеры, выбор профиля, запуск с UID, title-override note), `toolspec`
 (Tools, Quick Settings, Add Widgets, Power, Diagnostics, фильтры Recent/
-Favorites, настройки), `touchspec` (drag в edit mode, свайп библиотеки),
+Favorites, настройки; подтверждение Power reboot), `touchspec` (drag и короткий тап-меню в edit mode, свайп библиотеки),
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
 profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
 controller carry, mid-slide, short swipe ignored), `deskspec` (свайпы между
 рабочими столами влево/вправо и зацикливание, игнорирование вертикального
 скраба, подтверждение запуска другой игры при свёрнутой и отмена, запуск той же
-игры без подтверждения, «Закрыть приложение» в контекстном меню карточки с
-отменой по умолчанию и отсутствие пункта у чужой карточки), `deletespec` (game uninstall
+игры без подтверждения, «Закрыть игру» первым пунктом контекстного меню
+свёрнутой карточки вместо «Запустить» с отменой по умолчанию и отсутствие
+пункта у чужой карточки), `deletespec` (game uninstall
 and homebrew file deletion via library context menu/confirm), `menuspec`
 (Settings → System → «Меню и лаунчер»: отмена по умолчанию в диалоге,
 установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы;
@@ -129,7 +133,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.6)
+## 2. Чек-лист проверки на консоли (1.8.7)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -205,17 +209,18 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.6):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.7):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.6 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.7 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
-    `qlaunch: foreground` (1.8.3: синхронизация с реальным focus state, а не
-    ожидание сообщения AM — иначе был чёрный экран после перезагрузки).
+    `qlaunch: foreground focus=...` (1.8.3: синхронизация с реальным focus
+    state, а не ожидание сообщения AM — иначе был чёрный экран после
+    перезагрузки).
     Если консоль всё же загрузилась в чёрный экран: выключить, вынуть SD, с
     компьютера удалить `atmosphere/contents/0100000000001000` и
     `switch/DeskNX/qlaunch.installed`, вставить SD обратно.
@@ -223,7 +228,27 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     **фоновый рендер (1.8.6):** пока игра на переднем плане, после
     `qlaunch: background` в логе НЕ должно быть строк `main: perf`; после HOME
     (`qlaunch: foreground`) строки `main: perf` возобновляются, это
-    подтверждает, что qlaunch не рендерит в фоне. **Живой лог для FTP:**
+    подтверждает, что qlaunch не рендерит в фоне.
+    **Передача экрана и чёрные рамки (1.8.7):** перед запуском игры на экране
+    должен быть полностью тёмный экран «Запуск…» (1.8.7 ждёт 0.18 с, чтобы
+    переход завершился); в логе после `launch: executing` ищите
+    `qlaunch: request-to-display handling rc=0x00000000` (в `qlInitHost`),
+    `qlaunch: transition buffer cleared stage=launch`, `qlaunch: applet msg=51
+    focus=...` и `qlaunch: approve display` (если AM прислал
+    `AppletMessage_RequestToDisplay`),
+    `qlaunch: preselected user parameter sent uid=...` (для игры, принимающей
+    пользователя), `qlaunch: app started`, `qlaunch: background focus=...`,
+    `main: present stopped for foreground handoff` (однократно) и строки
+    `qlaunch: applet msg=<n> focus=<state>` (`focus=` — кэш libnx, обновляемый
+    по сообщению 15, поэтому в строках сообщений 1/2 он может отставать на
+    один шаг). Если чёрные полосы сверху/снизу
+    (или меню в центре) всё ещё видны, зафиксируйте: видны ли они сразу после
+    A, во время заставки игры или всю сессию; что в центре — рабочий стол,
+    тёмный экран «Запуск…» или сама игра; портатив или ТВ; все ли игры;
+    приложите фото/видео и свежий `desknx-live.log`/`desknx.log`. Запуск той же
+    игры после HOME (resume) также должен писать `qlaunch: transition buffer
+    cleared stage=resume`.
+    **Живой лог для FTP:**
     во время работы qlaunch по FTP доступен
     `/switch/DeskNX/desknx-live.log` (обновляется в пределах ~15 с после
     появления новых строк; `logTick()` главного цикла проверяет это и пока
@@ -238,7 +263,8 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     запуск другой игры при свёрнутой (диалог «Запуск этой игры закроет
     <название>. Запустить?», «Отмена» по умолчанию; Right + A — закрытие
     прежней и запуск новой, в логе `qlaunch: stopping app`), контекстное меню
-    карточки свёрнутой игры содержит «Закрыть приложение» (у других карточек
+    карточки свёрнутой игры начинается с «Закрыть игру» вместо «Запустить»
+    (дублирующего пункта «Закрыть приложение» внизу нет, у других карточек
     пункта нет) с подтверждением и логом `qlaunch: closing suspended app by
     user` / `qlaunch: stopping app`, выход игры в HOME, запуск Homebrew (в логе
     `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
@@ -247,7 +273,9 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `atmosphere/contents/010000000000100D/exefs/` должны исчезнуть после
     выхода, системный Album должен открываться как обычно), Home по время
     Homebrew, сон/пробуждение (Power → «Сон консоли», лог
-    `qlaunch: sleep sequence`), Power → «Перезагрузка/Выключение».
+    `qlaunch: sleep sequence`), Power → «Перезагрузка/Выключение» (1.8.7:
+    сначала диалог подтверждения с «Отменой» по умолчанию; подтверждение
+    пишет `app: power reboot|shutdown ok=1`).
     **Штатные апплеты (1.8.5):** из Settings → «Функции Switch» открыть
     «Альбом», «Контроллеры», «Mii-редактор» и «Профиль пользователя»: в логе
     `qlaunch: stock applet started kind=album|controllers|mii|profile`, апплет
@@ -297,7 +325,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
     Ручной путь обновления через `/switch/de/...` и «Меню и лаунчер» остаётся.
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.6 кнопка проверит v1.8.6 и покажет «последняя версия».
+    выхода 1.8.7 кнопка проверит v1.8.7 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -319,20 +347,24 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     «Альбом», «Контроллеры», «Mii-редактор», «Профиль пользователя». В логе
     `platform: openSystemSettings sams=0xB result=1`, `platform: openMiiEditor`,
     `platform: openUserProfile`, `app: openSystemSettings result=...`.
-18. **Экран блокировки (1.8.3):** Settings → System: «Экран блокировки» →
-    Вкл; «Пароль экрана блокировки» → ввести 4–8 нажатий стрелками (A —
-    готово, B — стереть/отмена), повторить, проверить тост «Пароль
-    установлен» и что в `config.json` есть только `lockSalt`/`lockHash`/
-    `lockLength`, без последовательности. «Заблокировать сейчас» — экран
-    блокировки в оформлении текущей темы (Glass/SOCOMA/Win98/macOS/PSP/
-    Switch/Vita): часы, дата, батарея, аватар/имя профиля; неверный пароль —
-    «Неверный пароль», верный — вход; B стирает; при выключенном пароле A или
-    тап входят. Проверить блокировку при перезапуске с включённым «Экран
-    блокировки» и после сна/пробуждения (в host-режиме `qlaunch: wake`,
-    `app: lifecycle wake`, `app: lock screen locked reason=wake`), авто-сон
-    через ~20 с (`app: lock screen idle auto-sleep`). Забыли пароль — удалить
-    поля `lockSalt`/`lockHash`/`lockLength` из `config.json` (или сбросить
-    пароль до блокировки).
+18. **Экран блокировки (1.8.3, настройки/поведение 1.8.7):** Settings → System:
+    строка 8 «Экран блокировки» (тумблер Вкл/Выкл, работает и тачем, и
+    Left/Right/A), строка 9 «Пароль» (отдельный тумблер: Вкл запускает ввод
+    4–8 нажатий стрелками D-Pad — A готово, B стереть/отмена — и включает
+    экран блокировки; Off удаляет пароль и оставляет экран блокировки
+    включённым), строка 10 «Заблокировать сейчас». После ввода пароля проверьте тост «Пароль установлен» и что в
+    `config.json` есть только `lockSalt`/`lockHash`/`lockLength`, без
+    последовательности. **По умолчанию без пароля** при включённом экране
+    блокировки на экране написано «Нажмите на экран или любую кнопку»:
+    разблокируют тап в любом месте экрана или любая кнопка (A/B/X/Y/D-pad и
+    др.). С паролем экран в оформлении текущей темы (Glass/SOCOMA/Win98/macOS/
+    PSP/Switch/Vita): часы, дата, батарея, аватар/имя профиля; неверный
+    пароль — «Неверный пароль», верный — вход; B стирает. Проверить блокировку
+    при перезапуске с включённым «Экран блокировки» и после сна/пробуждения (в
+    host-режиме `qlaunch: wake`, `app: lifecycle wake`, `app: lock screen locked
+    reason=wake`), авто-сон через ~20 с (`app: lock screen idle auto-sleep`).
+    Забыли пароль — удалить поля `lockSalt`/`lockHash`/`lockLength` из
+    `config.json` (пароль не восстанавливается).
 19. **Темы:** бегло все 10 тем — Win98 (фаски/синие плашки/без градиентов на
     хроме), macOS (светлые карточки, меню-бар, светофор), Switch (плоский
     тёмный, круги в доке, циановый заголовок), Vita (небо/облака, полноразмерные
@@ -341,17 +373,67 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     SOCOMA (Apple-dark), стеклянные пресеты. Выделение карточек — мягкое
     свечение accent→accent2 во всех темах, включая Win98 (оверлей фокуса поверх
     плоского хрома), а не толстая обводка.
+20. **Пользовательские изменения 1.8.7 (меню, библиотека, edit mode, свайп,
+    профиль):**
+    - **Контекстное меню карточки вне edit mode:** только «Запустить» (у
+      свёрнутой запущенной игры — «Закрыть игру» первым пунктом вместо
+      «Запустить», без дубля внизу), «В избранное/Убрать из избранного»,
+      «Обложка…», «Сведения», «Убрать с рабочего стола». Пунктов
+      «Переместить на стол…», «Размер…», «Переименовать» и «Обложка
+      SteamGridDB…» здесь нет; длинные подписи не обрезаны.
+    - **Edit mode:** ZL → X на плитке (или короткий тап по любой ячейке плитки
+      в edit mode, не только по её верхнему левому углу) открывает то же меню
+      с добавленными «Переместить на стол…» и
+      «Размер…»; перетаскивание плитки пальцем по-прежнему перемещает её;
+      размер/перемещение вне edit mode недоступны (A на виджете открывает
+      «Сведения», а не выбор размера).
+    - **Библиотека:** в шторке «Сведения» у игры есть кнопки «Запустить» /
+      «Закрыть игру» (для свёрнутой), «В избранное», «На стол…»,
+      «Переименовать», «Обложка SteamGridDB» (полная подпись) и «Сведения»; у
+      Homebrew — без SteamGridDB, строка «Путь» не обрезана; у виджета —
+      «На стол…», «Переименовать», «В избранное», «Сведения». В меню игры
+      (X/⋯) есть «Переименовать» и «Обложка SteamGridDB…». Двойной тап/клик по
+      свёрнутой игре в сетке возобновляет её (не открывает подтверждение
+      закрытия).
+    - **Свёрнутая игра:** вокруг её карточки на рабочем столе (и в сетке
+      библиотеки) видно сильное зелёно-мятное свечение независимо от фокуса,
+      даже когда фокус на другой плитке; после «Закрыть игру» или выхода игры
+      свечение исчезает. На зелёных обоях проверьте, что ореол всё равно
+      заметен.
+    - **Свайп и Reduced Motion:** при включённом Reduced Motion (как в текущем
+      конфиге консоли) свайп по рабочему столу и L/R дают заметный плавный
+      кроссфейд ~0.20 с (раньше ~0.11 с выглядел мгновенным); при выключенном
+      Reduced Motion — слайд полосы контента 0.20 с в сторону свайпа; при
+      «Анимации: выкл» — мгновенно.
+    - **Профиль:** выбор профиля в топбаре сохраняется, запуск игры в qlaunch
+      host идёт от выбранного uid (в логе `qlaunch: launch app ... uid=...`,
+      `qlaunch: preselected user parameter sent uid=...`, `qlaunch: app started
+      ... uid=...`); в пикере предупреждение о title override полностью видно
+      в панели.
+    - **Питание:** в Power меню «Перезагрузка консоли» и «Выключение» сначала
+      показывают диалог подтверждения с «Отменой» по умолчанию; A на «Отмене»
+      закрывает диалог и возвращает в Power-меню без перезагрузки/выключения,
+      Right + A выполняет действие.
+    - **Прочее:** тач-тумблеры настроек (включая «Масштаб UI», теперь Choice)
+      переключаются корректно; в диалогах подтверждения при фокусе на
+      «Отмене» подсказка показывает «A / B — отмена».
 
 ## 3. Лог и отчёт
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; живой лог для FTP во время работы (включая qlaunch host):
   `sdmc:/switch/DeskNX/desknx-live.log` (закрытый файл, хвост последних
-  64 КиБ, обновляется ~15 с, пишется на старте и при выходе); отчёт
-  диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.6 log start`, `main: start version=1.8.6
-  build=...`, `qlaunch: start version=1.8.6`, `qlaunch: initial focus=`,
-  `qlaunch: host ready`, `platform: serial check state=`, `update: check ok`,
+  64 КиБ; пишется на старте, в пределах ~15 с после новых строк, в том числе
+  в фоне qlaunch, и при выходе); отчёт диагностики — `diagnostics.txt`.
+- Полезные маркеры: `=== DeskNX 1.8.7 log start`, `main: start version=1.8.7
+  build=...`, `qlaunch: start version=1.8.7`, `qlaunch: initial focus=`,
+  `qlaunch: host ready`, `qlaunch: request-to-display handling`,
+  `qlaunch: applet msg=`, `qlaunch: approve display`,
+  `qlaunch: transition buffer cleared stage=launch|resume`,
+  `qlaunch: preselected user parameter sent uid=`,
+  `main: present stopped for foreground handoff`,
+  `app: power reboot|shutdown ok=`, `launch: executing`,
+  `platform: serial check state=`, `update: check ok`,
   `update: download begin`, `update: download retry`, `update: download fail`,
   `update: download ok`, `update: digest ok`, `update: install ok`,
   `update: job finished`, `app: lock screen locked reason=`,

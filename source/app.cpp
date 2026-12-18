@@ -20,6 +20,10 @@ constexpr float kDesktopTouchLongPressSec = 2.0f;
 constexpr float kDesktopSwipeThreshold = 72.0f;
 constexpr float kDesktopSwipeAxisRatio = 1.2f;
 constexpr float kDesktopTouchSlop = 18.0f;
+// Touch movement allowed while a tap on an edit-mode tile is still a tap.
+// Hardware sets touchHeld on the touchDown frame too, so the first frames must
+// not re-derive the tile cell from the finger position.
+constexpr float kEditTouchSlop = 24.0f;
 
 bool stripInt(const std::string &s, const char *prefix, int &out) {
     size_t n = std::strlen(prefix);
@@ -1133,6 +1137,7 @@ void App::handleInput(const RawInput &input, float dt) {
         desktopSwipeActive_ = false;
         editTouchDrag_ = false;
         editTouchMoved_ = false;
+        editTouchTapCandidate_ = false;
         const bool contentTouch = input.touchY >= 90.0f && input.touchY <= 628.0f;
         if (overlay_ == Overlay::None && screen_ == Screen::Library && libFocus_ != LibFocus::Toolbar &&
             input.touchX >= 65.0f && input.touchX <= 795.0f && input.touchY >= 152.0f && input.touchY <= 612.0f) {
@@ -1151,6 +1156,9 @@ void App::handleInput(const RawInput &input, float dt) {
                         beginHeldCard(cardIdx);
                         editTouchDrag_ = true;
                         editTouchMoved_ = false;
+                        editTouchTapCandidate_ = true;
+                        editTouchStartX_ = input.touchX;
+                        editTouchStartY_ = input.touchY;
                     } else {
                         int col = 0, row = 0;
                         editCellAtPoint(input.touchX, input.touchY, col, row);
@@ -1252,6 +1260,7 @@ void App::handleInput(const RawInput &input, float dt) {
                     editMode_ = true;
                     heldCard_ = -1;
                     heldOrigDesktop_ = -1;
+                    editTouchTapCandidate_ = false;
                     beginHeldCard(idx);
                     editTouchDrag_ = true;
                     editTouchMoved_ = false;
@@ -1264,7 +1273,17 @@ void App::handleInput(const RawInput &input, float dt) {
 
     if (input.touchHeld && editTouchDrag_ && overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ &&
         heldCard_ >= 0) {
-        updateHeldDragFromTouch(input.touchX, input.touchY, true);
+        bool candidateTap = false;
+        if (editTouchTapCandidate_) {
+            const float dx = input.touchX - editTouchStartX_;
+            const float dy = input.touchY - editTouchStartY_;
+            if (std::fabs(dx) <= kEditTouchSlop && std::fabs(dy) <= kEditTouchSlop) {
+                candidateTap = true;
+            } else {
+                editTouchTapCandidate_ = false;
+            }
+        }
+        if (!candidateTap) updateHeldDragFromTouch(input.touchX, input.touchY, true);
     }
 
     if (input.touchUp) {
@@ -1303,10 +1322,31 @@ void App::handleInput(const RawInput &input, float dt) {
             if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
                 const bool moved = editTouchMoved_ && (config_.activeDesktop != heldOrigDesktop_ ||
                                                        editCursorCol_ != heldOrigCol_ || editCursorRow_ != heldOrigRow_);
+                const bool tapLike = editTouchTapCandidate_ && !editTouchMoved_ &&
+                                     std::fabs(input.touchX - editTouchStartX_) <= kEditTouchSlop &&
+                                     std::fabs(input.touchY - editTouchStartY_) <= kEditTouchSlop;
                 if (moved) {
                     if (!dropHeldCard()) {
                         showToast(tr("Сюда плитка не помещается", "The tile does not fit here"), 2);
                         editCancelHeld();
+                    }
+                } else if (tapLike) {
+                    // A short tap on a tile in edit mode opens its action menu
+                    // (Move/Size live there only in edit mode), so touch-only
+                    // players can reach Move and Size too.
+                    const int tapIdx = heldCard_;
+                    const int tapDesk = heldOrigDesktop_;
+                    editCancelHeld();
+                    if (!config_.desktops.empty() && tapDesk == config_.activeDesktop && tapIdx >= 0) {
+                        Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                        if (tapIdx < static_cast<int>(d.cards.size())) {
+                            const Card &c = d.cards[static_cast<size_t>(tapIdx)];
+                            deskFocusIndex_ = tapIdx;
+                            editCursorCol_ = c.col;
+                            editCursorRow_ = c.row;
+                            RectF r = cardScreenRect(c);
+                            openCardContext(tapIdx, r.x + r.w * 0.55f, r.y + 40.0f);
+                        }
                     }
                 } else {
                     editCancelHeld();
@@ -1317,6 +1357,7 @@ void App::handleInput(const RawInput &input, float dt) {
             }
             editTouchDrag_ = false;
             editTouchMoved_ = false;
+            editTouchTapCandidate_ = false;
         }
     }
     if (pressed) navigate(pressed);
@@ -2031,10 +2072,7 @@ void App::handleAction(const std::string &action) {
             libDetailAction_ = 0;
             ensureGridVisible();
             dirty_ = true;
-            if (was) {
-                const LibraryItem *sel = selectedLibraryItem();
-                if (sel) performDetailAction(0);
-            }
+            if (was) activateLibrary(); // double tap/click keeps its primary action (launch/resume, widget add)
             return;
         }
         if (startsWith(rest, "detail:")) {
@@ -2153,6 +2191,7 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
         touchScrollAccum_ = 0.0f;
         editTouchDrag_ = false;
         editTouchMoved_ = false;
+        editTouchTapCandidate_ = false;
         desktopTouchPending_ = false;
         desktopTouchIndex_ = -1;
         desktopTouchHold_ = 0.0f;
@@ -2284,8 +2323,18 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         if (config_.animations && overlay_ == Overlay::None && !transActive_ && !launching_) {
             if (screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
                 const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
-                const int cnt = static_cast<int>(config_.desktops[static_cast<size_t>(di)].cards.size());
+                const Desktop &d = config_.desktops[static_cast<size_t>(di)];
+                const int cnt = static_cast<int>(d.cards.size());
                 glowVisible = deskFocusIndex_ >= 0 && deskFocusIndex_ < cnt;
+                const std::string suspendedId = platform_.suspendedHomeAppId();
+                if (!suspendedId.empty()) {
+                    for (const Card &card : d.cards) {
+                        if (card.itemId == suspendedId) {
+                            glowVisible = true;
+                            break;
+                        }
+                    }
+                }
             } else if (screen_ == Screen::Library) {
                 glowVisible = !libSelectedId_.empty();
             }
@@ -2352,7 +2401,10 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
         }
     }
 
-    if (launching_ && launchElapsed_ >= 0.11f) executeLaunch();
+    // Wait long enough for the fade into the Launching overlay (max ~0.12 s)
+    // to finish so the last buffer presented before the foreground handoff is
+    // the complete dark launch screen, never a half-faded desktop frame.
+    if (launching_ && launchElapsed_ >= 0.18f) executeLaunch();
 
     // Frame-work telemetry for diagnostics (excludes the 60 Hz sleep in main).
     const float workMs =

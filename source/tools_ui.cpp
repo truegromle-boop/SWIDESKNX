@@ -456,6 +456,23 @@ void App::navigatePowerMenu(uint32_t p) {
 
 void App::activatePowerItem(int index) {
     const bool host = platform_.isHomeMenuHost();
+    auto confirmPower = [&](bool reboot) {
+        ConfirmState cs;
+        cs.title = reboot ? tr("Перезагрузить консоль?", "Reboot console?") : tr("Выключить консоль?", "Shut down console?");
+        cs.message = reboot
+                          ? tr("Консоль перезагрузится. Несохранённый прогресс в запущенных играх может быть потерян.",
+                               "The console will reboot. Unsaved progress in running games may be lost.")
+                          : tr("Консоль выключится. Несохранённый прогресс в запущенных играх может быть потерян.",
+                               "The console will shut down. Unsaved progress in running games may be lost.");
+        cs.confirmLabel = reboot ? tr("Перезагрузить", "Reboot") : tr("Выключить", "Shut down");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = reboot ? ConfirmAction::PowerReboot : ConfirmAction::PowerShutdown;
+        cs.destructive = true;
+        cs.showCancel = true;
+        cs.focus = 1; // Cancel is the default for destructive power actions
+        cs.returnTo = Overlay::Power;
+        openConfirm(cs);
+    };
     if (host) {
         if (index == 0) {
             saveConfig();
@@ -467,46 +484,18 @@ void App::activatePowerItem(int index) {
                       ok ? 1 : 2);
             dirty_ = true;
         } else if (index == 1) {
-            saveConfig();
-            flushConfigSave();
-            const bool ok = platform_.requestReboot();
-            overlay_ = Overlay::None;
-            showToast(ok ? tr("Запрошена перезагрузка консоли", "Console reboot requested")
-                         : tr("Система отклонила запрос перезагрузки", "The system rejected the reboot request"),
-                      ok ? 1 : 2);
-            dirty_ = true;
+            confirmPower(true);
         } else if (index == 2) {
-            saveConfig();
-            flushConfigSave();
-            const bool ok = platform_.requestShutdown();
-            overlay_ = Overlay::None;
-            showToast(ok ? tr("Запрошено выключение консоли", "Console shutdown requested")
-                         : tr("Система отклонила запрос выключения", "The system rejected the shutdown request"),
-                      ok ? 1 : 2);
-            dirty_ = true;
+            confirmPower(false);
         } else if (index == 3) {
             requestReturnToSystemLauncher(Overlay::Power);
         }
         return;
     }
     if (index == 0) {
-        saveConfig();
-        flushConfigSave();
-        const bool ok = platform_.requestReboot();
-        overlay_ = Overlay::None;
-        showToast(ok ? tr("Запрошена перезагрузка консоли", "Console reboot requested")
-                     : tr("Система отклонила запрос перезагрузки", "The system rejected the reboot request"),
-                  ok ? 1 : 2);
-        dirty_ = true;
+        confirmPower(true);
     } else if (index == 1) {
-        saveConfig();
-        flushConfigSave();
-        const bool ok = platform_.requestShutdown();
-        overlay_ = Overlay::None;
-        showToast(ok ? tr("Запрошено выключение консоли", "Console shutdown requested")
-                     : tr("Система отклонила запрос выключения", "The system rejected the shutdown request"),
-                  ok ? 1 : 2);
-        dirty_ = true;
+        confirmPower(false);
     } else if (index == 2) {
         saveConfig();
         flushConfigSave();

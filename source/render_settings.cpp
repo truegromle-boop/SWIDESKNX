@@ -95,7 +95,7 @@ std::vector<GuideCard> guideCards() {
                       {"L3", "Инструменты и быстрые настройки", "Tools and quick settings"}}});
     cards.push_back({Icon::Move, "Режим редактирования", "Edit mode",
                      {{"A", "Взять или положить плитку", "Pick up or drop a tile"},
-                      {"X", "Размер плитки (для курсора)", "Tile size (on cursor)"},
+                      {"X", "Действия с плиткой (меню)", "Tile actions (menu)"},
                       {"D-Pad", "Двигать курсор или плитку", "Move cursor or tile"},
                       {"Y", "В избранное", "Toggle favorite"},
                       {"B", "Отмена, затем «Готово»", "Cancel, then \u00abDone\u00bb"},

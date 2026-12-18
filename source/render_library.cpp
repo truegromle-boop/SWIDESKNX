@@ -467,6 +467,22 @@ void App::drawLibraryGrid(Canvas &c, const RectF &area) {
         const float inten = baseI * std::max(0.30f, ph);
         drawSelectionGlow(c, RectF{sx, sy, kCardW, kCardH}, fitR, pal_.accent, pal_.accent2, inten, 12.0f);
     }
+    // Suspended running game: strong green halo in the library grid as well.
+    {
+        const std::string suspendedId = platform_.suspendedHomeAppId();
+        if (!suspendedId.empty()) {
+            for (int i = 0; i < n; ++i) {
+                if (visible_[static_cast<size_t>(i)] != suspendedId) continue;
+                const float sx = area.x + static_cast<float>(i % kLibCols) * kPitchX;
+                const float sy = area.y + static_cast<float>(i / kLibCols) * kPitchY - scrollRows * kPitchY;
+                if (sy >= area.y - 6.0f && sy + kCardH <= area.y + area.h + 6.0f) {
+                    const float fitR = (pal_.chrome == ThemeChrome::Vita) ? 16.0f : 18.0f;
+                    drawSuspendedGlow(c, RectF{sx, sy, kCardW, kCardH}, fitR, 22.0f);
+                }
+                break;
+            }
+        }
+    }
 
     // Hit regions (screen coordinates, clamped to the grid area).
     for (int i = 0; i < n; ++i) {
@@ -533,9 +549,13 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
     const bool pending = sel->pending;
     const bool unavailable = !pending && !sel->available;
     const bool isWidget = sel->type == ObjType::Widget;
+    const bool suspended = !isWidget && sel->type == ObjType::Game && platform_.suspendedHomeAppId() == sel->id;
+    const int actionCount = detailActionCount(*sel);
+    const int actionRows = (actionCount + 1) / 2;
 
-    // Preview.
-    RectF prev{ix, contentY, iw, 132.0f};
+    // Preview (slightly shorter when the action grid needs three rows, so
+    // info rows such as the Homebrew path keep their space).
+    RectF prev{ix, contentY, iw, actionRows >= 3 ? 112.0f : 132.0f};
     if (isWidget) {
         Card tmpCard;
         tmpCard.itemId = sel->id;
@@ -615,7 +635,8 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
     TextStyle ls{FontWeight::Regular, 12.2f, pal_.textFaint};
     TextStyle vs{FontWeight::Medium, 12.7f, pal_.text};
     const float lx = ix, vx = ix + 82.0f, vw = iw - 82.0f;
-    const float actionsTop = panel.bottom() - pad - (2.0f * 40.0f + 6.0f);
+    const float actionsTop =
+        panel.bottom() - pad - (static_cast<float>(actionRows) * 40.0f + static_cast<float>(std::max(0, actionRows - 1)) * 6.0f);
     auto infoRow = [&](float y, const std::string &label, const std::string &value, RGBA valueCol) {
         if (y + 19.0f > actionsTop - 4.0f) return;
         textVL(c, lx, y, 20.0f, ls, label);
@@ -668,14 +689,23 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
     };
     std::vector<Action> acts;
     const std::string favLabel = fav ? tr("Из избранного", "Unfavorite") : tr("В избранное", "Favorite");
-    if (!isWidget) {
-        acts.push_back({Icon::Play, sel->available && !sel->pending, tr("Запустить", "Launch")});
-        acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
+    if (isWidget) {
         acts.push_back({Icon::Home, true, tr("На стол…", "Add to desktop…")});
+        acts.push_back({Icon::Edit, true, tr("Переименовать", "Rename")});
+        acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
         acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
     } else {
-        acts.push_back({Icon::Home, true, tr("На стол…", "Add to desktop…")});
+        if (suspended) {
+            acts.push_back({Icon::Close, true, tr("Закрыть игру", "Close game")});
+        } else {
+            acts.push_back({Icon::Play, sel->available && !sel->pending, tr("Запустить", "Launch")});
+        }
         acts.push_back({fav ? Icon::StarFilled : Icon::Star, true, favLabel});
+        acts.push_back({Icon::Home, true, tr("На стол…", "Add to desktop…")});
+        acts.push_back({Icon::Edit, true, tr("Переименовать", "Rename")});
+        if (sel->type == ObjType::Game) {
+            acts.push_back({Icon::Sparkles, true, tr("Обложка SteamGridDB", "SteamGridDB cover")});
+        }
         acts.push_back({Icon::Info, true, tr("Сведения", "Details")});
     }
     const float gap = 6.0f;
@@ -700,7 +730,9 @@ void App::drawLibraryDetails(Canvas &c, const RectF &panel) {
         RGBA ink = (focused && en) ? pal_.onAccent : (en ? pal_.text : pal_.textFaint);
         drawIcon(c, act.icon, bx + 18.0f, by + btnH * 0.5f, 14.0f, ink);
         TextStyle bts{FontWeight::SemiBold, 12.4f, ink};
-        text_.drawEllipsized(c, bx + 32.0f, by + (btnH - text_.lineHeight(bts.weight, bts.size)) * 0.5f, btnW - 40.0f, bts,
+        const float labelAvail = btnW - 40.0f;
+        while (bts.size > 10.2f && text_.width(bts, act.label) > labelAvail) bts.size -= 0.4f;
+        text_.drawEllipsized(c, bx + 32.0f, by + (btnH - text_.lineHeight(bts.weight, bts.size)) * 0.5f, labelAvail, bts,
                              act.label);
         addHit("lib:detail:" + std::to_string(i), bx, by, btnW, btnH);
     }

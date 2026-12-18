@@ -200,6 +200,80 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.7** is a user-journey release based on console feedback and an
+  independent user-perspective UX audit:
+  - **Desktop context menu cleaned up:** a normal tile menu now contains only
+    Launch (or **Close game** for a suspended running game, replacing Launch
+    instead of duplicating it), Favorite, Cover style, Details and Remove from
+    desktop. **Move to desktop...** and **Size...** appear only while edit mode
+    is active, opened with X on a tile (or by a short touch tap on a tile in
+    edit mode). **Rename** and **SteamGridDB cover** moved to the Library:
+    they are buttons in the details drawer for the selected item and entries in
+    the Library Y/... menu. Touch drag in edit mode still moves tiles, and
+    pressing A on a desktop widget now opens its Details instead of a size
+    chooser outside edit mode. The menu panel measures labels from their real
+    text widths so long RU labels are no longer ellipsized.
+  - **Suspended game glow:** a game still running behind the DeskNX HOME menu
+    gets a strong green/mint halo around its card on the desktop and in the
+    Library grid, on every theme, animated with the glow timer and independent
+    of which card has focus. It disappears when the game is closed or exits.
+  - **Lock screen settings:** Settings -> System has a master **Lock screen**
+    toggle (row 8), a separate **Password** toggle (row 9; On starts the 4-8
+    press D-pad setup and enables the lock screen, Off removes the password
+    while keeping the lock screen on) and **Lock now** (row 10). By default the
+    lock screen has no password:
+    the prompt says "Tap the screen or press any button", and tapping anywhere
+    or pressing any button unlocks. Password setup still stores only salted
+    SHA-256; lock tests cover enabling from Settings, the password toggle,
+    any-button unlock and the no-password wake path.
+  - **Swipe / Reduced Motion:** with Reduced Motion on (the console config used
+    for feedback), desktop paging via swipe or L/R now uses a visible gentle
+    crossfade of about 0.20 s (was ~0.11 s, which felt instant on Win98); other
+    Reduced Motion transitions keep the short fade. With Reduced Motion off,
+    desktop paging still slides the content strip for 0.20 s; with Animations
+    off everything is instant. L/R and swipe use the same transition.
+  - **qlaunch game-launch handoff and black bars:** before requesting foreground
+    for a game (new launch and resume), qlaunch host clears the system applet
+    transition buffer with `appletClearAppletTransitionBuffer(0xFF000000)`
+    (opaque black) and logs the
+    result (`qlaunch: transition buffer cleared stage=launch|resume`).
+    `AppletMessage_RequestToDisplay` (51) is enabled in `qlInitHost()` with
+    `appletSetHandlesRequestToDisplay(true)` (`qlaunch: request-to-display
+    handling`) and approved with `appletApproveToDisplay()` (`qlaunch: approve
+    display`), and every incoming applet message is logged as `qlaunch: applet
+    msg=<n> focus=<state>`.
+    `qlSetForeground` logs the focus state, successful PreselectedUser pushes
+    log `qlaunch: preselected user parameter sent uid=...`, and main logs
+    `main: present stopped for foreground handoff` once. The Launching overlay
+    fill is now fully opaque and the app waits 0.18 s before blocking in the
+    launch call, so the last buffer presented to the compositor is the finished
+    dark launch screen instead of a half-faded desktop frame. These changes are
+    meant to remove leftover home-menu/transition frames or letterboxed bars at
+    game start; if the bars still appear, the new log shows which applet
+    messages and display approvals arrived, and the console checklist asks for
+    exact timing plus a photo. This still requires real-console verification.
+  - **Profile on launch:** in qlaunch host, game launches use the profile
+    selected in the top bar; `selectProfile` stores `selectedProfileUid`,
+    `executeLaunch` passes it to `launchGameAs` and `qlLaunchApplication` sends
+    it as `PreselectedUserArgument` when the game accepts a user (the 1.8.3
+    console log showed the launch UID changing to the newly selected profile).
+    The new log line `qlaunch: preselected user parameter sent uid=...` makes
+    this explicit in future logs.
+  - **UX audit fixes:** Power menu Reboot/Shutdown now require a confirmation
+    dialog with Cancel focused by default (Sleep stays immediate); the UI scale
+    row is a Choice row so touch/toggle works correctly; the profile-picker
+    title-override warning is no longer clipped; confirmation dialogs show
+    "A / B — cancel" when Cancel is focused; the details drawer shortens its
+    preview slightly for 3-row action grids so the Homebrew path stays visible;
+    double-tapping a Library game resumes/launches it instead of triggering the
+    first drawer action (which could close a suspended game).
+  - **Tests and versions:** host checks added for Library Rename/SteamGridDB
+    actions, lock Settings toggle and any-button unlock, touch edit-tap tile
+    menu, and Power reboot confirmation; existing host scenarios stay green.
+    `Makefile`/`Makefile.qlaunch` use `APP_VERSION := 1.8.7`,
+    `source/version.h` fallback is `1.8.7`, host `updateLatestVersion` is
+    `1.8.8`. All 1.8.7 Switch-side changes (handoff logs, lock/layout/glow,
+    swipe fade, power confirm) need a console smoke test.
 - **1.8.6** fixes background qlaunch rendering, makes the GitHub updater more
   resilient to slow networks and adds a live log mirror for FTP diagnostics:
   - **qlaunch host: no rendering behind a running game:** the 1.8.3 qlaunch
@@ -533,8 +607,10 @@ controls, atomic config persistence, and honest error/unavailable states.
   cards/widgets, the top bar (Up from the top row) and the dock (Down from the
   bottom row / last settings row). **Animations off** makes everything instant;
   **Reduced Motion** removes sliding, card morphs, focus scaling and scroll
-  animation but keeps a short gentle crossfade; gyro parallax remains available
-  at a gentler 0.85× amplitude and slower smoothing. **Live wallpaper (glow &
+  animation but keeps a short gentle crossfade (desktop paging via swipe or L/R
+  uses a slightly longer ~0.20 s fade so the change stays clearly visible);
+  gyro parallax remains available at a gentler 0.85× amplitude and slower
+  smoothing. **Live wallpaper (glow &
   parallax)** turns the wallpaper glows/light waves on/off and enables the
   six-axis background parallax when on (up to ±26/±16 px; plain static
   background when off; Animations off also disables parallax). Selection uses a
@@ -893,7 +969,12 @@ rendering and logging `main: perf` while a game was in the foreground); this
 still needs a real-console smoke test of 1.8.6: while a game is in the
 foreground `main: perf` must not be logged, and it should resume after HOME.
 The updater timeout/retry changes and the `desknx-live.log` FTP snapshot also
-need console verification.
+need console verification. 1.8.7 adds the user-journey menu/lock/library/glow
+changes plus conservative qlaunch game-launch handoff fixes and diagnostics
+(transition-buffer clear, RequestToDisplay approval, opaque launch screen and
+0.18 s wait, applet/focus/handoff logs); these too must be smoke-tested on the
+console, especially whether the black bars seen at game start disappear and
+what the new log reports if they remain.
 
 Runtime paths and notes:
 
@@ -906,8 +987,9 @@ Runtime paths and notes:
   512 KB the previous log is kept as `sdmc:/switch/DeskNX/desknx-prev.log`.
 - Live log for FTP: `sdmc:/switch/DeskNX/desknx-live.log` is a closed snapshot
   of the last 64 KiB of the current session (a line-aligned tail kept in
-  memory), written at startup, about every 15 s while running and on shutdown
-  with a `=== <app> <version> live log snapshot (tail) ===` header.
+  memory), written at startup, about every 15 s when new lines arrived (also
+  while the qlaunch host waits in the background) and on shutdown with a
+  `=== <app> <version> live log snapshot (tail) ===` header.
   Because it is closed right after each write it can be downloaded over FTP
   while DeskNX (including the qlaunch host) is running; the main `desknx.log`
   stays append-only with 512 KB rotation and remains held open by the process.
@@ -1033,13 +1115,16 @@ the device smoke-test checklist.
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
   newer releases up to 1.8.5 were exercised by the host harness/CI and
-  cross-compiled for Switch; 1.8.6 adds the qlaunch render-gate, updater timeout
-  and live-log changes, which also need a console smoke test. All of these
-  should be smoke-tested on the console
-  (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
-  shutdown during a request, cache clear, safe mode, onboarding, and the new
-  HOME-menu host: game launch/resume, Homebrew chain-load, sleep/wake and
-  return to system launcher).
+  cross-compiled for Switch; 1.8.6 added the qlaunch render-gate, updater
+  timeout and live-log changes, and 1.8.7 adds the user-journey UI/lock/menu
+  changes plus qlaunch handoff diagnostics/transition-buffer clearing. All of
+  these still need a console smoke test (crossfade timing, 60 fps
+  responsiveness, SteamGridDB cancel/supersede and shutdown during a request,
+  cache clear, safe mode, onboarding, HOME-menu host game launch/resume,
+  Homebrew chain-load, sleep/wake and return to system launcher). The black
+  bars seen at game launch in 1.8.3/1.8.6 are addressed with conservative
+  handoff changes and extra logs; the user must confirm on the console whether
+  they disappear and send the updated log if they remain.
 - Themes are honest adaptations, not 1:1 UI clones: Win98 is an intentional
   98/XP-style hybrid with requested rounded title plates, SOCOMA is an
   Apple-dark styling, macOS/PSP Wave/Switch/Vita use DeskNX's own 6×3 grid

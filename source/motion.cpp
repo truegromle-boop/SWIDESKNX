@@ -141,6 +141,7 @@ bool App::detectStateChanges() {
     TransitionKind kind = TransitionKind::Fade;
     int dir = 1;
     float base = 0.15f;
+    const bool desktopOnly = viewScreen_ == curScreen && viewOverlay_ == curOverlay && viewDesktop_ != curDesktop;
     if (viewScreen_ != curScreen) {
         // Desktop (0) -> Library (1) -> Settings (2): slide in navigation direction.
         kind = TransitionKind::Slide;
@@ -149,7 +150,7 @@ bool App::detectStateChanges() {
     } else if (viewOverlay_ != curOverlay) {
         kind = TransitionKind::Fade;
         base = 0.12f;
-    } else if (viewDesktop_ != curDesktop) {
+    } else if (desktopOnly) {
         kind = TransitionKind::Slide;
         dir = pendingSlideDir_ >= 0 ? 1 : -1;
         base = 0.20f;
@@ -160,11 +161,12 @@ bool App::detectStateChanges() {
     }
     pendingSlideDir_ = 1;
     if (config_.reduceMotion) {
-        // Reduced Motion keeps a short, gentle crossfade for every state change
-        // but removes sliding/large movement. It is clearly different from
-        // "Animations off", which switches instantly.
+        // Reduced Motion keeps a gentle crossfade for every state change
+        // without sliding/large movement. Desktop paging (swipes and L/R)
+        // gets a slightly longer fade so the change is still clearly visible
+        // instead of feeling instant; "Animations off" still switches instantly.
         kind = TransitionKind::Fade;
-        base = 0.13f;
+        base = desktopOnly ? 0.24f : 0.13f;
     }
     pendingTransKind_ = kind;
     pendingTransDir_ = dir;

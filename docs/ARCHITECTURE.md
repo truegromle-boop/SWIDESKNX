@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.6)
+# DeskNX — архитектура (v1.8.7)
 
-Документ описывает фактическое устройство проекта в версии 1.8.6 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.7 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -197,7 +197,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   светлые матовые с тёмным текстом; остальные тёмные темы — тёмные, Win98 —
   классические серые.
 - **Настройки (1.8.3):** компактный сайдбар-список (6 разделов: Оформление 11
-  строк, Рабочие столы 11, Система 19, Управление — гайд, О программе 6,
+  строк, Рабочие столы 11, Система 18, Управление — гайд, О программе 6,
   Функции Switch 7), основная панель 10×45 px строк без постоянного блока
   описания. Исправлены устаревшие `settingsRowCount()` (ранее нижние строки
   «Системы» и строка Exit/Return в «О программе» были недоступны навигацией).
@@ -281,6 +281,27 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `appletStart*Sequence` (с fallback на spsm для питания). `source/qlaunch_assets.h`
   (PFS0-парсер и патч NPDM hbloader: capability `0x9FFF`, Acid flags pool
   `Applet=4` + Production) покрыт `selftest`.
+  **Передача экрана при запуске игры (1.8.7):** `qlLaunchApplication` перед
+  запросом foreground (новая игра и resume) вызывает
+  `appletClearAppletTransitionBuffer(0xFF000000)` (непрозрачный чёрный в
+  RGBA8-раскладке libnx) и пишет `qlaunch: transition buffer cleared
+  stage=launch|resume`, чтобы композитор не показал старый буфер qlaunch;
+  `qlInitHost` включает обработку `AppletMessage_RequestToDisplay` (51) через
+  `appletSetHandlesRequestToDisplay(true)` (`qlaunch: request-to-display
+  handling rc=...`), `qlHandleAppletMessage` логирует каждое сообщение
+  (`qlaunch: applet msg=<n> focus=<state>`) и обрабатывает 51 через
+  `appletApproveToDisplay()` (`qlaunch: approve display`); `qlSetForeground`
+  пишет focus state
+  (`qlaunch: foreground/background focus=<n>`); успешная отправка
+  `PreselectedUser` логируется как `qlaunch: preselected user parameter sent
+  uid=...`. В `App::frame` экран `Overlay::Launching` рисуется полностью
+  непрозрачным и выдерживается 0.18 с до блокирующего запуска (переход
+  заканчивается максимум за ~0.12 с), поэтому последний буфер перед
+  handoff — законченный тёмный экран запуска; `main.cpp` после handoff не
+  презентует кадр и один раз пишет `main: present stopped for foreground
+  handoff`. Эти изменения вкупе с логами предназначены для устранения
+  чёрных рамок/остаточного кадра меню при старте игры и требуют консольной
+  проверки.
 - **Асинхронные штатные апплеты (1.8.5):** в режиме DeskNX как HOME-меню
   (`-DDESKNX_QLAUNCH`) штатные апплеты Альбом, Контроллеры, Mii-редактор и
   Профиль пользователя запускаются из «Функций Switch» асинхронно.
@@ -380,14 +401,19 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   строка «Системные настройки Switch»; раздел «Функции Switch»: системные
   настройки, обновление, системное HOME-меню, Альбом, Контроллеры,
   Mii-редактор, профиль пользователя.
-- **Экран блокировки (1.8.3):** `source/lock_check.h` (чистые проверки
+- **Экран блокировки (1.8.3, настройки/поведение 1.8.7):** `source/lock_check.h` (чистые проверки
   формы 4–8 нажатий `UDLR`, соль `makeSalt`, `hashPattern` = SHA-256 от
   `salt:desknx-lock:<presses>`, `verify`) и `source/lock_ui.cpp`. Состояние в
   `App`: `locked_`, `lockSetup_`, `lockMode_` (Unlock/Make/Again), ввод,
   анимация/ошибка/ idle. Пароль хранится в конфиге только как
   `lockSalt/lockHash/lockLength`; `sanitizeConfig` сбрасывает повреждённые
   данные. Блокировка: при старте (`config.lockScreen`), по `LifecycleWake`,
-  вручную из Settings; без пароля A/тап снимает, с паролем ввод сравнивается
+  вручную из Settings; в Settings → System теперь три строки: тумблер
+  «Экран блокировки» (строка 8), отдельный тумблер «Пароль» (строка 9: Вкл
+  открывает мастер 4–8 нажатий, Выкл удаляет соль/хеш/длину, оставляя экран
+  блокировки включённым) и «Заблокировать сейчас» (строка 10); без пароля
+  экран снимается любой кнопкой или тапом в любом месте (подсказка «Нажмите
+  на экран или любую кнопку»), с паролем ввод сравнивается
   автоматически по достижении длины, ошибка — тряска/красный текст, ввод
   пароля дважды (Make → Again), совпадение сохраняет соль/хеш и возвращает в
   Settings → System. Ввод на экране блокировки — только по фронтам кнопок
@@ -402,7 +428,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   SwitchHome и Vita (часы/дата/батарея/аватар профиля, подсказки, тач-стрелки
   и кликабельные подсказки A/B). В Diagnostics отчёт добавлены
   `lock_screen=on|off` и `lock_password=set|unset`.
-- **Свёрнутая игра и свайпы столов (1.8.4):** `Platform::suspendedHomeAppId()`
+- **Свёрнутая игра и свайпы столов (1.8.4, меню/свечение 1.8.7):** `Platform::suspendedHomeAppId()`
   (в qlaunch host — `qlAppActive_ && qlForeground_ && !qlAppletActive_`, id
   `game:<hex>`) позволяет UI увидеть игру, свёрнутую за HOME-меню. При запуске
   другой игры `App::requestLaunch` открывает подтверждение
@@ -411,18 +437,32 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `App::startLaunchPrepared`, после чего `qlLaunchApplication` штатно закрывает
   прежнее приложение (`qlStopApplication`: `appletApplicationRequestExit`, при
   необходимости terminate) и запускает новое. Запуск той же игры идёт без
-  диалога и возобновляет её. Контекстное меню карточки (и меню игры в
-  библиотеке) добавляет «Закрыть приложение» (`ConfirmAction::CloseSuspendedApp`),
-  только если id карточки совпадает со свёрнутой игрой; новый контракт
-  `Platform::closeSuspendedHomeApp(expectedId, error)` в qlaunch проверяет
-  совпадение id и вызывает `qlStopApplication`, а в NRO-режиме честно
+  диалога и возобновляет её. В 1.8.7 меню используют стабильные id действий
+  (`MenuItem::action`, `MenuActionId`): у свёрнутой игры «Закрыть игру» стоит
+  первым пунктом вместо «Запустить» (без дублирования внизу), «Переместить на
+  стол…» и «Размер…» показываются в меню карточки только в edit mode (X на
+  плитке или короткий тап по плитке в edit mode), «Переименовать» и «Обложка
+  SteamGridDB» перенесены в библиотеку (кнопки шторки «Сведения» и меню
+  X/⋯ Library; у игр — 6 кнопок шторки, у Homebrew — 5, у виджета — 4;
+  подпись SteamGridDB подбирает размер шрифта, а высота превью уменьшена для
+  3-рядовой сетки, чтобы путь Homebrew оставался виден). Для свёрнутой игры
+  `Platform::suspendedHomeAppId()` включает сильное зелёно-мятное свечение
+  (`drawSuspendedGlow`: success + белый, spread 22, полная интенсивность)
+  вокруг карточки на столе и в сетке библиотеки независимо от фокуса;
+  `App::frame` продлевает анимацию свечения, пока такая карточка видна.
+  Новый контракт `Platform::closeSuspendedHomeApp(expectedId, error)` в qlaunch
+  проверяет совпадение id и вызывает `qlStopApplication`, а в NRO-режиме честно
   возвращает ошибку. На рабочем столе горизонтальный свайп (`desktopSwipe*`,
   порог 72 px, доминирование по X 1.2, slop 18 px) на отпускании вызывает
   `switchDesktop(±1, true)` с учётом `desktopWrap`; вертикальный скраб
   отменяет tap/long-press, но не переключает стол. `slideComposite` в
-  `motion.cpp` теперь учитывает `transDir_` (вперёд — новый контент входит
-  справа, назад — слева). Сценарий `deskspec` покрывает свайпы, подтверждение
-  запуска и закрытие свёрнутой игры.
+  `motion.cpp` учитывает `transDir_` (вперёд — новый контент входит справа,
+  назад — слева). **1.8.7:** при `reduceMotion` смена только рабочего стола
+  (свайп или L/R) использует fade с базой 0.24 (итог ~0.20 с), тогда как
+  остальные переходы — 0.13 (~0.11 с), чтобы переключение столов было явно
+  заметным без крупного слайда; с `animations=false` всё мгновенно.
+  Сценарий `deskspec` покрывает свайпы, подтверждение запуска и закрытие
+  свёрнутой игры; `touchspec` проверяет drag и тап-меню в edit mode.
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -437,10 +477,20 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   mtime); пользовательские обложки не затрагиваются.
 - **Первый запуск:** `Overlay::Onboarding` — язык, тема, масштаб UI; закрытие
   оставляет `firstRun=true` до автонаполнения стола играми после скана.
+- **Пользовательские правки 1.8.7:** `CardContext`/`LibItemMenu` используют
+  id действий; меню измеряет ширину по фактическим меткам (без обрезки длинных
+  RU-подписей); у виджета A на столе открывает «Сведения», а не выбор размера;
+  двойной тап/клик по игре в библиотеке вызывает `activateLibrary()`
+  (возобновление/запуск, а не первое действие шторки). В Power-меню
+  «Перезагрузка»/«Выключение» открывают подтверждение с «Отменой» по умолчанию
+  (`ConfirmAction::PowerReboot`/`PowerShutdown`, лог `app: power ... ok=`).
+  Строка «Масштаб UI» — `Choice` (корректный тач и стрелки); предупреждение
+  пикера профилей при title override резервирует место в высоте панели; в
+  подтверждениях при фокусе на «Отмене» подсказка показывает «A / B — отмена».
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.6`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.7`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/

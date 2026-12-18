@@ -1815,7 +1815,7 @@ void App::renderDesktopHitsAndHints(Canvas &c, const Desktop &d) {
         std::vector<HintItem> left, right;
         bool holding = heldCard_ >= 0;
         left.push_back({"A", holding ? tr("Положить", "Drop") : tr("Взять", "Pick up")});
-        left.push_back({"X", tr("Размер", "Size")});
+        left.push_back({"X", tr("Действия", "Actions")});
         left.push_back({"Y", tr("Избранное", "Favorite")});
         left.push_back({"B", holding ? tr("Отмена", "Cancel") : tr("Готово", "Done")});
         right.push_back({"D-Pad", holding ? tr("Двигать", "Move") : tr("Курсор", "Cursor")});
@@ -1936,6 +1936,16 @@ void App::drawDesktopFocusHighlight(Canvas &c, const Desktop &d) const {
     }
 }
 
+void App::drawDesktopSuspendedGlow(Canvas &c, const Desktop &d) const {
+    const std::string suspendedId = platform_.suspendedHomeAppId();
+    if (suspendedId.empty()) return;
+    for (const Card &card : d.cards) {
+        if (card.itemId != suspendedId) continue;
+        drawSuspendedGlow(c, cardScreenRect(card), 20.0f);
+        break;
+    }
+}
+
 void App::renderDesktop(Canvas &c) {
     if (config_.desktops.empty()) return;
     const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
@@ -1965,12 +1975,14 @@ void App::renderDesktop(Canvas &c) {
             drawEditGuide(c);
         } else if (overlay_ == Overlay::None) {
             drawDesktopFocusHighlight(c, d);
+            drawDesktopSuspendedGlow(c, d);
         }
         renderDesktopHitsAndHints(c, d);
         return;
     }
     drawBackground(c);
     renderDesktopVisuals(c);
+    if (!editMode_ && overlay_ == Overlay::None) drawDesktopSuspendedGlow(c, d);
     renderDesktopHitsAndHints(c, d);
 }
 

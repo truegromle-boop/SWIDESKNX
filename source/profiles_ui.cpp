@@ -97,15 +97,16 @@ void App::navigateProfiles(uint32_t p) {
 void App::drawProfilesOverlay(Canvas &c) {
     c.fillRect(0.0f, 0.0f, kW, kH, pal_.dark ? rgba255(4, 7, 16, 178) : rgba255(10, 16, 30, 96));
     const int rowCount = std::clamp(static_cast<int>(profiles_.size()), 0, 5);
+    const bool applies = platform_.profileSelectionApplies();
     const float pw = 640.0f;
-    const float ph = rowCount == 0 ? 310.0f : (168.0f + static_cast<float>(rowCount) * 74.0f);
+    float ph = rowCount == 0 ? 310.0f : (168.0f + static_cast<float>(rowCount) * 74.0f);
+    if (rowCount > 0 && !applies) ph += 84.0f; // reserve space for the title-override note
     const float px = (kW - pw) * 0.5f, py = (kH - ph) * 0.5f;
     addHit("profile:outside", 0.0f, 0.0f, kW, kH);
     drawGlass(c, px, py, pw, ph, 28.0f, true, true);
     drawTrafficLights(c, px + 34.0f, py + 35.0f);
     addHit("profile:panel", px, py, pw, ph);
 
-    const bool applies = platform_.profileSelectionApplies();
     const float headX = px + (pal_.chrome == ThemeChrome::MacOS ? 96.0f : 30.0f);
     TextStyle ts{FontWeight::SemiBold, 22.0f, pal_.text};
     textVL(c, headX, py + 20.0f, 32.0f, ts, tr("Профили консоли", "Console profiles"));
@@ -191,7 +192,8 @@ void App::drawProfilesOverlay(Canvas &c) {
     }
 
     if (!applies) {
-        const float nx = px + 30.0f, ny = py + 470.0f, nw = pw - 60.0f, nh = 58.0f;
+        const float listBottom = listY + static_cast<float>(maxRows) * rowH + static_cast<float>(maxRows - 1) * gap;
+        const float nx = px + 30.0f, ny = listBottom + 12.0f, nw = pw - 60.0f, nh = 70.0f;
         c.fillRoundRect(nx, ny, nw, nh, 14.0f, alphaOf(pal_.warning, pal_.dark ? 26 : 36));
         c.strokeRoundRect(nx + 0.5f, ny + 0.5f, nw - 1.0f, nh - 1.0f, 13.5f, 1.2f, alphaOf(pal_.warning, 120));
         drawIcon(c, Icon::Warning, nx + 24.0f, ny + nh * 0.5f, 18.0f, pal_.warning);

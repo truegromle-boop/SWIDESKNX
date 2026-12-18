@@ -387,6 +387,15 @@ void App::drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, 
     }
 }
 
+void App::drawSuspendedGlow(Canvas &c, const RectF &r, float radius, float spread) const {
+    // A strong green halo marks a game that is still running but suspended
+    // behind the DESKNX HOME menu. It is deliberately brighter and wider than
+    // the normal focus glow so it reads at a glance on every theme.
+    const RGBA base = mixc(pal_.success, rgb(255, 255, 255), 0.28f);
+    const RGBA bright = mixc(pal_.success, rgb(255, 255, 255), 0.62f);
+    drawSelectionGlow(c, r, radius, base, bright, 1.0f, spread);
+}
+
 void App::drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color) {
     Icon ic = Icon::Sparkles;
     switch (kind) {

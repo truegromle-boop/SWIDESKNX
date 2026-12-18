@@ -3908,6 +3908,10 @@ private:
         qlGeneralEventOk_ = R_SUCCEEDED(ge);
         if (!qlGeneralEventOk_)
             logWriteResult(LogLevel::Warn, "qlaunch: general channel event unavailable", ge);
+        // Enable AppletMessage_RequestToDisplay (51) so the HOME-menu host can
+        // approve display handoffs explicitly instead of relying on defaults.
+        const Result drc = appletSetHandlesRequestToDisplay(true);
+        logWriteResult(R_FAILED(drc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: request-to-display handling", drc);
         qlForeground_ = false;
         qlFirstForeground_ = false;
         qlSleeping_ = false;
@@ -3957,15 +3961,25 @@ private:
         if (qlForeground_ == fg) return;
         qlForeground_ = fg;
         if (fg) {
-            LOG_INFO("qlaunch: foreground");
+            LOG_INFO("qlaunch: foreground focus=%d", static_cast<int>(appletGetFocusState()));
             if (qlFirstForeground_) qlLifecyclePending_ |= LifecycleFocusGained;
             qlFirstForeground_ = true;
             qlFgRequestTick_ = armGetSystemTick();
             if (qlAppActive_ && !qlAppletActive_) qlAppSuspended_ = true;
         } else {
-            LOG_INFO("qlaunch: background");
+            LOG_INFO("qlaunch: background focus=%d", static_cast<int>(appletGetFocusState()));
             qlLifecyclePending_ |= LifecycleFocusLost;
         }
+    }
+
+    // Clear the system applet transition buffer before handing the screen to
+    // a game: without this AM may briefly show the last qlaunch buffer/snapshot
+    // while switching applet -> application layers.
+    void qlClearTransitionBuffer(const char *stage) {
+        // Opaque black in libnx RGBA8(r,g,b,a) layout: 0xFF000000.
+        const Result rc = appletClearAppletTransitionBuffer(0xFF000000u);
+        if (R_FAILED(rc)) logWriteResult(LogLevel::Warn, "qlaunch: clear transition buffer", rc);
+        else LOG_INFO("qlaunch: transition buffer cleared stage=%s", stage);
     }
 
     void qlRequestForeground(const char *reason) {
@@ -4080,6 +4094,7 @@ private:
             else if (R_SUCCEEDED(accountGetLastOpenedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
         }
         if (qlAppActive_ && appletApplicationActive(&qlApp_) && qlAppTitleId_ == titleId) {
+            qlClearTransitionBuffer("resume");
             appletUnlockForeground();
             const Result rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
             if (R_FAILED(rc)) {
@@ -4142,7 +4157,9 @@ private:
                     appletStorageClose(&storage);
                 }
             }
-            if (R_FAILED(prc))
+            if (R_SUCCEEDED(prc))
+                LOG_INFO("qlaunch: preselected user parameter sent uid=%s", hexAccountUid(uid).c_str());
+            else
                 logWriteResult(LogLevel::Warn, "qlaunch: preselected user parameter (non-fatal)", prc);
         }
         appletUnlockForeground();
@@ -4157,6 +4174,7 @@ private:
             qlAppTitleId_ = 0;
             return false;
         }
+        qlClearTransitionBuffer("launch");
         rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
         if (R_FAILED(rc)) {
             char code[24];
@@ -4225,6 +4243,7 @@ private:
     }
 
     void qlHandleAppletMessage(uint32_t msg) {
+        LOG_INFO("qlaunch: applet msg=%u focus=%d", msg, static_cast<int>(appletGetFocusState()));
         appletProcessMessage(msg); // updates libnx focus/operation/performance caches; ExitRequest return ignored
         switch (msg) {
         case 1: // ChangeIntoForeground
@@ -4233,6 +4252,11 @@ private:
         case 2: // ChangeIntoBackground
             qlSetForeground(false);
             break;
+        case AppletMessage_RequestToDisplay: {
+            const Result arc = appletApproveToDisplay();
+            logWriteResult(R_FAILED(arc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: approve display", arc);
+            break;
+        }
         case 20: // HOME / menu request
             qlHandleHomeRequest("applet-message");
             break;

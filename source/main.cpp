@@ -152,6 +152,11 @@ int desknxRunUi() {
         // stop drawing immediately instead of presenting one more frame over the
         // newly foregrounded content.
         if (hostMode && !platform->menuHostShouldRender()) {
+            static bool handoffSkipLogged = false;
+            if (!handoffSkipLogged) {
+                handoffSkipLogged = true;
+                LOG_INFO("main: present stopped for foreground handoff");
+            }
             haveLast = false;
             continue;
         }

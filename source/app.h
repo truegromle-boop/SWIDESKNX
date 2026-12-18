@@ -23,7 +23,8 @@ enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
                            InstallHomebrewMenu, RestoreHomebrewMenu, InstallHomeMenu, RestoreHomeMenu,
-                           ReturnToSystemLauncher, LaunchClosingSuspended, CloseSuspendedApp };
+                           ReturnToSystemLauncher, LaunchClosingSuspended, CloseSuspendedApp,
+                           PowerReboot, PowerShutdown };
 
 struct LibraryItem {
     std::string id;
@@ -50,6 +51,7 @@ struct MenuItem {
     bool current = false;
     Icon icon = Icon::Info;
     bool hasIcon = false;
+    int action = 0; // optional menu action id for dynamic context menus
 };
 
 struct MenuState {
@@ -270,6 +272,8 @@ private:
     float touchScrollAccum_ = 0.0f;
     bool editTouchDrag_ = false;
     bool editTouchMoved_ = false;
+    bool editTouchTapCandidate_ = false;
+    float editTouchStartX_ = 0.0f, editTouchStartY_ = 0.0f;
     bool desktopTouchPending_ = false;
     int desktopTouchIndex_ = -1;
     float desktopTouchStartX_ = 0.0f, desktopTouchStartY_ = 0.0f;
@@ -693,6 +697,8 @@ private:
     void drawWidgetGlyph(Canvas &c, WidgetKind kind, float cx, float cy, float size, RGBA color);
     void drawSelectionGlow(Canvas &c, const RectF &r, float radius, RGBA colA, RGBA colB, float intensity,
                            float spread = 14.0f) const;
+    void drawSuspendedGlow(Canvas &c, const RectF &r, float radius, float spread = 22.0f) const;
+    void drawDesktopSuspendedGlow(Canvas &c, const Desktop &d) const;
     void drawSparkline(Canvas &c, float x, float y, float w, float h, const std::vector<float> &vals, RGBA color);
     void drawBar(Canvas &c, float x, float y, float w, float h, float t, RGBA track, RGBA fill);
     void drawRing(Canvas &c, float cx, float cy, float r, float t, float thickness, RGBA track, RGBA fill);

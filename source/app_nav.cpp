@@ -56,6 +56,23 @@ std::string sizeLabelRuEn(int w, int h, bool ru) {
     return std::to_string(w) + "×" + std::to_string(h);
 }
 
+// Menu action ids for the dynamic card/library menus (MenuItem::action).
+enum MenuActionId : int {
+    ActNone = 0,
+    ActLaunch,
+    ActCloseSuspended,
+    ActFavorite,
+    ActMoveDesktop,
+    ActSize,
+    ActCover,
+    ActDetails,
+    ActRemoveDesktop,
+    ActAddToDesktop,
+    ActRename,
+    ActSteamGrid,
+    ActDeleteConsole,
+};
+
 } // namespace
 
 template <class F>
@@ -351,6 +368,7 @@ void App::enterEditMode() {
     heldOrigDesktop_ = -1;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
+    editTouchTapCandidate_ = false;
     const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
     if (deskFocusIndex_ >= 0 && deskFocusIndex_ < static_cast<int>(d.cards.size())) {
         editCursorCol_ = d.cards[static_cast<size_t>(deskFocusIndex_)].col;
@@ -377,6 +395,7 @@ void App::editCancelHeld() {
     heldOrigDesktop_ = -1;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
+    editTouchTapCandidate_ = false;
     dirty_ = true;
 }
 
@@ -426,6 +445,7 @@ bool App::dropHeldCard() {
         heldOrigDesktop_ = -1;
         editTouchDrag_ = false;
         editTouchMoved_ = false;
+        editTouchTapCandidate_ = false;
         saveConfig();
         dirty_ = true;
         return true;
@@ -445,6 +465,7 @@ bool App::dropHeldCard() {
     heldOrigDesktop_ = -1;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
+    editTouchTapCandidate_ = false;
     saveConfig();
     dirty_ = true;
     showToast((ru() ? "Перенесено на стол «" : "Moved to desktop \"") + dst.name + "»", 1);
@@ -559,8 +580,9 @@ void App::activateDesktop() {
     const Card &c = d.cards[static_cast<size_t>(deskFocusIndex_)];
     const LibraryItem *it = item(c.itemId);
     if ((it && it->type == ObjType::Widget) || c.snapshotType == ObjType::Widget) {
-        RectF r = cardScreenRect(c);
-        openCardSizeMenu(c.itemId, r.x + r.w * 0.55f, r.y + 40.0f, true);
+        // Opening a widget shows its details; resizing lives in the edit-mode
+        // tile menu (X / tap) together with Move.
+        openCardDetails(c.itemId);
         return;
     }
     requestLaunch(c.itemId);
@@ -599,10 +621,9 @@ void App::navigateDesktop(uint32_t p) {
                 int idx = cardAtCell(editCursorCol_, editCursorRow_);
                 const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
                 if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
-                    const Card &c = d.cards[static_cast<size_t>(idx)];
                     deskFocusIndex_ = idx;
-                    RectF r = cellRect(editCursorCol_, editCursorRow_, c.w, c.h);
-                    openCardSizeMenu(c.itemId, r.x + r.w * 0.55f, r.y + 40.0f, true);
+                    RectF r = cardScreenRect(d.cards[static_cast<size_t>(idx)]);
+                    openCardContext(idx, r.x + r.w * 0.55f, r.y + 40.0f);
                 } else {
                     showToast(tr("Здесь нет плитки", "There is no tile here"), 0);
                 }
@@ -788,7 +809,9 @@ void App::moveCardToDesktop(int cardIndex, int targetDesktop) {
 // ---------------------------------------------------------------------------
 
 int App::detailActionCount(const LibraryItem &it) const {
-    return it.type == ObjType::Widget ? 3 : 4;
+    if (it.type == ObjType::Widget) return 4; // add, rename, favorite, details
+    if (it.type == ObjType::Game) return 6;   // launch/close, favorite, add, rename, SGDB, details
+    return 5;                                 // launch, favorite, add, rename, details
 }
 
 void App::moveGridCursor(int delta) {
@@ -917,24 +940,38 @@ void App::performDetailAction(int index) {
     const LibraryItem *sel = selectedLibraryItem();
     if (!sel) return;
     std::string id = sel->id;
-    const bool widget = sel->type == ObjType::Widget;
-    if (widget) {
+    const ObjType type = sel->type;
+    if (type == ObjType::Widget) {
         if (index == 0) {
             addItemToDesktop(id, config_.activeDesktop);
         } else if (index == 1) {
-            toggleFavorite(id);
+            overlay_ = Overlay::None;
+            dirty_ = true;
+            requestRenameCard(id);
         } else if (index == 2) {
+            toggleFavorite(id);
+        } else if (index == 3) {
             openCardDetails(id);
         }
         return;
     }
     if (index == 0) {
-        requestLaunch(id);
+        if (type == ObjType::Game && platform_.suspendedHomeAppId() == id) {
+            requestCloseSuspendedApp(id);
+        } else {
+            requestLaunch(id);
+        }
     } else if (index == 1) {
         toggleFavorite(id);
     } else if (index == 2) {
         addItemToDesktop(id, config_.activeDesktop);
     } else if (index == 3) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        requestRenameCard(id);
+    } else if (type == ObjType::Game && index == 4) {
+        openSteamGridPicker(id);
+    } else {
         openCardDetails(id);
     }
 }
@@ -1113,7 +1150,7 @@ int App::settingsRowCount() const {
     switch (settingsSection_) {
     case 0: return 11;
     case 1: return 11;
-    case 2: return 19;
+    case 2: return 18;
     case 3: return 0;
     case 4: return 6;
     case 5: return 7;
@@ -1169,7 +1206,7 @@ std::vector<SettingRow> App::settingRows(int section) const {
         rows.push_back({SettingRow::Choice, tr("Шрифт интерфейса", "Interface font"), fontName(config_.font), true,
                         tr("Встроенный Inter или свой шрифт .ttf из папки sdmc:/switch/DeskNX/fonts (подойдут бесплатные шрифты с Google Fonts).",
                            "Built-in Inter or a custom .ttf from sdmc:/switch/DeskNX/fonts (free Google Fonts files work).")});
-        rows.push_back({SettingRow::Toggle, tr("Масштаб UI", "UI scale"),
+        rows.push_back({SettingRow::Choice, tr("Масштаб UI", "UI scale"),
                         config_.uiScale == 1 ? tr("Крупный", "Large") : tr("Обычный", "Standard"), true,
                         tr("Увеличивает текст интерфейса для комфортного чтения на телевизоре. Доступны Обычный и Крупный масштаб.",
                            "Increases interface text for comfortable reading on a TV. Standard and Large are available.")});
@@ -1251,16 +1288,12 @@ std::vector<SettingRow> App::settingRows(int section) const {
                         serialStatusWarn()});
         rows.push_back({SettingRow::Toggle, tr("Экран блокировки", "Lock screen"),
                         config_.lockScreen ? yes : no, true,
-                        tr("Показывать экран блокировки при запуске DeskNX и после выхода из сна (в host-режиме — после пробуждения). Без пароля экран снимается кнопкой A.",
-                           "Show the lock screen when DeskNX starts and after waking from sleep (in HOME-menu host mode after wake). Without a password, press A to unlock.")});
-        rows.push_back({SettingRow::Action, tr("Пароль экрана блокировки", "Lock-screen password"),
-                        lockPasswordSet() ? tr("Изменить", "Change") : tr("Задать", "Set"), true,
-                        tr("Пароль из 4–8 нажатий стрелками D-Pad. Хранится только как SHA-256 с солью; сам пароль не сохраняется.",
-                           "A 4–8 press D-pad gesture password. Stored only as salted SHA-256; the presses themselves are never saved.")});
-        rows.push_back({SettingRow::Action, tr("Сбросить пароль", "Clear lock password"),
-                        tr("Сбросить", "Clear"), lockPasswordSet(),
-                        tr("Удалить пароль экрана блокировки. Сам экран блокировки останется включённым, если он включён.",
-                           "Remove the lock-screen password. The lock screen itself stays enabled if it is on.")});
+                        tr("Показывать экран блокировки при запуске DeskNX и после выхода из сна (в host-режиме — после пробуждения). По умолчанию без пароля: снимите нажатием на экран или любой кнопкой.",
+                           "Show the lock screen when DeskNX starts and after waking from sleep (in HOME-menu host mode after wake). By default without a password: unlock by tapping the screen or pressing any button.")});
+        rows.push_back({SettingRow::Toggle, tr("Пароль", "Password"),
+                        lockPasswordSet() ? yes : no, true,
+                        tr("Отдельная кнопка пароля: Вкл — задать пароль из 4–8 нажатий D-Pad (хранится только SHA-256 с солью) и включить экран блокировки; Выкл — удалить пароль, оставляя экран блокировки включённым.",
+                           "Separate password switch: On sets a 4–8 press D-pad gesture password (stored only as salted SHA-256) and enables the lock screen; Off removes the password while keeping the lock screen enabled.")});
         rows.push_back({SettingRow::Action, tr("Заблокировать сейчас", "Lock now"),
                         tr("Заблокировать", "Lock"), true,
                         tr("Сразу показать экран блокировки, не выключая консоль.", "Show the lock screen immediately.")});
@@ -1636,7 +1669,13 @@ void App::changeSetting(int delta) {
             changeBehaviorSetting(2);
         }
     } else if (settingsSection_ == 2) {
-        if (row == 8 && config_.lockScreen != want) toggleLockScreen();
+        if (row == 8) {
+            if (config_.lockScreen != want) toggleLockScreen();
+        } else if (row == 9) {
+            const bool hasPassword = lockPasswordSet();
+            if (want && !hasPassword) startLockPasswordSetup();
+            else if (!want && hasPassword) clearLockPassword();
+        }
     }
 }
 
@@ -1678,18 +1717,17 @@ void App::activateSetting() {
         } else if (row == 8) {
             toggleLockScreen();
         } else if (row == 9) {
-            startLockPasswordSetup();
+            if (lockPasswordSet()) clearLockPassword();
+            else startLockPasswordSetup();
         } else if (row == 10) {
-            clearLockPassword();
-        } else if (row == 11) {
             lockNow("manual");
-        } else if (row == 12) {
+        } else if (row == 11) {
             openMenuSetup();
-        } else if (row == 15) {
+        } else if (row == 14) {
             requestSteamGridDbKey();
-        } else if (row == 16) {
+        } else if (row == 15) {
             openDiagnostics();
-        } else if (row == 18) {
+        } else if (row == 17) {
             requestResetAllSettings();
         }
     } else if (settingsSection_ == 5) {
@@ -1886,33 +1924,33 @@ void App::openCardContext(int cardIndex, float ax, float ay) {
     buildMenu(
         MenuPurpose::CardContext, id,
         [&](std::vector<MenuItem> &items) {
+            // Running suspended game: Close game replaces Launch. Rename and
+            // SteamGridDB cover live in the Library; Move/Size are available
+            // here only while edit mode is active (opened with X on a tile).
             if (!isWidget) {
-                items.push_back({tr("Запустить", "Launch"), avail ? "" : tr("Недоступно", "Unavailable"), canLaunch, false,
-                                 false, Icon::Play, true});
-            } else {
-                items.push_back({tr("Размер…", "Size…"), "", true, false, false, Icon::Resize, true});
+                if (isSuspended) {
+                    items.push_back({tr("Закрыть игру", "Close game"), "", true, true, false, Icon::Close, true,
+                                     ActCloseSuspended});
+                } else {
+                    items.push_back({tr("Запустить", "Launch"), avail ? "" : tr("Недоступно", "Unavailable"), canLaunch,
+                                     false, false, Icon::Play, true, ActLaunch});
+                }
             }
             items.push_back({fav ? tr("Убрать из избранного", "Remove from favorites")
                                  : tr("В избранное", "Add to favorites"),
-                             "", true, false, false, fav ? Icon::StarFilled : Icon::Star, true});
-            items.push_back({tr("Переместить на стол…", "Move to desktop…"), "", true, false, false, Icon::Move, true});
+                             "", true, false, false, fav ? Icon::StarFilled : Icon::Star, true, ActFavorite});
+            if (editMode_) {
+                items.push_back({tr("Переместить на стол…", "Move to desktop…"), "", true, false, false, Icon::Move, true,
+                                 ActMoveDesktop});
+                items.push_back({tr("Размер…", "Size…"), "", true, false, false, Icon::Resize, true, ActSize});
+            }
             if (!isWidget)
-                items.push_back({tr("Размер…", "Size…"), "", true, false, false, Icon::Resize, true});
-            items.push_back({tr("Переименовать", "Rename"), "", true, false, false, Icon::Edit, true});
-            if (!isWidget)
-                items.push_back({tr("Обложка…", "Cover…"), "", true, false, false, Icon::Sparkles, true});
-            items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true});
+                items.push_back({tr("Обложка…", "Cover…"), "", true, false, false, Icon::Sparkles, true, ActCover});
+            items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true, ActDetails});
             items.push_back({tr("Убрать с рабочего стола", "Remove from desktop"), "", true, true, false, Icon::Trash,
-                             true});
-            if (!isWidget && ((it && it->type == ObjType::Game) || (!it && card.snapshotType == ObjType::Game))) {
-                items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
-            }
-            if (isSuspended) {
-                items.push_back({tr("Закрыть приложение", "Close application"), "", true, true, false, Icon::Close, true});
-            }
+                             true, ActRemoveDesktop});
         },
         config_.contextAnchored, ax, ay);
-    (void)card;
 }
 
 void App::openCardSizeMenu(const std::string &itemId, float ax, float ay, bool anchored) {
@@ -2007,22 +2045,28 @@ void App::openLibItemMenu(const std::string &itemId) {
         [&](std::vector<MenuItem> &items) {
             (void)title;
             if (!widget) {
-                items.push_back({tr("Запустить", "Launch"), avail ? "" : tr("Недоступно", "Unavailable"), avail, false, false,
-                                 Icon::Play, true});
+                if (isSuspended) {
+                    items.push_back({tr("Закрыть игру", "Close game"), "", true, true, false, Icon::Close, true,
+                                     ActCloseSuspended});
+                } else {
+                    items.push_back({tr("Запустить", "Launch"), avail ? "" : tr("Недоступно", "Unavailable"), avail, false,
+                                     false, Icon::Play, true, ActLaunch});
+                }
             }
-            items.push_back({tr("На рабочий стол…", "Add to desktop…"), "", true, false, false, Icon::Home, true});
+            items.push_back({tr("На рабочий стол…", "Add to desktop…"), "", true, false, false, Icon::Home, true,
+                             ActAddToDesktop});
             items.push_back({fav ? tr("Убрать из избранного", "Remove from favorites")
                                  : tr("В избранное", "Add to favorites"),
-                             "", true, false, false, fav ? Icon::StarFilled : Icon::Star, true});
-            items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true});
+                             "", true, false, false, fav ? Icon::StarFilled : Icon::Star, true, ActFavorite});
+            items.push_back({tr("Переименовать", "Rename"), "", true, false, false, Icon::Edit, true, ActRename});
+            items.push_back({tr("Сведения", "Details"), "", true, false, false, Icon::Info, true, ActDetails});
             if (!widget && it->type == ObjType::Game) {
-                items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
+                items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles,
+                                 true, ActSteamGrid});
             }
             if (!widget) {
-                items.push_back({tr("Удалить с консоли…", "Delete from console…"), "", true, true, false, Icon::Trash, true});
-            }
-            if (isSuspended) {
-                items.push_back({tr("Закрыть приложение", "Close application"), "", true, true, false, Icon::Close, true});
+                items.push_back({tr("Удалить с консоли…", "Delete from console…"), "", true, true, false, Icon::Trash, true,
+                                 ActDeleteConsole});
             }
         },
         false, 0.0f, 0.0f);
@@ -2161,7 +2205,6 @@ void App::activateMenuItem(int index) {
     if (!menu_.items[static_cast<size_t>(index)].enabled) return;
     const MenuPurpose purpose = menu_.purpose;
     const std::string subject = menu_.subjectId;
-    LibraryItem *it = item(subject);
 
     auto favoriteAndClose = [&]() {
         overlay_ = Overlay::None;
@@ -2180,58 +2223,34 @@ void App::activateMenuItem(int index) {
         }
     };
 
-    if (purpose == MenuPurpose::CardContext) {
-        const bool isWidget = (it && it->type == ObjType::Widget);
+    if (purpose == MenuPurpose::CardContext || purpose == MenuPurpose::LibItemMenu) {
+        const int act = menu_.items[static_cast<size_t>(index)].action;
         float ax = 0.0f, ay = 0.0f;
         anchorForSubject(ax, ay);
-        if (!isWidget) {
-            switch (index) {
-            case 0: requestLaunch(subject); return;
-            case 1: favoriteAndClose(); return;
-            case 2: openCardMoveMenu(subject, ax, ay, true); return;
-            case 3: openCardSizeMenu(subject, ax, ay, true); return;
-            case 4:
-                overlay_ = Overlay::None;
-                dirty_ = true;
-                requestRenameCard(subject);
-                return;
-            case 5: openCardCoverMenu(subject, ax, ay, true); return;
-            case 6: openCardDetails(subject); return;
-            case 7:
-                if (!config_.desktops.empty()) {
-                    Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-                    deskFocusIndex_ = findCardIndex(d, subject);
-                }
-                removeFocusedCard();
-                return;
-            case 8:
-                openSteamGridPicker(subject);
-                return;
-            case 9:
-                requestCloseSuspendedApp(subject);
-                return;
-            default: return;
+        switch (act) {
+        case ActLaunch: requestLaunch(subject); return;
+        case ActCloseSuspended: requestCloseSuspendedApp(subject); return;
+        case ActFavorite: favoriteAndClose(); return;
+        case ActMoveDesktop: openCardMoveMenu(subject, ax, ay, true); return;
+        case ActSize: openCardSizeMenu(subject, ax, ay, true); return;
+        case ActCover: openCardCoverMenu(subject, ax, ay, true); return;
+        case ActDetails: openCardDetails(subject); return;
+        case ActRemoveDesktop:
+            if (!config_.desktops.empty()) {
+                Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
+                deskFocusIndex_ = findCardIndex(d, subject);
             }
-        } else {
-            switch (index) {
-            case 0: openCardSizeMenu(subject, ax, ay, true); return;
-            case 1: favoriteAndClose(); return;
-            case 2: openCardMoveMenu(subject, ax, ay, true); return;
-            case 3:
-                overlay_ = Overlay::None;
-                dirty_ = true;
-                requestRenameCard(subject);
-                return;
-            case 4: openCardDetails(subject); return;
-            case 5:
-                if (!config_.desktops.empty()) {
-                    Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
-                    deskFocusIndex_ = findCardIndex(d, subject);
-                }
-                removeFocusedCard();
-                return;
-            default: return;
-            }
+            removeFocusedCard();
+            return;
+        case ActAddToDesktop: openAddToDesktopMenu(subject); return;
+        case ActRename:
+            overlay_ = Overlay::None;
+            dirty_ = true;
+            requestRenameCard(subject);
+            return;
+        case ActSteamGrid: openSteamGridPicker(subject); return;
+        case ActDeleteConsole: requestDeleteLibraryItem(subject); return;
+        default: return;
         }
     } else if (purpose == MenuPurpose::CardSize) {
         if (index >= 0 && index < 6) applyCardSize(subject, kAllowedSizes[index].w, kAllowedSizes[index].h);
@@ -2253,42 +2272,6 @@ void App::activateMenuItem(int index) {
             if (idx >= 0) moveCardToDesktop(idx, index);
         }
         return;
-    } else if (purpose == MenuPurpose::LibItemMenu) {
-        if (!it) {
-            overlay_ = Overlay::None;
-            return;
-        }
-        const bool widget = it->type == ObjType::Widget;
-        if (!widget) {
-            if (it->type == ObjType::Game) {
-                switch (index) {
-                case 0: requestLaunch(subject); return;
-                case 1: openAddToDesktopMenu(subject); return;
-                case 2: favoriteAndClose(); return;
-                case 3: openCardDetails(subject); return;
-                case 4: openSteamGridPicker(subject); return;
-                case 5: requestDeleteLibraryItem(subject); return;
-                case 6: requestCloseSuspendedApp(subject); return;
-                default: return;
-                }
-            } else {
-                switch (index) {
-                case 0: requestLaunch(subject); return;
-                case 1: openAddToDesktopMenu(subject); return;
-                case 2: favoriteAndClose(); return;
-                case 3: openCardDetails(subject); return;
-                case 4: requestDeleteLibraryItem(subject); return;
-                default: return;
-                }
-            }
-        } else {
-            switch (index) {
-            case 0: openAddToDesktopMenu(subject); return;
-            case 1: favoriteAndClose(); return;
-            case 2: openCardDetails(subject); return;
-            default: return;
-            }
-        }
     } else if (purpose == MenuPurpose::AddToDesktop) {
         int target = index;
         bool ok = addItemToDesktop(subject, target);
@@ -2572,6 +2555,21 @@ void App::performDeleteLibraryItem(const std::string &itemId) {
 void App::performConfirm() {
     ConfirmAction act = confirm_.action;
     confirm_.action = ConfirmAction::None;
+    if (act == ConfirmAction::PowerReboot || act == ConfirmAction::PowerShutdown) {
+        const bool reboot = act == ConfirmAction::PowerReboot;
+        saveConfig();
+        flushConfigSave();
+        const bool ok = reboot ? platform_.requestReboot() : platform_.requestShutdown();
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        LOG_INFO("app: power %s ok=%d", reboot ? "reboot" : "shutdown", ok ? 1 : 0);
+        showToast(ok ? (reboot ? tr("Запрошена перезагрузка консоли", "Console reboot requested")
+                               : tr("Запрошено выключение консоли", "Console shutdown requested"))
+                     : (reboot ? tr("Система отклонила запрос перезагрузки", "The system rejected the reboot request")
+                               : tr("Система отклонила запрос выключения", "The system rejected the shutdown request")),
+                  ok ? 1 : 2);
+        return;
+    }
     if (act == ConfirmAction::LaunchClosingSuspended) {
         const std::string id = confirm_.payloadId;
         overlay_ = Overlay::None;

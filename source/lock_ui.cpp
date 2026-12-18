@@ -66,6 +66,8 @@ void App::lockNow(const char *reason) {
     touchDragging_ = false;
     desktopTouchPending_ = false;
     desktopTouchIndex_ = -1;
+    desktopSwipeTracking_ = false;
+    desktopSwipeActive_ = false;
     editTouchDrag_ = false;
     editTouchMoved_ = false;
     heldCard_ = -1;
@@ -91,6 +93,14 @@ void App::startLockPasswordSetup() {
         holdTime_[i] = 0.0f;
         nextRepeat_[i] = 0.38f;
     }
+    touchTapPending_ = false;
+    touchDragging_ = false;
+    desktopTouchPending_ = false;
+    desktopTouchIndex_ = -1;
+    desktopSwipeTracking_ = false;
+    desktopSwipeActive_ = false;
+    editTouchDrag_ = false;
+    editTouchMoved_ = false;
     overlay_ = Overlay::None;
     screen_ = Screen::Settings;
     settingsSection_ = 2;

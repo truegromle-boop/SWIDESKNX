@@ -346,6 +346,13 @@ public:
     // Library id (game:<hex>) of an installed application suspended in the
     // background while the HOME menu is visible, or empty.
     virtual std::string suspendedHomeAppId() const { return ""; }
+    // Close an application suspended behind the HOME menu. expectedId is the
+    // library id observed when the user asked (empty accepts any current app).
+    virtual bool closeSuspendedHomeApp(const std::string &expectedId, std::string &error) {
+        (void)expectedId;
+        (void)error;
+        return false;
+    }
     // qlaunch host loop hooks used by the NSO entry point.
     virtual void menuHostPoll() {}
     virtual bool menuHostShouldRender() const { return true; }

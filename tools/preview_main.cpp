@@ -166,6 +166,27 @@ struct Session {
         u.touchY = y;
         frame(u, 0.02f);
     }
+    void drag(float x0, float y0, float x1, float y1, int steps = 6, float dt = 0.02f) {
+        RawInput d;
+        d.touchDown = true;
+        d.touchHeld = true;
+        d.touchX = x0;
+        d.touchY = y0;
+        frame(d, dt);
+        for (int i = 1; i <= steps; ++i) {
+            RawInput mv;
+            mv.touchHeld = true;
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            mv.touchX = x0 + (x1 - x0) * t;
+            mv.touchY = y0 + (y1 - y0) * t;
+            frame(mv, dt);
+        }
+        RawInput u;
+        u.touchUp = true;
+        u.touchX = x1;
+        u.touchY = y1;
+        frame(u, dt);
+    }
     void press(uint32_t bits) {
         RawInput a;
         a.held = bits;
@@ -1725,10 +1746,10 @@ static void scnDndSpec() {
         RawInput d; d.touchDown = true; d.touchHeld = true; d.touchX = 200.0f; d.touchY = 180.0f;
         s.frame(d, 0.02f);
         for (int i = 1; i <= 4; ++i) {
-            RawInput mv; mv.touchHeld = true; mv.touchX = 200.0f + static_cast<float>(i) * 30.0f; mv.touchY = 180.0f;
+            RawInput mv; mv.touchHeld = true; mv.touchX = 200.0f + static_cast<float>(i) * 7.5f; mv.touchY = 180.0f;
             s.frame(mv, 0.05f);
         }
-        RawInput u; u.touchUp = true; u.touchX = 320.0f; u.touchY = 180.0f;
+        RawInput u; u.touchUp = true; u.touchX = 230.0f; u.touchY = 180.0f;
         s.frame(u, 0.02f);
         s.settle(12, 0.02f);
         const std::string saved = readCfg(s.cfgDir);
@@ -1803,6 +1824,134 @@ static void scnDndSpec() {
         s.shot("dnd_04_desktop_slide_mid");
         s.settle(14, 0.02f);
         s.shot("dnd_05_desktop_slide_done");
+    }
+}
+
+static void scnDeskSpec() {
+    // 1. Horizontal swipe pages between desktops; vertical scrubs and tiny
+    //    swipes neither switch desktops nor launch a tile.
+    {
+        Session s("desk_swipe", kRichRu);
+        s.boot();
+        const bool startsOn0 = readCfgText(s.cfgDir).find("\"activeDesktop\": 0") != std::string::npos;
+        s.drag(420.0f, 260.0f, 260.0f, 268.0f); // swipe left -> next desktop
+        s.settle(16, 0.02f);
+        s.shot("desk_01_swipe_left");
+        const bool nextDesk = readCfgText(s.cfgDir).find("\"activeDesktop\": 1") != std::string::npos;
+        const bool noLaunchLeft = s.plat.launchLog.empty();
+
+        s.drag(360.0f, 260.0f, 520.0f, 264.0f); // swipe right -> previous desktop
+        s.settle(16, 0.02f);
+        const bool backDesk = readCfgText(s.cfgDir).find("\"activeDesktop\": 0") != std::string::npos;
+
+        s.drag(420.0f, 260.0f, 470.0f, 520.0f); // vertical/mostly-vertical scrub
+        s.settle(16, 0.02f);
+        const bool scrubIgnored = readCfgText(s.cfgDir).find("\"activeDesktop\": 0") != std::string::npos &&
+                                  s.plat.launchLog.empty();
+
+        s.drag(360.0f, 260.0f, 520.0f, 260.0f); // swipe right from desktop 0 wraps to last
+        s.settle(16, 0.02f);
+        s.shot("desk_02_swipe_wrapped");
+        const bool wrapped = readCfgText(s.cfgDir).find("\"activeDesktop\": 4") != std::string::npos;
+        std::printf("[deskspec] swipe start0=%d next=%d back=%d scrub=%d wrap=%d\n",
+                    startsOn0 ? 1 : 0, nextDesk ? 1 : 0, backDesk ? 1 : 0, scrubIgnored ? 1 : 0, wrapped ? 1 : 0);
+        check(startsOn0 && nextDesk && noLaunchLeft && backDesk && scrubIgnored && wrapped,
+              "deskspec.swipe_pages_desktops_and_ignores_scrub");
+    }
+    // 2. Resuming the same suspended game needs no confirmation.
+    {
+        Session s("desk_resume_same", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.suspendedHomeApp = "game:0100a1b2c3d4e501";
+        s.boot();
+        s.press(Btn::Confirm); // focused card is the same suspended game -> resume directly
+        s.settle(12, 0.02f);
+        bool launched = false;
+        for (const auto &e : s.plat.launchLog)
+            if (e.find("launchGameAs game:0100a1b2c3d4e501") != std::string::npos) launched = true;
+        std::printf("[deskspec] resume_same=%d\n", launched ? 1 : 0);
+        check(launched, "deskspec.resume_same_game_without_confirm");
+    }
+    // 3. Launching another game while one is suspended asks for confirmation and
+    //    cancels safely; confirming launches the new game.
+    {
+        Session s("desk_launch_confirm", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.suspendedHomeApp = "game:0100a1b2c3d4e502"; // Mario Kart 10 is suspended
+        s.boot();
+        s.press(Btn::Confirm); // Zelda card -> confirmation because another game is suspended
+        s.settle(8, 0.02f);
+        s.shot("desk_03_launch_confirm");
+        const bool promptPending = s.plat.launchLog.empty();
+        s.press(Btn::Confirm); // Cancel is focused by default
+        s.settle(6, 0.02f);
+        const bool cancelProtected = s.plat.launchLog.empty();
+
+        s.press(Btn::Confirm);
+        s.settle(4, 0.02f);
+        s.press(Btn::Right);   // move focus to Launch
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        s.shot("desk_04_launch_confirmed");
+        bool launched = false;
+        for (const auto &e : s.plat.launchLog)
+            if (e.find("launchGameAs game:0100a1b2c3d4e501") != std::string::npos) launched = true;
+        std::printf("[deskspec] launch_confirm prompt=%d cancel=%d launched=%d\n", promptPending ? 1 : 0,
+                    cancelProtected ? 1 : 0, launched ? 1 : 0);
+        check(promptPending && cancelProtected && launched, "deskspec.launch_closing_suspended_confirm");
+    }
+    // 4. Desktop context menu offers Close application for the suspended game,
+    //    confirms with Cancel focused, and closes it on confirm.
+    {
+        Session s("desk_close_app", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.suspendedHomeApp = "game:0100a1b2c3d4e501";
+        s.boot();
+        s.press(Btn::Context); // card context menu: 9 regular items + Close application at index 9
+        s.settle(4, 0.02f);
+        s.shot("desk_05_context_close_item");
+        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(6, 0.02f);
+        s.shot("desk_06_close_confirm");
+        const bool promptPending = s.plat.closeSuspendedCalls == 0 && !s.plat.suspendedHomeApp.empty();
+        s.press(Btn::Confirm); // Cancel default protects the running app
+        s.settle(4, 0.02f);
+        const bool cancelProtected = s.plat.closeSuspendedCalls == 0 && !s.plat.suspendedHomeApp.empty();
+
+        s.press(Btn::Context);
+        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(8, 0.02f);
+        s.shot("desk_07_close_done");
+        const bool closed = s.plat.closeSuspendedCalls == 1 && s.plat.suspendedHomeApp.empty();
+        std::printf("[deskspec] close_app prompt=%d cancel=%d closed=%d\n", promptPending ? 1 : 0,
+                    cancelProtected ? 1 : 0, closed ? 1 : 0);
+        check(promptPending && cancelProtected && closed, "deskspec.close_suspended_from_context_menu");
+    }
+    // 5. The Close application item is absent when another game (not this card)
+    //    is suspended: the 10th slot wraps to Launch, which confirms and launches.
+    {
+        Session s("desk_close_other", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.plat.suspendedHomeApp = "game:0100a1b2c3d4e502";
+        s.boot();
+        s.press(Btn::Context);
+        for (int i = 0; i < 9; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        s.settle(2, 0.02f);
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        s.settle(12, 0.02f);
+        bool launched = false;
+        for (const auto &e : s.plat.launchLog)
+            if (e.find("launchGameAs game:0100a1b2c3d4e501") != std::string::npos) launched = true;
+        const bool noClose = s.plat.closeSuspendedCalls == 0;
+        std::printf("[deskspec] close_other_wrap_launch=%d close_calls=%d\n", launched ? 1 : 0,
+                    s.plat.closeSuspendedCalls);
+        check(noClose && launched, "deskspec.close_item_only_for_suspended_app");
     }
 }
 
@@ -2919,6 +3068,7 @@ int main(int argc, char **argv) {
     if (want("touchspec")) scnTouchSpec();
     if (want("review")) scnReview();
     if (want("dndspec")) scnDndSpec();
+    if (want("deskspec")) scnDeskSpec();
     if (want("deletespec")) scnDeleteSpec();
     if (want("menuspec")) scnMenuSpec();
 if (want("homespec")) scnHomeSpec();

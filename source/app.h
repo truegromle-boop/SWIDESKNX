@@ -23,7 +23,7 @@ enum class TransitionKind { None, Fade, Slide };
 enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu, AddToDesktop };
 enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
                            InstallHomebrewMenu, RestoreHomebrewMenu, InstallHomeMenu, RestoreHomeMenu,
-                           ReturnToSystemLauncher };
+                           ReturnToSystemLauncher, LaunchClosingSuspended, CloseSuspendedApp };
 
 struct LibraryItem {
     std::string id;
@@ -274,6 +274,9 @@ private:
     int desktopTouchIndex_ = -1;
     float desktopTouchStartX_ = 0.0f, desktopTouchStartY_ = 0.0f;
     float desktopTouchHold_ = 0.0f;
+    bool desktopSwipeTracking_ = false;
+    bool desktopSwipeActive_ = false;
+    float desktopSwipeStartX_ = 0.0f, desktopSwipeStartY_ = 0.0f;
     float touchEdgeCooldown_ = 0.0f;
     int heldOrigDesktop_ = -1;
     Card heldSnapshot_;
@@ -612,6 +615,9 @@ private:
     void requestRenameDesktop(int index);
     // launching
     void requestLaunch(const std::string &itemId);
+    void startLaunchPrepared(const std::string &itemId);
+    std::string titleForItemId(const std::string &itemId) const;
+    void requestCloseSuspendedApp(const std::string &itemId);
     void updateLaunch(float dt);
     void executeLaunch();
 

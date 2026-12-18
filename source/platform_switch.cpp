@@ -3564,6 +3564,33 @@ public:
         return "";
     }
 
+    bool closeSuspendedHomeApp(const std::string &expectedId, std::string &error) override {
+#ifdef DESKNX_QLAUNCH
+        error.clear();
+        const std::string current = suspendedHomeAppId();
+        if (current.empty()) {
+            error = tr("Нет приложения, запущенного в фоне.", "No suspended application is running.");
+            LOG_WARN("qlaunch: close suspended app ignored (none active)");
+            return false;
+        }
+        if (!expectedId.empty() && expectedId != current) {
+            error = tr("Запущенное приложение изменилось. Откройте меню ещё раз.",
+                       "The running application changed. Open the menu again.");
+            LOG_WARN("qlaunch: close suspended app mismatch expected=%s current=%s", expectedId.c_str(),
+                     current.c_str());
+            return false;
+        }
+        LOG_INFO("qlaunch: closing suspended app by user title=%s", hexTitleId(qlAppTitleId_).c_str());
+        qlStopApplication();
+        return true;
+#else
+        (void)expectedId;
+        error = tr("Закрытие свёрнутого приложения доступно только в режиме HOME-меню DeskNX.",
+                   "Closing a suspended application is available only in DeskNX HOME-menu mode.");
+        return false;
+#endif
+    }
+
     bool requestSleep() override {
 #ifdef DESKNX_QLAUNCH
         LOG_INFO("qlaunch: requestSleep begin");

@@ -235,7 +235,7 @@ void fadeComposite(RGBA *dst, const RGBA *a, const RGBA *b, size_t bytes, int ti
 constexpr int kSlideContentTop = 84;
 constexpr int kSlideContentBottom = 630;
 
-void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p) {
+void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, int h, float p, int dir) {
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (p >= 0.9995f) {
         std::memcpy(dstPx, newPx, n * sizeof(RGBA));
@@ -249,8 +249,8 @@ void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, in
     const int y1 = std::min(h, kSlideContentBottom);
     if (offset >= w) return;
     const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGBA);
-    const size_t partOld = static_cast<size_t>(w - offset) * sizeof(RGBA);
-    const size_t partNew = static_cast<size_t>(offset) * sizeof(RGBA);
+    const size_t oldBytes = static_cast<size_t>(w - offset) * sizeof(RGBA);
+    const size_t newBytes = static_cast<size_t>(offset) * sizeof(RGBA);
     for (int y = y0; y < y1; ++y) {
         const RGBA *oRow = oldPx + static_cast<size_t>(y) * static_cast<size_t>(w);
         const RGBA *nRow = newPx + static_cast<size_t>(y) * static_cast<size_t>(w);
@@ -259,8 +259,15 @@ void slideComposite(RGBA *dstPx, const RGBA *oldPx, const RGBA *newPx, int w, in
             std::memcpy(dRow, oRow, rowBytes);
             continue;
         }
-        if (partOld > 0) std::memcpy(dRow, oRow + offset, partOld);
-        if (partNew > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + partOld, nRow, partNew);
+        if (dir >= 0) {
+            // Forward: old content exits left, new content enters from the right.
+            if (oldBytes > 0) std::memcpy(dRow, oRow + offset, oldBytes);
+            if (newBytes > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + oldBytes, nRow, newBytes);
+        } else {
+            // Backward: old content exits right, new content enters from the left.
+            if (newBytes > 0) std::memcpy(dRow, nRow + (w - offset), newBytes);
+            if (oldBytes > 0) std::memcpy(reinterpret_cast<uint8_t *>(dRow) + newBytes, oRow, oldBytes);
+        }
     }
 }
 
@@ -276,7 +283,7 @@ void App::compositeTransition(Canvas &canvas, float t) {
     const float clamped = std::clamp(t, 0.0f, 1.0f);
     if (transKind_ == TransitionKind::Slide) {
         const float p = config_.reduceMotion ? clamped : ui::smooth01(clamped);
-        slideComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.w, canvas.h, p);
+        slideComposite(canvas.px.data(), transOld_.px.data(), transNew_.px.data(), canvas.w, canvas.h, p, transDir_);
         return;
     }
     const float p = ui::smooth01(clamped);

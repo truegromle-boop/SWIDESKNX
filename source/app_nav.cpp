@@ -1881,6 +1881,8 @@ void App::openCardContext(int cardIndex, float ax, float ay) {
     }();
     const bool canLaunch = it && it->available && !it->pending && !isWidget;
     const bool avail = it && it->available && !it->pending;
+    const std::string suspendedId = platform_.suspendedHomeAppId();
+    const bool isSuspended = !isWidget && !suspendedId.empty() && suspendedId == id;
     buildMenu(
         MenuPurpose::CardContext, id,
         [&](std::vector<MenuItem> &items) {
@@ -1904,6 +1906,9 @@ void App::openCardContext(int cardIndex, float ax, float ay) {
                              true});
             if (!isWidget && ((it && it->type == ObjType::Game) || (!it && card.snapshotType == ObjType::Game))) {
                 items.push_back({tr("Обложка SteamGridDB…", "SteamGridDB cover…"), "", true, false, false, Icon::Sparkles, true});
+            }
+            if (isSuspended) {
+                items.push_back({tr("Закрыть приложение", "Close application"), "", true, true, false, Icon::Close, true});
             }
         },
         config_.contextAnchored, ax, ay);
@@ -1991,6 +1996,7 @@ void App::openLibItemMenu(const std::string &itemId) {
     if (!it) return;
     const bool widget = it->type == ObjType::Widget;
     const bool avail = it->available && !it->pending;
+    const bool isSuspended = !widget && it->type == ObjType::Game && platform_.suspendedHomeAppId() == itemId;
     const bool fav = [&]() {
         auto st = config_.items.find(itemId);
         return st != config_.items.end() && st->second.favorite;
@@ -2014,6 +2020,9 @@ void App::openLibItemMenu(const std::string &itemId) {
             }
             if (!widget) {
                 items.push_back({tr("Удалить с консоли…", "Delete from console…"), "", true, true, false, Icon::Trash, true});
+            }
+            if (isSuspended) {
+                items.push_back({tr("Закрыть приложение", "Close application"), "", true, true, false, Icon::Close, true});
             }
         },
         false, 0.0f, 0.0f);
@@ -2198,6 +2207,9 @@ void App::activateMenuItem(int index) {
             case 8:
                 openSteamGridPicker(subject);
                 return;
+            case 9:
+                requestCloseSuspendedApp(subject);
+                return;
             default: return;
             }
         } else {
@@ -2256,6 +2268,7 @@ void App::activateMenuItem(int index) {
                 case 3: openCardDetails(subject); return;
                 case 4: openSteamGridPicker(subject); return;
                 case 5: requestDeleteLibraryItem(subject); return;
+                case 6: requestCloseSuspendedApp(subject); return;
                 default: return;
                 }
             } else {
@@ -2439,6 +2452,24 @@ void App::dmRequestRename() {
     requestRenameDesktop(target);
 }
 
+void App::requestCloseSuspendedApp(const std::string &itemId) {
+    const std::string runningTitle = titleForItemId(itemId);
+    ConfirmState cs;
+    cs.title = tr("Закрыть приложение?", "Close application?");
+    cs.message = (ru() ? "Запущенная игра «" : "The running game \"") + runningTitle +
+                 tr("» будет закрыта. Несохранённый прогресс может быть потерян.",
+                    "\" will be closed. Unsaved progress may be lost.");
+    cs.confirmLabel = tr("Закрыть", "Close");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    cs.action = ConfirmAction::CloseSuspendedApp;
+    cs.payloadId = itemId;
+    cs.destructive = true;
+    cs.showCancel = true;
+    cs.focus = 1;
+    cs.returnTo = Overlay::None;
+    openConfirm(cs);
+}
+
 void App::openConfirm(const ConfirmState &cs) {
     confirm_ = cs;
     overlay_ = Overlay::Confirm;
@@ -2541,6 +2572,29 @@ void App::performDeleteLibraryItem(const std::string &itemId) {
 void App::performConfirm() {
     ConfirmAction act = confirm_.action;
     confirm_.action = ConfirmAction::None;
+    if (act == ConfirmAction::LaunchClosingSuspended) {
+        const std::string id = confirm_.payloadId;
+        overlay_ = Overlay::None;
+        startLaunchPrepared(id);
+        return;
+    }
+    if (act == ConfirmAction::CloseSuspendedApp) {
+        const std::string id = confirm_.payloadId;
+        overlay_ = Overlay::None;
+        std::string err;
+        const bool ok = platform_.closeSuspendedHomeApp(id, err);
+        dirty_ = true;
+        if (ok) {
+            LOG_INFO("app: suspended app closed id=%s", id.c_str());
+            showToast(tr("Приложение закрыто", "Application closed"), 1);
+        } else {
+            LOG_WARN("app: close suspended app failed id=%s err=%s", id.c_str(), err.c_str());
+            showToast(err.empty() ? std::string(tr("Не удалось закрыть приложение", "Could not close the application"))
+                                  : sanitizeUtf8(err, 120, true),
+                      2);
+        }
+        return;
+    }
     if (act == ConfirmAction::DeleteLibraryItem) {
         const std::string id = confirm_.payloadId;
         overlay_ = Overlay::None;

@@ -14,6 +14,12 @@ constexpr float kPi = 3.14159265358979323846f;
 // Short taps and accidental swipes stay normal taps so the layout is not moved by
 // mistake.
 constexpr float kDesktopTouchLongPressSec = 2.0f;
+// Horizontal touch movement needed to flip to the next/previous desktop. The
+// gesture must be mostly horizontal, and a scrub beyond the tap slop cancels
+// both tap activation and long-press edit pickup.
+constexpr float kDesktopSwipeThreshold = 72.0f;
+constexpr float kDesktopSwipeAxisRatio = 1.2f;
+constexpr float kDesktopTouchSlop = 18.0f;
 
 bool stripInt(const std::string &s, const char *prefix, int &out) {
     size_t n = std::strlen(prefix);
@@ -1123,6 +1129,8 @@ void App::handleInput(const RawInput &input, float dt) {
         desktopTouchPending_ = false;
         desktopTouchIndex_ = -1;
         desktopTouchHold_ = 0.0f;
+        desktopSwipeTracking_ = false;
+        desktopSwipeActive_ = false;
         editTouchDrag_ = false;
         editTouchMoved_ = false;
         const bool contentTouch = input.touchY >= 90.0f && input.touchY <= 628.0f;
@@ -1163,6 +1171,13 @@ void App::handleInput(const RawInput &input, float dt) {
                 } else {
                     handleTap(input.touchX, input.touchY);
                 }
+                // Track every non-edit desktop touch for horizontal swipe paging
+                // (unless a tap above already opened an overlay or switched screens).
+                if (overlay_ == Overlay::None && screen_ == Screen::Desktop) {
+                    desktopSwipeTracking_ = true;
+                    desktopSwipeStartX_ = input.touchX;
+                    desktopSwipeStartY_ = input.touchY;
+                }
             }
         } else {
             handleTap(input.touchX, input.touchY);
@@ -1189,6 +1204,37 @@ void App::handleInput(const RawInput &input, float dt) {
         }
     }
 
+    // Desktop swipe paging: a mostly horizontal drag across the desktop content
+    // switches to the next (left) or previous (right) desktop on release.
+    if (input.touchHeld && desktopSwipeTracking_) {
+        const bool swipeContext = overlay_ == Overlay::None && screen_ == Screen::Desktop && !editMode_;
+        if (!swipeContext) {
+            desktopSwipeTracking_ = false;
+            desktopSwipeActive_ = false;
+            desktopTouchPending_ = false;
+            desktopTouchIndex_ = -1;
+            desktopTouchHold_ = 0.0f;
+        } else {
+            const float dx = input.touchX - desktopSwipeStartX_;
+            const float dy = input.touchY - desktopSwipeStartY_;
+            if (!desktopSwipeActive_) {
+                if (std::fabs(dx) >= kDesktopSwipeThreshold &&
+                    std::fabs(dx) > std::fabs(dy) * kDesktopSwipeAxisRatio) {
+                    desktopSwipeActive_ = true;
+                    desktopTouchPending_ = false;
+                    desktopTouchIndex_ = -1;
+                    desktopTouchHold_ = 0.0f;
+                } else if (std::fabs(dx) > kDesktopTouchSlop || std::fabs(dy) > kDesktopTouchSlop) {
+                    // A scrub that is not a tap must not turn into a delayed
+                    // long-press edit pickup.
+                    desktopTouchPending_ = false;
+                    desktopTouchIndex_ = -1;
+                    desktopTouchHold_ = 0.0f;
+                }
+            }
+        }
+    }
+
     // Long-press on a desktop tile (2 seconds) starts edit mode and picks it up.
     // A finger resting or sliding slightly before that stays a normal tap, so
     // tiles cannot be picked up accidentally.
@@ -1198,6 +1244,8 @@ void App::handleInput(const RawInput &input, float dt) {
             const int idx = desktopTouchIndex_;
             desktopTouchPending_ = false;
             desktopTouchIndex_ = -1;
+            desktopSwipeTracking_ = false;
+            desktopSwipeActive_ = false;
             if (overlay_ == Overlay::None && screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
                 const Desktop &d = config_.desktops[static_cast<size_t>(config_.activeDesktop)];
                 if (idx >= 0 && idx < static_cast<int>(d.cards.size())) {
@@ -1232,8 +1280,24 @@ void App::handleInput(const RawInput &input, float dt) {
             const float moveY = input.touchY - desktopTouchStartY_;
             // A short swipe/scrub that did not reach the 2 s long-press threshold
             // is not a tap, so it neither launches the tile nor moves it.
-            if (std::fabs(moveX) <= 18.0f && std::fabs(moveY) <= 18.0f)
+            if (std::fabs(moveX) <= kDesktopTouchSlop && std::fabs(moveY) <= kDesktopTouchSlop)
                 handleTap(desktopTouchStartX_, desktopTouchStartY_);
+        }
+        if (desktopSwipeTracking_) {
+            const float dx = input.touchX - desktopSwipeStartX_;
+            const float dy = input.touchY - desktopSwipeStartY_;
+            const bool swipeContext = overlay_ == Overlay::None && screen_ == Screen::Desktop && !editMode_;
+            const bool horizontal = std::fabs(dx) >= kDesktopSwipeThreshold &&
+                                    std::fabs(dx) > std::fabs(dy) * kDesktopSwipeAxisRatio;
+            const bool doSwipe = swipeContext && horizontal;
+            desktopSwipeTracking_ = false;
+            desktopSwipeActive_ = false;
+            if (doSwipe) {
+                desktopTouchPending_ = false;
+                desktopTouchIndex_ = -1;
+                // Finger moves left -> next desktop; right -> previous desktop.
+                switchDesktop(dx < 0.0f ? 1 : -1, true);
+            }
         }
         if (editTouchDrag_) {
             if (overlay_ == Overlay::None && screen_ == Screen::Desktop && editMode_ && heldCard_ >= 0) {
@@ -2092,6 +2156,8 @@ void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowIn
         desktopTouchPending_ = false;
         desktopTouchIndex_ = -1;
         desktopTouchHold_ = 0.0f;
+        desktopSwipeTracking_ = false;
+        desktopSwipeActive_ = false;
         for (int i = 0; i < 4; ++i) {
             holdTime_[i] = 0.0f;
             nextRepeat_[i] = 0.38f;
@@ -2346,6 +2412,40 @@ void App::requestLaunch(const std::string &itemId) {
             return;
         }
     }
+    // Starting another game from the DeskNX HOME menu replaces the suspended
+    // application. Ask first, like the stock HOME menu does, and name the app
+    // that will be closed. Launching the same game resumes it without closing.
+    const std::string suspendedId = platform_.suspendedHomeAppId();
+    if (it->type == ObjType::Game && !suspendedId.empty() && suspendedId != it->id) {
+        const std::string runningTitle = titleForItemId(suspendedId);
+        ConfirmState cs;
+        cs.title = tr("Закрыть запущенную игру?", "Close the running game?");
+        if (ru())
+            cs.message = "Запуск этой игры закроет " + runningTitle + ". Запустить?";
+        else
+            cs.message = "Launching this game will close " + runningTitle + ". Launch anyway?";
+        cs.confirmLabel = tr("Запустить", "Launch");
+        cs.cancelLabel = tr("Отмена", "Cancel");
+        cs.action = ConfirmAction::LaunchClosingSuspended;
+        cs.payloadId = it->id;
+        cs.destructive = true;
+        cs.showCancel = true;
+        cs.focus = 1;
+        cs.returnTo = Overlay::None;
+        openConfirm(cs);
+        return;
+    }
+    startLaunchPrepared(it->id);
+}
+
+void App::startLaunchPrepared(const std::string &itemId) {
+    LibraryItem *it = item(itemId);
+    if (!it) {
+        showError(tr("Не удалось запустить", "Could not launch"),
+                  tr("Объект не найден в библиотеке. Обновите библиотеку.",
+                     "The item is missing from the library. Refresh the library."));
+        return;
+    }
     launchId_ = it->id;
     launchTitle_ = displayTitle(*it);
     launchType_ = it->type;
@@ -2355,6 +2455,25 @@ void App::requestLaunch(const std::string &itemId) {
     overlay_ = Overlay::Launching;
     toast_.active = false;
     dirty_ = true;
+}
+
+std::string App::titleForItemId(const std::string &itemId) const {
+    auto iit = items_.find(itemId);
+    if (iit != items_.end()) {
+        const std::string t = displayTitle(iit->second);
+        if (!t.empty()) return sanitizeUtf8(t, 80, true);
+    }
+    auto sit = config_.items.find(itemId);
+    if (sit != config_.items.end() && !sit->second.customTitle.empty())
+        return sanitizeUtf8(sit->second.customTitle, 80, true);
+    for (const Desktop &d : config_.desktops) {
+        for (const Card &c : d.cards) {
+            if (c.itemId != itemId) continue;
+            const std::string snap = sanitizeUtf8(c.snapshotTitle, 80, true);
+            if (!snap.empty()) return snap;
+        }
+    }
+    return tr("запущенное приложение", "the running application");
 }
 
 void App::updateLaunch(float dt) { (void)dt; }

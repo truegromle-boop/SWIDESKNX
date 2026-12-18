@@ -200,6 +200,34 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.4** polishes the HOME-menu host and desktop touch controls:
+  - **Confirm before replacing the suspended game:** when a game is suspended
+    behind the DeskNX HOME menu and you launch another game, DeskNX now asks
+    first — **«Запуск этой игры закроет <название запущенного приложения>.
+    Запустить?» / “Launching this game will close <running app>. Launch
+    anyway?”** — with Cancel focused by default. Confirming launches the new
+    game and closes the old one (graceful exit request, terminate fallback);
+    cancelling leaves it suspended. Launching the same game resumes it without
+    a prompt. The confirmation appears only when DeskNX is the HOME-menu host;
+    in NRO/title-override mode HOS owns the suspended application.
+  - **Close application in the desktop context menu:** when a game is running
+    but suspended behind DeskNX, its desktop card context menu gains a
+    destructive **«Закрыть приложение» / “Close application”** item (also in
+    the library item menu). It opens a confirmation with Cancel focused by
+    default and asks the qlaunch backend to close that exact application
+    through `Platform::closeSuspendedHomeApp`; the item is absent for other
+    cards and when nothing is suspended.
+  - **Swipe between desktops:** a mostly horizontal touch swipe across the
+    desktop content flips to the next (left) or previous (right) desktop on
+    release, respecting the “Wrap desktops” setting. Vertical scrubs and short
+    swipes neither switch desktops nor launch tiles or trigger long-press edit
+    pickup; slide transitions now honour the travel direction both ways.
+  - **Tests:** new `deskspec` covers desktop swipe left/right, wrap, ignored
+    vertical scrub, resuming the same suspended game without confirmation,
+    launch-closing confirmation/cancel, closing a suspended game from the
+    context menu with cancel protection, and verifying the close item is
+    absent for other cards; `dnd.short_swipe_ignored` now uses a below-threshold
+    scrub so it does not page desktops.
 - **1.8.3** fixes the HOME-menu black screen, adds stock Switch functions, a themed lock screen and audit fixes:
   - **HOME-menu black-screen fix:** after reboot Atmosphère may consider qlaunch
     already focused and never deliver `AppletMessage_ChangeIntoForeground`.
@@ -422,7 +450,8 @@ controls, atomic config persistence, and honest error/unavailable states.
   flowing accent→accent2 glow with a travelling sheen on every theme, including
   Win98 (overlay highlight over flat chrome). Holding
   a finger on a desktop tile for ~2 seconds picks it up for drag-and-drop;
-  shorter swipes stay taps/no-ops.
+  a horizontal swipe across the desktop pages to the next/previous desktop,
+  while a vertical scrub does not launch or move tiles.
 - **Themes.** Each theme restyles the whole interface, not just the wallpaper:
   - **SOCOMA** — Apple-inspired dark interface (iOS/macOS Dark Mode): frosted
     translucent surfaces, large continuous corners, `systemBlue` accent, solid
@@ -611,9 +640,12 @@ See [`docs/SPEC.md`](docs/SPEC.md) for the detailed product specification
 - **Touch** works across cards, docks, toolbar, top-bar shortcuts, profile
   picker, menus, settings rows, desktop manager tiles and dialog buttons.
   In desktop edit mode a card can be dragged with a finger to a free cell and
-  drops on release; in the library grid a vertical swipe scrolls/advances the
-  selection without activating the card (short taps still activate). Menus and
-  dialogs capture all input.
+  drops on release; outside edit mode a horizontal swipe across the desktop
+  flips to the next/previous desktop on release (respecting “Wrap desktops”),
+  while a vertical scrub is ignored; in the library grid a vertical swipe
+  scrolls/advances the selection without activating the card (short taps still
+  activate). Slide transitions follow the travel direction in both directions.
+  Menus and dialogs capture all input.
 
 ## Build
 
@@ -759,7 +791,9 @@ not send when qlaunch is already focused; 1.8.3 syncs the foreground gate from
 `appletGetFocusState()` on startup/requests/poll (verified by code review and
 host tests, still needs a real-console smoke test of game launch/resume,
 Homebrew chain-load, sleep/wake, return to system launcher and the lock
-screen).
+screen). 1.8.4 adds the suspended-game launch confirmation, the desktop
+“Close application” action and swipe desktop paging; the qlaunch close path
+still needs the same real-console smoke test.
 
 Runtime paths and notes:
 
@@ -822,7 +856,9 @@ console serial ok/blanked/invalid in settings, Diagnostics and report
 confirmation (`systemspec`), lock screen setup/password/wrong/mismatch/wake/
 auto-sleep and all seven themed layouts (`lockspec`), resume/dock input safety
 (`lifecycle`), library caps (`stress`), Reduced Motion persistence, top-bar
-focus, touch drag/swipe, cross-desktop drag (touch + controller), wallpapers
+focus, touch drag/swipe, cross-desktop drag (touch + controller), desktop
+swipe paging and suspended-game launch confirmation / close action
+(`deskspec`), wallpapers
 (album PNG/JPG, persistence, touch, Win98 solid accent), custom fonts, honest
 unknown sensors and corrupt-config recovery. `hostbuild/` is git-ignored. See `docs/TESTING.md` for details and
 the device smoke-test checklist.
@@ -885,7 +921,7 @@ the device smoke-test checklist.
 ## Known limitations
 
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
-  newer releases (up to 1.8.3) are exercised by the host harness/CI and
+  newer releases (up to 1.8.4) are exercised by the host harness/CI and
   cross-compiled for Switch, but should be smoke-tested on the console
   (crossfade timing, 60 fps responsiveness, SteamGridDB cancel/supersede and
   shutdown during a request, cache clear, safe mode, onboarding, and the new

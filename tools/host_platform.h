@@ -79,6 +79,7 @@ public:
     bool isHomeMenuHost() const override { return homeMenuHostMode; }
     bool exitRequested() const override { return homebrewExitArmed; }
     std::string suspendedHomeAppId() const override { return suspendedHomeApp; }
+    bool closeSuspendedHomeApp(const std::string &expectedId, std::string &error) override;
     std::vector<ConsoleProfile> listProfiles() override;
     std::string defaultProfileUid() override;
     bool profileSelectionApplies() const override { return profileApplies_; }
@@ -139,6 +140,8 @@ public:
     bool homeMenuHostMode = false;
     bool homebrewExitArmed = false; // NRO loader chain-load armed after Homebrew launch
     std::string suspendedHomeApp;
+    bool closeSuspendedFails = false;
+    int closeSuspendedCalls = 0;
     int sleepCalls = 0;
     bool sleepSucceeds = true;
     // Simulated stock Switch system applets / SAMS requests.
@@ -155,7 +158,7 @@ public:
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.4";
+    std::string updateLatestVersion = "1.8.5";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
     bool updateAutoComplete = true; // false: updateCheck leaves a busy Checking phase

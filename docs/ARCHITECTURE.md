@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.3)
+# DeskNX — архитектура (v1.8.4)
 
-Документ описывает фактическое устройство проекта после релиза 1.8.3 и честно
+Документ описывает фактическое устройство проекта после релиза 1.8.4 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -345,6 +345,27 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   SwitchHome и Vita (часы/дата/батарея/аватар профиля, подсказки, тач-стрелки
   и кликабельные подсказки A/B). В Diagnostics отчёт добавлены
   `lock_screen=on|off` и `lock_password=set|unset`.
+- **Свёрнутая игра и свайпы столов (1.8.4):** `Platform::suspendedHomeAppId()`
+  (в qlaunch host — `qlAppActive_ && qlForeground_ && !qlAppletActive_`, id
+  `game:<hex>`) позволяет UI увидеть игру, свёрнутую за HOME-меню. При запуске
+  другой игры `App::requestLaunch` открывает подтверждение
+  `ConfirmAction::LaunchClosingSuspended` с текстом «Запуск этой игры закроет
+  <название>. Запустить?» и «Отменой» по умолчанию; подтверждение вызывает
+  `App::startLaunchPrepared`, после чего `qlLaunchApplication` штатно закрывает
+  прежнее приложение (`qlStopApplication`: `appletApplicationRequestExit`, при
+  необходимости terminate) и запускает новое. Запуск той же игры идёт без
+  диалога и возобновляет её. Контекстное меню карточки (и меню игры в
+  библиотеке) добавляет «Закрыть приложение» (`ConfirmAction::CloseSuspendedApp`),
+  только если id карточки совпадает со свёрнутой игрой; новый контракт
+  `Platform::closeSuspendedHomeApp(expectedId, error)` в qlaunch проверяет
+  совпадение id и вызывает `qlStopApplication`, а в NRO-режиме честно
+  возвращает ошибку. На рабочем столе горизонтальный свайп (`desktopSwipe*`,
+  порог 72 px, доминирование по X 1.2, slop 18 px) на отпускании вызывает
+  `switchDesktop(±1, true)` с учётом `desktopWrap`; вертикальный скраб
+  отменяет tap/long-press, но не переключает стол. `slideComposite` в
+  `motion.cpp` теперь учитывает `transDir_` (вперёд — новый контент входит
+  справа, назад — слева). Сценарий `deskspec` покрывает свайпы, подтверждение
+  запуска и закрытие свёрнутой игры.
 - **Подтверждения (1.8.0):** `activateConfirm()` учитывает фокус: при
   `showCancel` и `focus==1` (по умолчанию «Отмена») A/Confirm отменяет действие;
   `Left` явно ставит фокус на «Отмену», `Right` — на подтверждение; тач-хиты
@@ -362,7 +383,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.3`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.4`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/
@@ -376,9 +397,10 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `check(...)`, `selftest` — контрактные проверки (включая `limits.*`,
   `cache_codec.*`, `scanner.*`, `qlaunch.*`, `update.*`, `serial.*`, `lock.*`);
   сценарии `menuspec`, `homespec`, `upspec`, `serialspec`, `systemspec`,
-  `lockspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню интеграцию,
-  GitHub-обновление, статус серийного номера, функции Switch, экран
-  блокировки, события возврата/дока и лимиты библиотеки; код возврата
+  `lockspec`, `deskspec`, `lifecycle`, `stress` покрывают hbmenu/HOME-меню
+  интеграцию, GitHub-обновление, статус серийного номера, функции Switch,
+  экран блокировки, свайпы/подтверждение/закрытие свёрнутой игры, события
+  возврата/дока и лимиты библиотеки; код возврата
   ненулевой при любом провале.
 - Логи: `sdmc:/switch/DeskNX/desknx.log` (ротация 512 KiB +
   `desknx-prev.log`), сырые `write` в crash-пути, обработчики сигналов/terminate/

@@ -593,6 +593,22 @@ LaunchOutcome HostPlatform::launchGameAs(const std::string &gameId, const std::s
     return o;
 }
 
+bool HostPlatform::closeSuspendedHomeApp(const std::string &expectedId, std::string &error) {
+    ++closeSuspendedCalls;
+    launchLog.push_back("closeSuspendedHomeApp " + expectedId);
+    error.clear();
+    if (closeSuspendedFails) {
+        error = "Simulated close failure";
+        return false;
+    }
+    if (suspendedHomeApp.empty() || (!expectedId.empty() && suspendedHomeApp != expectedId)) {
+        error = "No matching suspended application";
+        return false;
+    }
+    suspendedHomeApp.clear();
+    return true;
+}
+
 bool HostPlatform::openGallery() {
     launchLog.push_back("openGallery");
     return true;

@@ -75,7 +75,11 @@ Homebrew + chain-load quit), `library` (фильтры L/R, карточка Los
 Favorites, настройки), `touchspec` (drag в edit mode, свайп библиотеки),
 `review` (все 6 размеров виджетов + 6 тем: desktop/settings/library/tools/
 profiles/picker/desktop manager), `dndspec` (2 s long-press drag, edge-cross-desktop,
-controller carry, mid-slide, short swipe ignored), `deletespec` (game uninstall
+controller carry, mid-slide, short swipe ignored), `deskspec` (свайпы между
+рабочими столами влево/вправо и зацикливание, игнорирование вертикального
+скраба, подтверждение запуска другой игры при свёрнутой и отмена, запуск той же
+игры без подтверждения, «Закрыть приложение» в контекстном меню карточки с
+отменой по умолчанию и отсутствие пункта у чужой карточки), `deletespec` (game uninstall
 and homebrew file deletion via library context menu/confirm), `menuspec`
 (Settings → System → «Меню и лаунчер»: отмена по умолчанию в диалоге,
 установка/обновление hbmenu, восстановление из `.bak`, ошибка платформы;
@@ -109,7 +113,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.3)
+## 2. Чек-лист проверки на консоли (1.8.4)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -153,7 +157,9 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
    при заполненной/read-only SD приложение показывает ошибку, а не зависает.
 9. **Тач и редактор:** удержание плитки ~2 секунды для переноса (короткий свайп
    ничего не двигает и не запускает), drag-and-drop внутри стола и между
-   столами (long-press и edge-перенос), свайпы библиотеки, изменения
+   столами (long-press и edge-перенос), **свайп по рабочему столу влево/вправо
+   перелистывает на следующий/предыдущий стол** (с учётом «Зацикливать столы»;
+   вертикальный скраб не переключает стол), свайпы библиотеки, изменения
    размера/удаление. Верхняя панель Vita/macOS выровнена по центру полосы.
 10. **Живые обои и параллакс:** переключение «Живые обои (свечение и параллакс)»
     заметно меняет фон (свечение/волны/ленты vs статичный градиент); при
@@ -183,14 +189,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1–1.8.3):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1–1.8.4):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.3 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.4 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground` (1.8.3: синхронизация с реальным focus state, а не
     ожидание сообщения AM — иначе был чёрный экран после перезагрузки).
@@ -200,8 +206,13 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     Проверить: запуск игры (логи `qlaunch: app started`, `qlaunch: background`),
     возврат по HOME (`qlaunch: request foreground`, `qlaunch: foreground`,
     `app: lifecycle resumed`, удержанная A не запускает плитку), повторный
-    запуск той же игры (resume, `qlaunch: app resumed`), запуск другой игры
-    (остановка прежней), выход игры в HOME, запуск Homebrew (в логе
+    запуск той же игры (resume, `qlaunch: app resumed`, без лишнего диалога),
+    запуск другой игры при свёрнутой (диалог «Запуск этой игры закроет
+    <название>. Запустить?», «Отмена» по умолчанию; Right + A — закрытие
+    прежней и запуск новой, в логе `qlaunch: stopping app`), контекстное меню
+    карточки свёрнутой игры содержит «Закрыть приложение» (у других карточек
+    пункта нет) с подтверждением и логом `qlaunch: closing suspended app by
+    user` / `qlaunch: stopping app`, выход игры в HOME, запуск Homebrew (в логе
     `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
     `qlaunch: homebrew finished; loader returns to HOME menu`,
     `qlaunch: applet finished`; файлы
@@ -236,7 +247,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
     файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.3 кнопка проверит v1.8.3 и покажет «последняя версия».
+    выхода 1.8.4 кнопка проверит v1.8.4 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -285,14 +296,15 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 
 - Основной лог: `sdmc:/switch/DeskNX/desknx.log`, предыдущий —
   `desknx-prev.log`; отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.3 log start`, `main: start version=1.8.3
-  build=...`, `qlaunch: start version=1.8.3`, `qlaunch: initial focus=`,
+- Полезные маркеры: `=== DeskNX 1.8.4 log start`, `main: start version=1.8.4
+  build=...`, `qlaunch: start version=1.8.4`, `qlaunch: initial focus=`,
   `qlaunch: host ready`, `platform: serial check state=`, `update: check ok`,
   `update: download ok`, `update: digest ok`, `update: install ok`,
   `update: job finished`, `app: lock screen locked reason=`,
   `app: lock password set`, `app: unlocked reason=`, `app: lifecycle wake`,
   `qlaunch: foreground synced from focus state`,
   `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,
+  `qlaunch: stopping app`, `qlaunch: closing suspended app by user`,
   `qlaunch: homebrew applet started`, `qlaunch: loader chain-loading`,
   `qlaunch: applet finished`, `qlaunch: install ok`, `qlaunch: restore ok`,
   `platform: firmware=`, `platform: sixaxis`, `platform: lifecycle baseline`,

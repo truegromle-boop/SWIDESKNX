@@ -167,6 +167,7 @@ public:
     bool isNetHelpOpen() const { return overlay_ == Overlay::NetHelp; }
     bool isLockExitActive() const { return lockExitActive_; }
     bool isTransitionActive() const { return transActive_; }
+    const UpdateSnapshot &updateSnapshot() const { return update_; }
     std::string dnsStatusText() const;
 
     // Layout constants.
@@ -367,6 +368,7 @@ private:
     HomeMenuState homeMenuState_;
     // GitHub updater overlay state.
     UpdateSnapshot update_;
+    float updatePollAccum_ = 0.0f; // throttled 20 Hz busy-overlay progress/spinner refresh
 
     // Lock screen (boot/wake/manual; optional D-pad gesture password).
     bool locked_ = false;
@@ -596,7 +598,7 @@ private:
     void openUpdateOverlay();
     void closeUpdateOverlay();
     void navigateUpdate(uint32_t p);
-    void pollUpdate();
+    void pollUpdate(float dt);
     void activateUpdateAction();
     void drawUpdateOverlay(Canvas &c);
     std::string updateErrorText() const;

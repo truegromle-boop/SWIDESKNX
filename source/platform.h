@@ -297,6 +297,7 @@ struct UpdateSnapshot {
     std::string errorCode;
     uint64_t downloaded = 0;
     uint64_t total = 0;
+    uint64_t speedBps = 0; // smoothed current-asset transfer speed while Downloading
     uint64_t revision = 0;
     bool hasNro = false;
     bool hasNsp = false;

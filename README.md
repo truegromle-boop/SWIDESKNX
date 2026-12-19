@@ -200,6 +200,97 @@ controls, atomic config persistence, and honest error/unavailable states.
   - **Tests:** new `deletespec` verifies game uninstall and homebrew file
     deletion (including desktop card removal) and `parallax` now also checks
     that normal and Reduced Motion glows change pixels over time.
+- **1.8.9** is a GitHub updater speed and diagnostics release prompted by the
+  1.8.8 console report that downloading the ~5 MB update took too long:
+  - **Update worker moved off the UI core:** on Switch `threadCreate(...,
+    prio, -2)` binds a thread to the process default core (core 0), the same
+    core as the 60 Hz main UI thread at higher priority `0x2C`. While the
+    Update overlay is busy it redraws every frame (the old 1.8.5 console log
+    showed 25 ms frames / 40 FPS and 3.7 s stalls between a 10 KB HTTP response
+    and its parse), so the lower-priority `0x30` worker only ran in blocking
+    gaps during metadata checks, TLS/IPC reads and SD writes. 1.8.9 starts
+    the update worker on core 1 (`update: worker core=1 prio=0x30`; hbloader
+    allows cores 0-2 in applet and application modes). If core 1 is denied by
+    a restricted core mask, it falls back to the default core at the normal
+    `0x30` priority; transfer callbacks boost the worker to `0x2A` right before
+    each network `curl_easy_perform` (release check and fresh metadata fetch,
+    retries, NRO and NSP downloads) and restore `0x30` immediately afterwards,
+    before metrics/fflush/fsync/fclose/SHA-256/validation and install
+    (`updateNetworkBeginCallback` / `updateNetworkDoneCallback`). The
+    boost/restore priorities are written
+    before `threadStart`, so the worker only reads them, and the log shows
+    `update: worker core=default prio=0x30 network_boost=0x2A ...` plus
+    `update: worker prio boosted=.../restored=...` pairs.
+  - **No duplicate release check:** pressing Install reuses the `ReleaseInfo`
+    cached by the preceding check instead of querying `api.github.com` again
+    (`update: install cache hit version=... age_s=...`). The cache is bounded
+    by a 180 s monotonic-tick TTL, revalidated (`releaseInfoUsableForInstall`:
+    allowlist URLs, 16 MiB limits, non-zero sizes, newer version), consumed
+    when an install starts, and a failed install is not cached, so Retry
+    starts install without a cached release and the worker fetches fresh
+    metadata inside the install phase (no separate Checking phase) instead of
+    looping on a removed or changed asset. A fresh `fetchLatestRelease` in the
+    install branch that reports a newer version goes through the same
+    `releaseInfoUsableForInstall` check; a same/older version becomes UpToDate
+    without downloading, and the release JSON parser rejects assets with
+    `size=0`.
+  - **Reused HTTPS connection and larger transfer buffers:** a reusable
+    `AssetDownloader` keeps one libcurl easy handle for `desknx.nro` and
+    `desknx_qlaunch.nsp` (`curl_easy_reset` preserves the DNS cache and live
+    connections, `CURLOPT_DNS_CACHE_TIMEOUT=300`), so the NSP can reuse the
+    GitHub redirect/CDN connection instead of repeating DNS + TCP + TLS.
+    Receive buffer is 64 KiB (was 16 KiB) and stdio batches SD writes in
+    128 KiB blocks. The Switch libcurl build uses the system `ssl` service
+    (no software mbedTLS, no HTTP/2 or IPv6), so crypto is not moved into the
+    worker.
+  - **Busy overlay throttled to 20 Hz:** `pollUpdate(dt)` applies
+    phase/revision/error changes immediately, but progress/speed/spinner
+    refreshes run at 20 Hz instead of marking the frame dirty every 60 Hz
+    frame. The old every-frame redraw cost 25 ms/frame on the console (40 FPS,
+    ~100% of core 0). The dialog now shows **Connecting to GitHub...** before
+    the first bytes, smoothed speed plus ETA while downloading, and
+    **Verifying files...** at 100% while `fsync`/SHA-256/validation finish
+    (in an NRO+NSP release the label appears at 100% after both assets; the
+    NRO's fsync/SHA-256/validation between the two downloads runs at the
+    intermediate percentage without a speed line).
+  - **Transfer telemetry:** every check/download attempt logs `update: xfer
+    kind=... name=... attempt=... rc=... status=... bytes=... elapsed_ms=...
+    total_ms=... avg_kib_s=... dns_ms=... connect_ms=... appconnect_ms=...
+    ttfb_ms=... redir_n=... redir_ms=...`; post-processing logs
+    `update: download post ... flush_ms/fsync_ms/close_ms`, `update: digest ok
+    name=... hash_ms=...`, `update: validate name=nro|nsp ms=... ok=...`,
+    `update: replace dest=... copy_ms=... verify_ms=... ok=...`,
+    `update: install begin/ok ... total_ms=...`, and `update: job begin
+    kind=... core=... core_mask=...` (actual worker core). If a future log
+    still shows slow downloads, `xfer` separates handshake/redirect delay from
+    body throughput, SD/hash time and retry/low-speed resets.
+  - **qlaunch game-launch handoff rolled back (black-screen fix):** after the
+    console report that launching Metal Gear Rising (`01cbbd81cb758000`) from
+    the 1.8.8 HOME menu hung on a black screen with unresponsive buttons,
+    1.8.9 removes the two 1.8.7 handoff additions: the
+    `appletClearAppletTransitionBuffer(0xFF000000)` call before requesting
+    foreground and the manual `AppletMessage_RequestToDisplay` handling
+    (`appletSetHandlesRequestToDisplay(true)` + `appletApproveToDisplay()`).
+    The default libnx/AM auto-approval path used in 1.8.3-1.8.6 (where the
+    old console log shows MGR-NX launching and returning HOME) is back in
+    place; `qlInitHost` logs `qlaunch: display handoff mode=default`. Step
+    logs were added around the launch (`launch save check`, `launch created`,
+    `launch start begin`, `launch started`, `launch foreground request
+    begin/ok`, `app started`, `launch done`, `resume foreground begin`) while
+    existing applet message, focus state, PreselectedUser and present-stop
+    logs remain. The exact cause of the 1.8.8 hang is not confirmed without
+    the full session log; the rollback and step log need a console check,
+    with MGR-NX as the primary regression test.
+  - **Tests and versions:** host check `upspec.downloading_speed_and_cancel`
+    now verifies the 20 Hz progress throttle, immediate error/revision
+    handling, the 100% verifying state and cancellation, and `selftest` adds
+    `update.release_cache_ttl` and `update.release_cache_revalidates` with
+    overflow, no-NSP, zero-size and HTTP-URL cases (183 checks total).
+    `Makefile`/`Makefile.qlaunch` use `APP_VERSION := 1.8.9`,
+    `source/version.h` fallback is `1.8.9`, host `updateLatestVersion` is
+    `1.8.10`. Note: updating from 1.8.8 to 1.8.9 still runs 1.8.8's old
+    updater for that one transition; future updates use the fixed worker.
+    Nothing here is claimed as console-verified.
 - **1.8.8** is a motion/wakeup/network-help release based on the 1.8.7 console
   feedback (fade-only desktop paging, abrupt lock exit, slow wake and
   unresponsive unlock buttons, missing DNS guidance):
@@ -324,6 +415,10 @@ controls, atomic config persistence, and honest error/unavailable states.
     game start; if the bars still appear, the new log shows which applet
     messages and display approvals arrived, and the console checklist asks for
     exact timing plus a photo. This still requires real-console verification.
+    **Rolled back in 1.8.9:** the transition-buffer clear and manual
+    RequestToDisplay approval were removed after a hard black screen when
+    launching MGR-NX from the 1.8.8 HOME menu; the opaque launch screen, 0.18 s
+    wait and step logs remain (see the 1.8.9 section above).
   - **Profile on launch:** in qlaunch host, game launches use the profile
     selected in the top bar; `selectProfile` stores `selectedProfileUid`,
     `executeLaunch` passes it to `launchGameAs` and `qlLaunchApplication` sends
@@ -1098,7 +1193,10 @@ what the new log reports if they remain. 1.8.8 adds the tile slide/SlideFade
 paging, lock-screen exit animation, wake coalescing/deferred refresh, HOME and
 extra-button unlock, read-only DNS guide and Settings description/scrollbar
 layout; these also require the 1.8.7/1.8.8 console checklist and nothing is
-claimed as console-verified until the user reports back.
+claimed as console-verified until the user reports back. 1.8.9 adds the
+updater speed/diagnostics work and rolls back the 1.8.7 qlaunch transition
+clear/manual display approval to the working default path with step logs; the
+1.8.9 console checklist (including MGR-NX launch/resume) is still pending.
 
 Runtime paths and notes:
 
@@ -1243,15 +1341,20 @@ the device smoke-test checklist.
 - Real-device verification so far covers the 1.1.0 core and the 1.4.1 log;
   newer releases up to 1.8.5 were exercised by the host harness/CI and
   cross-compiled for Switch; 1.8.6 added the qlaunch render-gate, updater
-  timeout and live-log changes, and 1.8.7 adds the user-journey UI/lock/menu
-  changes plus qlaunch handoff diagnostics/transition-buffer clearing. All of
-  these still need a console smoke test (crossfade timing, 60 fps
-  responsiveness, SteamGridDB cancel/supersede and shutdown during a request,
-  cache clear, safe mode, onboarding, HOME-menu host game launch/resume,
-  Homebrew chain-load, sleep/wake and return to system launcher). The black
-  bars seen at game launch in 1.8.3/1.8.6 are addressed with conservative
-  handoff changes and extra logs; the user must confirm on the console whether
-  they disappear and send the updated log if they remain.
+  timeout and live-log changes; 1.8.7 added the user-journey UI/lock/menu
+  changes and originally added qlaunch transition-buffer clearing and manual
+  RequestToDisplay approval; 1.8.8 added tile slide/SlideFade, lock-exit,
+  wake and DNS-guide changes; 1.8.9 adds the updater speed/diagnostics work
+  and rolls back the 1.8.7 transition-buffer clear/manual display approval
+  after a hard black screen when launching MGR-NX from the 1.8.8 HOME menu
+  (default auto-approval path plus step logs remain). All of these still need
+  a console smoke test (crossfade timing, 60 fps responsiveness, SteamGridDB
+  cancel/supersede and shutdown during a request, cache clear, safe mode,
+  onboarding, HOME-menu host game launch/resume with MGR-NX first, Homebrew
+  chain-load, sleep/wake and return to system launcher). The black bars seen
+  at game launch in 1.8.3/1.8.6 still need confirmation on 1.8.9; the user
+  must report whether they disappear and send the updated log if they remain
+  or if any launch hangs.
 - Themes are honest adaptations, not 1:1 UI clones: Win98 is an intentional
   98/XP-style hybrid with requested rounded title plates, SOCOMA is an
   Apple-dark styling, macOS/PSP Wave/Switch/Vita use DeskNX's own 6×3 grid

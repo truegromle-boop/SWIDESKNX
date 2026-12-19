@@ -716,6 +716,14 @@ void HostPlatform::updateInstall() {
         updateSnap_ = std::move(s);
         return;
     }
+    if (updateInstallSimulateDownloading) {
+        s.phase = UpdatePhase::Downloading;
+        s.downloaded = 1500000;
+        s.total = 4889269;
+        s.speedBps = 384 * 1024;
+        updateSnap_ = std::move(s);
+        return;
+    }
     if (s.latestVersion.empty()) s.latestVersion = updateLatestVersion;
     s.phase = UpdatePhase::Done;
     s.updateAvailable = false;

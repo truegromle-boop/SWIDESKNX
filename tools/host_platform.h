@@ -97,6 +97,14 @@ public:
     void updateInstall() override;
     void updateCancel() override;
     UpdateSnapshot updatePoll() override;
+    // Progress-only change without touching revision/phase: lets the host test
+    // verify the 20 Hz overlay throttle and immediate significant updates.
+    void advanceUpdateDownload(uint64_t downloaded, uint64_t speedBps) {
+        if (updateSnap_.phase == UpdatePhase::Downloading) {
+            updateSnap_.downloaded = downloaded;
+            updateSnap_.speedBps = speedBps;
+        }
+    }
 
     bool isSimulated() const override { return true; }
     void logLine(const std::string &line) override;
@@ -164,9 +172,10 @@ public:
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.9";
+    std::string updateLatestVersion = "1.8.10";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
+    bool updateInstallSimulateDownloading = false; // leave a busy Downloading phase with speed
     bool updateAutoComplete = true; // false: updateCheck leaves a busy Checking phase
     int updateCheckCalls = 0;
     int updateInstallCalls = 0;

@@ -11,12 +11,16 @@
 
 namespace {
 
+// "Significant" changes are applied immediately (phase/revision/errors/data
+// that change what the dialog means). downloaded/speedBps are progress-only
+// and are applied at 20 Hz in pollUpdate() so a fast transfer cannot force a
+// full software redraw every 60 Hz frame.
 bool updateSnapshotsDiffer(const UpdateSnapshot &a, const UpdateSnapshot &b) {
     return a.phase != b.phase || a.currentVersion != b.currentVersion || a.latestVersion != b.latestVersion ||
            a.releaseUrl != b.releaseUrl || a.notes != b.notes || a.error != b.error || a.errorCode != b.errorCode ||
-           a.downloaded != b.downloaded || a.total != b.total || a.revision != b.revision || a.hasNro != b.hasNro ||
-           a.hasNsp != b.hasNsp || a.updateAvailable != b.updateAvailable || a.updatedNro != b.updatedNro ||
-           a.updatedNsp != b.updatedNsp || a.updatedHbmenu != b.updatedHbmenu || a.updatedQlaunch != b.updatedQlaunch;
+           a.total != b.total || a.revision != b.revision || a.hasNro != b.hasNro || a.hasNsp != b.hasNsp ||
+           a.updateAvailable != b.updateAvailable || a.updatedNro != b.updatedNro || a.updatedNsp != b.updatedNsp ||
+           a.updatedHbmenu != b.updatedHbmenu || a.updatedQlaunch != b.updatedQlaunch;
 }
 
 bool updateBusy(UpdatePhase p) {
@@ -87,6 +91,7 @@ void App::openUpdateOverlay() {
     update_.phase = UpdatePhase::Checking;
     platform_.updateCheck();
     update_ = platform_.updatePoll();
+    updatePollAccum_ = 0.0f;
     dirty_ = true;
 }
 
@@ -95,6 +100,7 @@ void App::closeUpdateOverlay() {
         platform_.updateCancel();
         update_ = platform_.updatePoll();
     }
+    updatePollAccum_ = 0.0f;
     overlay_ = Overlay::None;
     dirty_ = true;
 }
@@ -107,15 +113,27 @@ void App::navigateUpdate(uint32_t p) {
     if (p & Btn::Confirm) activateUpdateAction();
 }
 
-void App::pollUpdate() {
+void App::pollUpdate(float dt) {
     if (overlay_ != Overlay::Update) return;
     const UpdateSnapshot snap = platform_.updatePoll();
     if (updateSnapshotsDiffer(snap, update_)) {
         update_ = snap;
+        updatePollAccum_ = 0.0f;
+        dirty_ = true;
+        return;
+    }
+    if (!updateBusy(update_.phase)) return;
+    // Busy spinner/progress refresh at 20 Hz instead of every 60 Hz frame:
+    // the full software overlay frame costs ~20-25 ms on Switch, and the old
+    // every-frame dirty flag kept the main CPU saturated (and starved the
+    // update worker sharing core 0). Input and phase/error changes still
+    // redraw immediately.
+    updatePollAccum_ += dt;
+    if (updatePollAccum_ >= 0.05f) {
+        updatePollAccum_ = 0.0f;
+        update_ = snap;
         dirty_ = true;
     }
-    // Keep the spinner/progress bar animating while a worker is active.
-    if (updateBusy(update_.phase)) dirty_ = true;
 }
 
 void App::activateUpdateAction() {
@@ -123,12 +141,14 @@ void App::activateUpdateAction() {
     case UpdatePhase::Available:
         platform_.updateInstall();
         update_ = platform_.updatePoll();
+        updatePollAccum_ = 0.0f;
         dirty_ = true;
         break;
     case UpdatePhase::UpToDate:
         update_.phase = UpdatePhase::Checking;
         platform_.updateCheck();
         update_ = platform_.updatePoll();
+        updatePollAccum_ = 0.0f;
         dirty_ = true;
         break;
     case UpdatePhase::Error:
@@ -137,10 +157,12 @@ void App::activateUpdateAction() {
         if (update_.updateAvailable) platform_.updateInstall();
         else platform_.updateCheck();
         update_ = platform_.updatePoll();
+        updatePollAccum_ = 0.0f;
         dirty_ = true;
         break;
     case UpdatePhase::Done:
         overlay_ = Overlay::None;
+        updatePollAccum_ = 0.0f;
         dirty_ = true;
         break;
     default:
@@ -189,10 +211,16 @@ void App::drawUpdateOverlay(Canvas &c) {
             textVC(c, cx, py + 214.0f, 28.0f, sts, tr("Проверка обновлений…", "Checking for updates…"));
             textVC(c, cx, py + 248.0f, 24.0f, dts, tr("Запрос последнего релиза на GitHub", "Querying GitHub for the latest release"));
         } else if (update_.phase == UpdatePhase::Downloading) {
-            std::string line = tr("Скачивание обновления…", "Downloading update…");
-            if (update_.total > 0) {
-                const int pct = static_cast<int>(std::min<uint64_t>(100, update_.downloaded * 100 / update_.total));
-                line += " " + std::to_string(pct) + "%";
+            const bool verifying = update_.total > 0 && update_.downloaded >= update_.total;
+            std::string line;
+            if (verifying) {
+                line = tr("Проверка файлов…", "Verifying files…");
+            } else {
+                line = tr("Скачивание обновления…", "Downloading update…");
+                if (update_.total > 0) {
+                    const int pct = static_cast<int>(std::min<uint64_t>(100, update_.downloaded * 100 / update_.total));
+                    line += " " + std::to_string(pct) + "%";
+                }
             }
             textVC(c, cx, py + 214.0f, 28.0f, sts, line);
             const float bx = cx - innerW * 0.5f, by = py + 258.0f, bw = innerW, bh = 10.0f;
@@ -201,8 +229,32 @@ void App::drawUpdateOverlay(Canvas &c) {
                 const float fillW = std::clamp(static_cast<float>(update_.downloaded) / static_cast<float>(update_.total), 0.0f, 1.0f) * bw;
                 c.fillRoundRect(bx, by, std::max(10.0f, fillW), bh, 5.0f, pal_.accent);
             }
-            std::string detail = formatSize(update_.downloaded);
-            if (update_.total > 0) detail += " / " + formatSize(update_.total);
+            std::string detail;
+            if (verifying) {
+                detail = formatSize(update_.downloaded);
+                if (update_.total > 0) detail += " / " + formatSize(update_.total);
+                detail += tr(" · проверка целостности", " · verifying integrity");
+            } else if (update_.downloaded == 0) {
+                detail = tr("Соединение с GitHub…", "Connecting to GitHub…");
+            } else {
+                detail = formatSize(update_.downloaded);
+                if (update_.total > 0) detail += " / " + formatSize(update_.total);
+                if (update_.speedBps > 0) {
+                    detail += " · " + formatSize(update_.speedBps) + "/s";
+                    if (update_.total > update_.downloaded && update_.speedBps >= 1024) {
+                        const uint64_t remSec =
+                            (update_.total - update_.downloaded + update_.speedBps - 1) / update_.speedBps;
+                        if (remSec < 3600) {
+                            if (remSec >= 60) {
+                                const uint64_t mins = (remSec + 59) / 60;
+                                detail += std::string(" · ~") + std::to_string(mins) + (ru() ? " мин" : " min");
+                            } else {
+                                detail += std::string(" · ~") + std::to_string(remSec) + (ru() ? " с" : " s");
+                            }
+                        }
+                    }
+                }
+            }
             textVC(c, cx, py + 282.0f, 22.0f, dts, detail);
         } else {
             textVC(c, cx, py + 214.0f, 28.0f, sts, tr("Установка обновления…", "Installing update…"));

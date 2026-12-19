@@ -1211,7 +1211,20 @@ struct UpdateThreadState {
     int phase = static_cast<int>(UpdatePhase::Checking);
     uint64_t downloaded = 0;
     uint64_t total = 0;
+    uint64_t speedBps = 0;
     int done = 0;
+    // Release metadata from the last successful check, reused by install so
+    // pressing Install does not hit api.github.com a second time.
+    desknx::update::ReleaseInfo release;
+    bool hasRelease = false;
+    // If launching on core 1 fails (restricted process core mask), the worker
+    // starts on the default core at the normal 0x30 priority and is boosted to
+    // boostPrio only around each network curl_easy_perform (release check,
+    // fresh metadata, retries, NRO/NSP); restorePrio is restored immediately
+    // after it (before metrics/fflush/fsync/fclose/SHA-256/validation). Both are
+    // written once before threadStart; worker reads only.
+    int boostPrio = -1;
+    int restorePrio = -1;
 };
 
 bool updateShouldCancel(void *opaque) {
@@ -1223,7 +1236,24 @@ struct UpdateProgressContext {
     UpdateThreadState *state = nullptr;
     uint64_t base = 0;
     uint64_t combinedTotal = 0;
+    u64 lastTick = 0;
+    uint64_t lastGot = 0;
+    uint64_t smoothedBps = 0;
 };
+
+void updateNetworkBeginCallback(void *opaque) {
+    auto *state = static_cast<UpdateThreadState *>(opaque);
+    if (!state || state->boostPrio < 0) return;
+    const Result rc = svcSetThreadPriority(threadGetCurHandle(), static_cast<u32>(state->boostPrio));
+    LOG_INFO("update: worker prio boosted=0x%02X rc=0x%08X", state->boostPrio, rc);
+}
+
+void updateNetworkDoneCallback(void *opaque) {
+    auto *state = static_cast<UpdateThreadState *>(opaque);
+    if (!state || state->restorePrio < 0) return;
+    const Result rc = svcSetThreadPriority(threadGetCurHandle(), static_cast<u32>(state->restorePrio));
+    LOG_INFO("update: worker prio restored=0x%02X rc=0x%08X", state->restorePrio, rc);
+}
 
 void updateProgressCallback(void *opaque, uint64_t got, uint64_t assetTotal) {
     auto *ctx = static_cast<UpdateProgressContext *>(opaque);
@@ -1231,6 +1261,28 @@ void updateProgressCallback(void *opaque, uint64_t got, uint64_t assetTotal) {
     __atomic_store_n(&ctx->state->downloaded, ctx->base + got, __ATOMIC_RELEASE);
     const uint64_t total = ctx->combinedTotal ? ctx->combinedTotal : ctx->base + assetTotal;
     if (total > 0) __atomic_store_n(&ctx->state->total, total, __ATOMIC_RELEASE);
+    if (got == 0) {
+        ctx->lastTick = 0;
+        ctx->lastGot = 0;
+        ctx->smoothedBps = 0;
+        __atomic_store_n(&ctx->state->speedBps, 0, __ATOMIC_RELEASE);
+        return;
+    }
+    const u64 now = armGetSystemTick();
+    if (ctx->lastTick == 0 || now <= ctx->lastTick || got < ctx->lastGot) {
+        ctx->lastTick = now;
+        ctx->lastGot = got;
+        return;
+    }
+    const uint64_t delta = got - ctx->lastGot;
+    const u64 dtTicks = now - ctx->lastTick;
+    ctx->lastTick = now;
+    ctx->lastGot = got;
+    if (delta == 0 || dtTicks == 0) return;
+    const u64 freq = armGetSystemTickFreq() ? armGetSystemTickFreq() : 19200000ull;
+    const uint64_t inst = (delta * freq) / dtTicks;
+    ctx->smoothedBps = ctx->smoothedBps == 0 ? inst : (ctx->smoothedBps * 3 + inst) / 4;
+    __atomic_store_n(&ctx->state->speedBps, ctx->smoothedBps, __ATOMIC_RELEASE);
 }
 
 bool updateReplaceFile(const std::string &from, const std::string &dest, std::string &error) {
@@ -1240,11 +1292,21 @@ bool updateReplaceFile(const std::string &from, const std::string &dest, std::st
         return false;
     }
     uint64_t bytes = 0;
-    if (!copyFileAtomic(from, dest + ".upd.tmp", dest, &bytes)) {
+    const u64 copyStart = armGetSystemTick();
+    const bool copied = copyFileAtomic(from, dest + ".upd.tmp", dest, &bytes);
+    const u64 copyMs = ticksToMs(armGetSystemTick() - copyStart);
+    if (!copied) {
+        LOG_WARN("update: replace dest=%s copy_ms=%llu verify_ms=0 ok=0", dest.c_str(),
+                 static_cast<unsigned long long>(copyMs));
         error = "Cannot write " + dest;
         return false;
     }
-    if (!fileContentEquals(dest, from)) {
+    const u64 verifyStart = armGetSystemTick();
+    const bool equal = fileContentEquals(dest, from);
+    const u64 verifyMs = ticksToMs(armGetSystemTick() - verifyStart);
+    LOG_INFO("update: replace dest=%s copy_ms=%llu verify_ms=%llu ok=%d", dest.c_str(),
+             static_cast<unsigned long long>(copyMs), static_cast<unsigned long long>(verifyMs), equal ? 1 : 0);
+    if (!equal) {
         error = "Verification failed for " + dest;
         return false;
     }
@@ -1284,6 +1346,9 @@ void updateInstallDownloaded(UpdateThreadState *state, const desknx::update::Rel
     }
     // Must be decided before the source NSP is replaced.
     const bool qlaunchInstalled = info.hasNsp && updateQlaunchInstalledBeforeOverwrite();
+    const u64 installStart = armGetSystemTick();
+    LOG_INFO("update: install begin");
+    __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Installing), __ATOMIC_RELEASE);
     std::string err;
     if (!updateReplaceFile(nroTemp, kUpdateNroTarget, err)) {
@@ -1331,8 +1396,9 @@ void updateInstallDownloaded(UpdateThreadState *state, const desknx::update::Rel
     res.updateAvailable = false;
     res.error.clear();
     res.errorCode.clear();
-    LOG_INFO("update: install ok latest=%s nro=%d nsp=%d hbmenu=%d qlaunch=%d", info.version.c_str(),
-             res.updatedNro ? 1 : 0, res.updatedNsp ? 1 : 0, res.updatedHbmenu ? 1 : 0, res.updatedQlaunch ? 1 : 0);
+    LOG_INFO("update: install ok latest=%s nro=%d nsp=%d hbmenu=%d qlaunch=%d total_ms=%llu", info.version.c_str(),
+             res.updatedNro ? 1 : 0, res.updatedNsp ? 1 : 0, res.updatedHbmenu ? 1 : 0, res.updatedQlaunch ? 1 : 0,
+             static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - installStart)));
 }
 
 void runUpdateJob(UpdateThreadState *state) {
@@ -1348,14 +1414,20 @@ void runUpdateJob(UpdateThreadState *state) {
     SgdbCancelToken *cancel = state->cancel.get();
     ReleaseInfo info;
     std::string err, code;
-    LOG_INFO("update: job begin kind=%s", state->install ? "install" : "check");
+    u64 coreMask = 0;
+    svcGetInfo(&coreMask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+    LOG_INFO("update: job begin kind=%s core=%u core_mask=0x%llX", state->install ? "install" : "check",
+             static_cast<unsigned>(svcGetCurrentProcessorNumber()), static_cast<unsigned long long>(coreMask));
     if (!state->install) {
         __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Checking), __ATOMIC_RELEASE);
-        if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel)) {
+        if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel, updateNetworkBeginCallback, state,
+                                updateNetworkDoneCallback, state)) {
             fail(code == "cancelled" ? "cancelled" : code, code == "cancelled" ? "Request cancelled" : err);
             LOG_WARN("update: check failed code=%s err=%s", res.errorCode.c_str(), res.error.c_str());
             return;
         }
+        state->release = info;
+        state->hasRelease = true;
         res.latestVersion = info.version;
         res.releaseUrl = info.htmlUrl;
         res.notes = info.notes;
@@ -1369,9 +1441,25 @@ void runUpdateJob(UpdateThreadState *state) {
         return;
     }
     __atomic_store_n(&state->phase, static_cast<int>(UpdatePhase::Downloading), __ATOMIC_RELEASE);
-    if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel)) {
-        fail(code == "cancelled" ? "cancelled" : code, code == "cancelled" ? "Request cancelled" : err);
-        return;
+    if (state->hasRelease && releaseInfoUsableForInstall(state->release, DESKNX_VERSION)) {
+        info = state->release;
+        LOG_INFO("update: install using cached release version=%s", info.version.c_str());
+    } else {
+        if (state->hasRelease) LOG_WARN("update: cached release rejected; refetching metadata");
+        if (!fetchLatestRelease(info, err, code, updateShouldCancel, cancel, updateNetworkBeginCallback, state,
+                                updateNetworkDoneCallback, state)) {
+            fail(code == "cancelled" ? "cancelled" : code, code == "cancelled" ? "Request cancelled" : err);
+            return;
+        }
+        // A same/older release is not downloadable: let the common path below
+        // report UpToDate. Any newer release must pass the same fail-closed
+        // metadata validation as a cached one before URLs/sizes are trusted.
+        if (isNewerVersion(info.version, DESKNX_VERSION) && !releaseInfoUsableForInstall(info, DESKNX_VERSION)) {
+            fail("parse", "Release metadata rejected");
+            return;
+        }
+        state->release = info;
+        state->hasRelease = true;
     }
     res.latestVersion = info.version;
     res.releaseUrl = info.htmlUrl;
@@ -1387,22 +1475,32 @@ void runUpdateJob(UpdateThreadState *state) {
     const uint64_t combined = info.nroSize + info.nspSize;
     __atomic_store_n(&state->downloaded, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&state->total, combined, __ATOMIC_RELEASE);
+    __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
     if (!ensureDirTree(kUpdateTempDir)) {
         fail("write_failed", "Cannot create update folder");
         return;
     }
     remove(kUpdateTempNro);
     remove(kUpdateTempNsp);
+    AssetDownloader downloader;
     uint64_t gotNro = 0;
     UpdateProgressContext pctx{state, 0, combined};
-    if (!downloadAsset(info.nroUrl, "desknx.nro", kUpdateTempNro, MaxNroBytes, info.nroSize, info.nroDigest,
-                       gotNro, err, code, updateProgressCallback, &pctx, updateShouldCancel, cancel)) {
+    __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
+    if (!downloader.download(info.nroUrl, "desknx.nro", kUpdateTempNro, MaxNroBytes, info.nroSize, info.nroDigest,
+                             gotNro, err, code, updateProgressCallback, &pctx, updateShouldCancel, cancel,
+                             updateNetworkBeginCallback, state, updateNetworkDoneCallback, state)) {
+        __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
         remove(kUpdateTempNro);
         fail(code, err);
         return;
     }
+    __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
     std::string verr;
-    if (!validateNroFile(kUpdateTempNro, MaxNroBytes, verr) || !nroLooksLikeDeskNx(kUpdateTempNro)) {
+    const u64 nroValidateStart = armGetSystemTick();
+    const bool nroValid = validateNroFile(kUpdateTempNro, MaxNroBytes, verr) && nroLooksLikeDeskNx(kUpdateTempNro);
+    LOG_INFO("update: validate name=nro ms=%llu ok=%d",
+             static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - nroValidateStart)), nroValid ? 1 : 0);
+    if (!nroValid) {
         remove(kUpdateTempNro);
         fail("invalid_nro", verr.empty() ? "Downloaded NRO is not DeskNX" : verr);
         return;
@@ -1415,16 +1513,23 @@ void runUpdateJob(UpdateThreadState *state) {
     if (info.hasNsp) {
         uint64_t gotNsp = 0;
         UpdateProgressContext pctx2{state, gotNro, combined};
-        if (!downloadAsset(info.nspUrl, "desknx_qlaunch.nsp", kUpdateTempNsp, MaxNspBytes, info.nspSize,
-                           info.nspDigest, gotNsp, err, code, updateProgressCallback, &pctx2, updateShouldCancel,
-                           cancel)) {
+        __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
+        if (!downloader.download(info.nspUrl, "desknx_qlaunch.nsp", kUpdateTempNsp, MaxNspBytes, info.nspSize,
+                                 info.nspDigest, gotNsp, err, code, updateProgressCallback, &pctx2, updateShouldCancel,
+                                 cancel, updateNetworkBeginCallback, state, updateNetworkDoneCallback, state)) {
+            __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
             remove(kUpdateTempNro);
             remove(kUpdateTempNsp);
             fail(code, err);
             return;
         }
+        __atomic_store_n(&state->speedBps, 0, __ATOMIC_RELEASE);
         std::string nerr;
-        if (!validateNspFile(kUpdateTempNsp, MaxNspBytes, nerr)) {
+        const u64 nspValidateStart = armGetSystemTick();
+        const bool nspValid = validateNspFile(kUpdateTempNsp, MaxNspBytes, nerr);
+        LOG_INFO("update: validate name=nsp ms=%llu ok=%d",
+                 static_cast<unsigned long long>(ticksToMs(armGetSystemTick() - nspValidateStart)), nspValid ? 1 : 0);
+        if (!nspValid) {
             remove(kUpdateTempNro);
             remove(kUpdateTempNsp);
             fail("invalid_nsp", nerr);
@@ -3521,6 +3626,9 @@ public:
 
     void updateCheck() override {
         cancelAndJoinUpdateWorker();
+        cachedReleaseValid_ = false;
+        cachedRelease_ = desknx::update::ReleaseInfo{};
+        cachedReleaseTick_ = 0;
         UpdateSnapshot base;
         base.currentVersion = DESKNX_VERSION;
         base.phase = UpdatePhase::Checking;
@@ -3532,6 +3640,7 @@ public:
         UpdateSnapshot base = updateSnap_;
         base.phase = UpdatePhase::Downloading;
         base.downloaded = 0;
+        base.speedBps = 0;
         base.updatedNro = base.updatedNsp = base.updatedHbmenu = base.updatedQlaunch = false;
         base.error.clear();
         base.errorCode.clear();
@@ -3548,6 +3657,14 @@ public:
             if (__atomic_load_n(&st->done, __ATOMIC_ACQUIRE) != 0) {
                 threadWaitForExit(&updateThread_);
                 threadClose(&updateThread_);
+                // Only successful checks populate the install cache. A failed
+                // install is not cached, so Retry fetches fresh metadata
+                // instead of looping on a removed/renamed asset.
+                if (!st->install && st->hasRelease && st->result.phase != UpdatePhase::Error) {
+                    cachedRelease_ = st->release;
+                    cachedReleaseTick_ = armGetSystemTick();
+                    cachedReleaseValid_ = true;
+                }
                 UpdateSnapshot res = st->result;
                 res.revision = ++updateRevision_;
                 updateSnap_ = std::move(res);
@@ -3559,6 +3676,7 @@ public:
                 updateSnap_.phase = static_cast<UpdatePhase>(ph);
                 updateSnap_.downloaded = __atomic_load_n(&st->downloaded, __ATOMIC_ACQUIRE);
                 updateSnap_.total = __atomic_load_n(&st->total, __ATOMIC_ACQUIRE);
+                updateSnap_.speedBps = __atomic_load_n(&st->speedBps, __ATOMIC_ACQUIRE);
             }
         }
         return updateSnap_;
@@ -3980,10 +4098,13 @@ private:
         qlGeneralEventOk_ = R_SUCCEEDED(ge);
         if (!qlGeneralEventOk_)
             logWriteResult(LogLevel::Warn, "qlaunch: general channel event unavailable", ge);
-        // Enable AppletMessage_RequestToDisplay (51) so the HOME-menu host can
-        // approve display handoffs explicitly instead of relying on defaults.
-        const Result drc = appletSetHandlesRequestToDisplay(true);
-        logWriteResult(R_FAILED(drc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: request-to-display handling", drc);
+        // Keep libnx/AM default RequestToDisplay auto-approval. 1.8.7 switched
+        // to manual approval + opaque transition-buffer clears, but launching a
+        // title from the HOME menu could then leave the console on a frozen
+        // black screen (reported on 1.8.8 with MGR-NX). The default path is the
+        // one that worked in 1.8.3-1.8.6; launch step logs below pinpoint any
+        // remaining handoff issue.
+        LOG_INFO("qlaunch: display handoff mode=default");
         qlForeground_ = false;
         qlFirstForeground_ = false;
         qlSleeping_ = false;
@@ -4054,16 +4175,6 @@ private:
             LOG_INFO("qlaunch: background focus=%d", static_cast<int>(appletGetFocusState()));
             qlLifecyclePending_ |= LifecycleFocusLost;
         }
-    }
-
-    // Clear the system applet transition buffer before handing the screen to
-    // a game: without this AM may briefly show the last qlaunch buffer/snapshot
-    // while switching applet -> application layers.
-    void qlClearTransitionBuffer(const char *stage) {
-        // Opaque black in libnx RGBA8(r,g,b,a) layout: 0xFF000000.
-        const Result rc = appletClearAppletTransitionBuffer(0xFF000000u);
-        if (R_FAILED(rc)) logWriteResult(LogLevel::Warn, "qlaunch: clear transition buffer", rc);
-        else LOG_INFO("qlaunch: transition buffer cleared stage=%s", stage);
     }
 
     void qlRequestForeground(const char *reason) {
@@ -4178,7 +4289,7 @@ private:
             else if (R_SUCCEEDED(accountGetLastOpenedUser(&cand)) && accountUidIsValid(&cand)) uid = cand;
         }
         if (qlAppActive_ && appletApplicationActive(&qlApp_) && qlAppTitleId_ == titleId) {
-            qlClearTransitionBuffer("resume");
+            LOG_INFO("qlaunch: resume foreground begin title=%s", hexTitleId(titleId).c_str());
             appletUnlockForeground();
             const Result rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
             if (R_FAILED(rc)) {
@@ -4200,6 +4311,8 @@ private:
         bool acceptsUser = true;
         const bool savesOk = qlEnsureSaveData(titleId, uid, acceptsUser);
         if (!savesOk) LOG_WARN("qlaunch: save data precreation incomplete title=%s", hexTitleId(titleId).c_str());
+        LOG_INFO("qlaunch: launch save check title=%s ok=%d acceptsUser=%d", hexTitleId(titleId).c_str(),
+                 savesOk ? 1 : 0, acceptsUser ? 1 : 0);
         if (nsOk_) {
             const Result touchRc = nsTouchApplication(titleId);
             if (R_FAILED(touchRc)) logWriteResult(LogLevel::Warn, "qlaunch: nsTouchApplication", touchRc);
@@ -4218,6 +4331,7 @@ private:
             LOG_WARN("qlaunch: create app failed rc=%s", code);
             return false;
         }
+        LOG_INFO("qlaunch: launch created title=%s", hexTitleId(titleId).c_str());
         if (acceptsUser && accountUidIsValid(&uid)) {
             struct PreselectedUserArgument {
                 u32 magic;
@@ -4246,6 +4360,7 @@ private:
             else
                 logWriteResult(LogLevel::Warn, "qlaunch: preselected user parameter (non-fatal)", prc);
         }
+        LOG_INFO("qlaunch: launch start begin title=%s", hexTitleId(titleId).c_str());
         appletUnlockForeground();
         rc = appletApplicationStart(&qlApp_);
         if (R_FAILED(rc)) {
@@ -4258,7 +4373,8 @@ private:
             qlAppTitleId_ = 0;
             return false;
         }
-        qlClearTransitionBuffer("launch");
+        LOG_INFO("qlaunch: launch started title=%s", hexTitleId(titleId).c_str());
+        LOG_INFO("qlaunch: launch foreground request begin title=%s", hexTitleId(titleId).c_str());
         rc = appletApplicationRequestForApplicationToGetForeground(&qlApp_);
         if (R_FAILED(rc)) {
             char code[24];
@@ -4275,9 +4391,11 @@ private:
         }
         qlAppActive_ = true;
         qlAppSuspended_ = false;
+        LOG_INFO("qlaunch: launch foreground request ok title=%s", hexTitleId(titleId).c_str());
         LOG_INFO("qlaunch: app started title=%s uid=%s", hexTitleId(titleId).c_str(),
                  accountUidIsValid(&uid) ? hexAccountUid(uid).c_str() : "none");
         qlSetForeground(false);
+        LOG_INFO("qlaunch: launch done title=%s", hexTitleId(titleId).c_str());
         return true;
     }
 
@@ -4341,11 +4459,6 @@ private:
         case 2: // ChangeIntoBackground
             qlSetForeground(false);
             break;
-        case AppletMessage_RequestToDisplay: {
-            const Result arc = appletApproveToDisplay();
-            logWriteResult(R_FAILED(arc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: approve display", arc);
-            break;
-        }
         case 20: // HOME / menu request
             qlHandleHomeRequest("applet-message");
             break;
@@ -4679,25 +4792,77 @@ private:
         auto state = std::make_shared<UpdateThreadState>();
         state->install = install;
         state->phase = static_cast<int>(install ? UpdatePhase::Downloading : UpdatePhase::Checking);
-        Result rc = threadCreate(&updateThread_, &SwitchPlatform::updateThreadEntry, state.get(), gUpdateThreadStack,
-                                 sizeof(gUpdateThreadStack), 0x30, -2);
-        if (R_SUCCEEDED(rc)) {
-            updateActive_ = state;
-            rc = threadStart(&updateThread_);
-        }
-        if (R_FAILED(rc)) {
-            if (updateActive_) {
-                threadClose(&updateThread_);
-                updateActive_.reset();
+        if (install) {
+            if (cachedReleaseValid_) {
+                const u64 freq = armGetSystemTickFreq() ? armGetSystemTickFreq() : 19200000ull;
+                const u64 now = armGetSystemTick();
+                const bool fresh = desknx::update::releaseCacheFresh(now, cachedReleaseTick_, freq,
+                                                                     desknx::update::kReleaseCacheTtlSeconds);
+                const bool usable = fresh && desknx::update::releaseInfoUsableForInstall(cachedRelease_, DESKNX_VERSION);
+                const uint64_t ageS = fresh && now >= cachedReleaseTick_ ? (now - cachedReleaseTick_) / freq : 0;
+                if (usable) {
+                    state->release = cachedRelease_;
+                    state->hasRelease = true;
+                    LOG_INFO("update: install cache hit version=%s age_s=%llu", state->release.version.c_str(),
+                             static_cast<unsigned long long>(ageS));
+                } else {
+                    LOG_INFO("update: install cache miss fresh=%d usable=%d", fresh ? 1 : 0, usable ? 1 : 0);
+                }
+                // Consume the cache on any install attempt: Retry after an
+                // install error fetches fresh metadata instead of reusing a
+                // possibly stale asset URL.
+                cachedReleaseValid_ = false;
+                cachedRelease_ = desknx::update::ReleaseInfo{};
+                cachedReleaseTick_ = 0;
+            } else {
+                LOG_INFO("update: install cache miss reason=none");
             }
+        }
+        Result launchRc = 0;
+        auto tryStart = [&](int cpuid, int prio) -> bool {
+            std::memset(&updateThread_, 0, sizeof(updateThread_));
+            Result rc = threadCreate(&updateThread_, &SwitchPlatform::updateThreadEntry, state.get(),
+                                     gUpdateThreadStack, sizeof(gUpdateThreadStack), prio, cpuid);
+            if (R_SUCCEEDED(rc)) {
+                rc = threadStart(&updateThread_);
+                if (R_FAILED(rc)) {
+                    threadClose(&updateThread_);
+                    std::memset(&updateThread_, 0, sizeof(updateThread_));
+                }
+            }
+            launchRc = rc;
+            return R_SUCCEEDED(rc);
+        };
+        // Run the network worker on core 1 when the process core mask allows
+        // it (hbloader allows cores 0-2 in applet and application modes), so
+        // the 60 Hz update overlay on core 0 cannot starve it. If core 1 is
+        // denied, fall back to the default core at 0x30 and boost to 0x2A only
+        // around each curl_easy_perform (begin/done callbacks); the done
+        // callback restores 0x30 before fflush/fsync/fclose/hash/validation.
+        // Set the priority fields before threadStart (worker reads them only).
+        if (tryStart(1, 0x30)) {
+            LOG_INFO("update: worker core=1 prio=0x30");
+        } else {
+            const Result core1Rc = launchRc;
+            state->boostPrio = 0x2A;
+            state->restorePrio = 0x30;
+            if (tryStart(-2, 0x30)) {
+                LOG_WARN("update: worker core=default prio=0x30 network_boost=0x2A (core1 rc=0x%08X)", core1Rc);
+            } else {
+                state->boostPrio = -1;
+                state->restorePrio = -1;
+            }
+        }
+        if (R_FAILED(launchRc)) {
             base.phase = UpdatePhase::Error;
             base.errorCode = "worker_start_failed";
             base.error = "Could not start update worker";
             base.revision = ++updateRevision_;
             updateSnap_ = std::move(base);
-            logWriteResult(LogLevel::Warn, "update: worker start failed", rc);
+            logWriteResult(LogLevel::Warn, "update: worker start failed", launchRc);
             return false;
         }
+        updateActive_ = state;
         updateSnap_ = std::move(base);
         return true;
     }
@@ -4941,6 +5106,9 @@ private:
     uint64_t sgdbRevision_ = 0;
 
     UpdateSnapshot updateSnap_;
+    desknx::update::ReleaseInfo cachedRelease_;
+    uint64_t cachedReleaseTick_ = 0;
+    bool cachedReleaseValid_ = false;
     std::shared_ptr<UpdateThreadState> updateActive_;
     Thread updateThread_ {};
     uint64_t updateRevision_ = 0;

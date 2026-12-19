@@ -40,6 +40,13 @@ bool isNewerVersion(const std::string &latest, const std::string &current);
 // one of the two expected asset names are accepted.
 bool isAllowedAssetUrl(const std::string &url, const std::string &expectedName);
 
+// Release metadata cached from a check and reused by install (1.8.9): bounded
+// by a monotonic-tick TTL and re-validated (allowlist, size limits, newer
+// version) before any URL/size/digest from it is trusted.
+constexpr uint64_t kReleaseCacheTtlSeconds = 180;
+bool releaseCacheFresh(uint64_t nowTick, uint64_t savedTick, uint64_t tickFreq, uint64_t ttlSeconds);
+bool releaseInfoUsableForInstall(const ReleaseInfo &info, const std::string &currentVersion);
+
 bool parseLatestReleaseJson(const std::string &jsonText, ReleaseInfo &out, std::string &error);
 
 // File validators used after download (and by the qlaunch installer).

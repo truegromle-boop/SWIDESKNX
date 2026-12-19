@@ -943,8 +943,60 @@ static void scnSelfTest() {
                       badRel, err) &&
                   !parseLatestReleaseJson(
                       R"({"assets":[{"name":"desknx.nro","browser_download_url":")" + nroUrl + R"(","size":10}]})",
+                      badRel, err) &&
+                  !parseLatestReleaseJson(
+                      R"({"tag_name":"v1.8.2","assets":[{"name":"desknx.nro","browser_download_url":")" +
+                          nroUrl + R"(","size":0}]})",
                       badRel, err),
               "update.release_json_rejects_bad");
+        const uint64_t cacheFreq = 19200000ull;
+        check(releaseCacheFresh(1000 + kReleaseCacheTtlSeconds * cacheFreq, 1000, cacheFreq,
+                                kReleaseCacheTtlSeconds) &&
+                  !releaseCacheFresh(1000 + kReleaseCacheTtlSeconds * cacheFreq + 1, 1000, cacheFreq,
+                                     kReleaseCacheTtlSeconds) &&
+                  !releaseCacheFresh(999, 1000, cacheFreq, kReleaseCacheTtlSeconds) &&
+                  !releaseCacheFresh(1001, 0, cacheFreq, kReleaseCacheTtlSeconds) &&
+                  !releaseCacheFresh(1001, 1000, 0, kReleaseCacheTtlSeconds) &&
+                  releaseCacheFresh(1001, 1000, 1, ~uint64_t{0}) &&
+                  releaseCacheFresh(1001, 1000, 2, ~uint64_t{0}) &&
+                  releaseCacheFresh(1000, 1000, 2, ~uint64_t{0}) &&
+                  releaseCacheFresh(1000, 1000, 1, 0) &&
+                  !releaseCacheFresh(1001, 1000, 1, 0),
+              "update.release_cache_ttl");
+        ReleaseInfo cacheRel = rel;
+        cacheRel.version = "1.9.0";
+        cacheRel.tag = "v1.9.0";
+        ReleaseInfo badCacheUrl = cacheRel;
+        badCacheUrl.nroUrl = "http://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.9.0/desknx.nro";
+        ReleaseInfo badCacheSize = cacheRel;
+        badCacheSize.nspSize = MaxNspBytes + 1;
+        ReleaseInfo badCacheVersion = cacheRel;
+        badCacheVersion.version = "1.8.9";
+        ReleaseInfo badCacheNsp = cacheRel;
+        badCacheNsp.nspUrl = "https://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.9.0/desknx.nro";
+        ReleaseInfo noNspCache = cacheRel;
+        noNspCache.hasNsp = false;
+        noNspCache.nspUrl.clear();
+        noNspCache.nspSize = 0;
+        ReleaseInfo badNroZero = cacheRel;
+        badNroZero.nroSize = 0;
+        ReleaseInfo badNspZero = cacheRel;
+        badNspZero.nspSize = 0;
+        ReleaseInfo badNroBig = cacheRel;
+        badNroBig.nroSize = MaxNroBytes + 1;
+        ReleaseInfo badNspHttp = cacheRel;
+        badNspHttp.nspUrl = "http://github.com/truegromle-boop/SWIDESKNX/releases/download/v1.9.0/desknx_qlaunch.nsp";
+        check(releaseInfoUsableForInstall(cacheRel, "1.8.9") && !releaseInfoUsableForInstall(cacheRel, "1.9.0") &&
+                  releaseInfoUsableForInstall(noNspCache, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badCacheUrl, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badCacheSize, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badCacheVersion, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badCacheNsp, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badNroZero, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badNspZero, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badNroBig, "1.8.9") &&
+                  !releaseInfoUsableForInstall(badNspHttp, "1.8.9"),
+              "update.release_cache_revalidates");
         char hex[65];
         sha256Hex("abc", 3, hex);
         char hexEmpty[65];
@@ -3038,6 +3090,65 @@ static void scnUpdateSpec() {
     check(checked && installed && upToDateChecked && rechecked && checkFailedShown && retriedCheck &&
               installFailedShown && retriedInstall && cancelled,
           "upspec.check_install_errors_and_cancel");
+
+    // Downloading phase: speed/ETA UI, 20 Hz progress throttle, immediate
+    // significant changes, 100% verifying state and cancellation.
+    {
+        Session s2("upspec_downloading", kRichRu);
+        s2.plat.updateInstallSimulateDownloading = true;
+        s2.boot();
+        s2.tap(926.0f, 38.0f);
+        s2.settle(12, 0.02f);
+        s2.tap(164.0f, 293.0f);
+        s2.settle(12, 0.02f);
+        s2.press(Btn::Down);
+        s2.press(Btn::Down);
+        s2.settle(4, 0.02f);
+        s2.press(Btn::Confirm); // open update overlay -> Available
+        s2.settle(10, 0.02f);
+        s2.press(Btn::Confirm); // install -> simulated busy Downloading with speed
+        const UpdateSnapshot initialSnap = s2.app.updateSnapshot();
+        const bool started = s2.plat.updateInstallCalls == 1 && initialSnap.phase == UpdatePhase::Downloading &&
+                             initialSnap.total == 4889269 && initialSnap.downloaded == 1500000 &&
+                             initialSnap.speedBps == 384 * 1024;
+        // Progress-only change must not force a redraw before the 20 Hz tick.
+        s2.plat.advanceUpdateDownload(2000000, 640 * 1024);
+        s2.frame({}, 0.001f);
+        const UpdateSnapshot throttledSnap = s2.app.updateSnapshot();
+        const bool throttled = throttledSnap.downloaded == 1500000 && throttledSnap.speedBps == 384 * 1024;
+        // Within the next 20 Hz window the progress snapshot is applied.
+        bool progressApplied = false;
+        for (int i = 0; i < 12 && !progressApplied; ++i) {
+            s2.frame({}, 0.01f);
+            const UpdateSnapshot &snap = s2.app.updateSnapshot();
+            progressApplied = snap.downloaded == 2000000 && snap.speedBps == 640 * 1024;
+        }
+        s2.shot("upd_09_downloading");
+        // 100% while fsync/SHA-256/validation runs on the worker.
+        s2.plat.advanceUpdateDownload(4889269, 0);
+        bool verifyingApplied = false;
+        for (int i = 0; i < 12 && !verifyingApplied; ++i) {
+            s2.frame({}, 0.01f);
+            const UpdateSnapshot &snap = s2.app.updateSnapshot();
+            verifyingApplied = snap.downloaded == 4889269 && snap.speedBps == 0;
+        }
+        s2.shot("upd_10_verifying");
+        // Significant change (Error/cancelled) applies immediately, not at 20 Hz.
+        s2.plat.updateCancel();
+        s2.frame({}, 0.001f);
+        const UpdateSnapshot errSnap = s2.app.updateSnapshot();
+        const bool immediateError = errSnap.phase == UpdatePhase::Error && errSnap.errorCode == "cancelled" &&
+                                    s2.plat.updateCancelCalls == 1;
+        s2.shot("upd_11_cancelled");
+        s2.press(Btn::Back); // close overlay (Error phase, no second cancel)
+        s2.settle(4, 0.02f);
+        const bool cancelCalled = s2.plat.updateCancelCalls == 1;
+        std::printf("[upspec] downloading started=%d throttled=%d progress=%d verifying=%d err_immediate=%d cancel=%d\n",
+                    started ? 1 : 0, throttled ? 1 : 0, progressApplied ? 1 : 0, verifyingApplied ? 1 : 0,
+                    immediateError ? 1 : 0, cancelCalled ? 1 : 0);
+        check(started && throttled && progressApplied && verifyingApplied && immediateError && cancelCalled,
+              "upspec.downloading_speed_and_cancel");
+    }
 }
 
 static void scnSerialSpec() {

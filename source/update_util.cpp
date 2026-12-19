@@ -239,6 +239,23 @@ bool isAllowedAssetUrl(const std::string &url, const std::string &expectedName) 
     return true;
 }
 
+bool releaseCacheFresh(uint64_t nowTick, uint64_t savedTick, uint64_t tickFreq, uint64_t ttlSeconds) {
+    if (tickFreq == 0 || savedTick == 0 || nowTick < savedTick) return false;
+    if (ttlSeconds > (~uint64_t{0}) / tickFreq) return true;
+    return nowTick - savedTick <= ttlSeconds * tickFreq;
+}
+
+bool releaseInfoUsableForInstall(const ReleaseInfo &info, const std::string &currentVersion) {
+    if (!info.hasNro || info.nroSize == 0 || info.nroSize > MaxNroBytes) return false;
+    if (!isNewerVersion(info.version, currentVersion)) return false;
+    if (!isAllowedAssetUrl(info.nroUrl, "desknx.nro")) return false;
+    if (info.hasNsp) {
+        if (info.nspSize == 0 || info.nspSize > MaxNspBytes) return false;
+        if (!isAllowedAssetUrl(info.nspUrl, "desknx_qlaunch.nsp")) return false;
+    }
+    return true;
+}
+
 bool parseLatestReleaseJson(const std::string &jsonText, ReleaseInfo &out, std::string &error) {
     out = ReleaseInfo{};
     error.clear();
@@ -289,6 +306,10 @@ bool parseLatestReleaseJson(const std::string &jsonText, ReleaseInfo &out, std::
         }
         if (!isAllowedAssetUrl(url, name)) {
             error = "unsupported asset URL";
+            return false;
+        }
+        if (size == 0) {
+            error = "invalid asset size";
             return false;
         }
         std::string digest;

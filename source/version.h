@@ -3,7 +3,7 @@
 // Injected by the Makefile from APP_VERSION (e.g. 1.0.1). The fallback keeps
 // host-harness builds working without extra defines.
 #ifndef DESKNX_VERSION
-#define DESKNX_VERSION "1.8.8"
+#define DESKNX_VERSION "1.8.9"
 #endif
 
 // Short git revision passed by the Makefile / CI. Lets device logs and the

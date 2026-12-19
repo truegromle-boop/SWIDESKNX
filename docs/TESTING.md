@@ -118,7 +118,8 @@ Tools показывает 5 карточек без лаунчера), `homespe
 экране меню и Power-меню: отключение автозапуска, запрос перезагрузки, сон и
 отсутствие строки Exit), `upspec` (Settings → System → «Обновление из GitHub»:
 проверка, установка, «последняя версия», ошибки проверки/установки с повтором,
-отмена в busy-фазе), `serialspec` (серийный номер: нормальный маскируется в
+отмена в busy-фазе; с 1.8.9 — `upspec.downloading_speed_and_cancel`: busy-фаза
+Downloading со скоростью/ETA и отмена), `serialspec` (серийный номер: нормальный маскируется в
 отчёте, затёртый `XAW00000000000` даёт warning-строку в Settings и
 `serial_status=blanked` в Diagnostics/отчёте, неверная контрольная цифра —
 `invalid`), `motionspec` (переходы столов normal/reduced/off/backward, выход с
@@ -149,7 +150,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.7-1.8.8)
+## 2. Чек-лист проверки на консоли (1.8.7-1.8.9)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -225,14 +226,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.8):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.9):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.8 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.9 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground focus=...` (1.8.3: синхронизация с реальным focus
     state, а не ожидание сообщения AM — иначе был чёрный экран после
@@ -245,25 +246,41 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `qlaunch: background` в логе НЕ должно быть строк `main: perf`; после HOME
     (`qlaunch: foreground`) строки `main: perf` возобновляются, это
     подтверждает, что qlaunch не рендерит в фоне.
-    **Передача экрана и чёрные рамки (1.8.7):** перед запуском игры на экране
-    должен быть полностью тёмный экран «Запуск…» (1.8.7 ждёт 0.18 с, чтобы
-    переход завершился); в логе после `launch: executing` ищите
-    `qlaunch: request-to-display handling rc=0x00000000` (в `qlInitHost`),
-    `qlaunch: transition buffer cleared stage=launch`, `qlaunch: applet msg=51
-    focus=...` и `qlaunch: approve display` (если AM прислал
-    `AppletMessage_RequestToDisplay`),
+    **Передача экрана, запуск игр и чёрные рамки (1.8.7; handoff откачен в 1.8.9):**
+    в 1.8.9 очистка transition buffer и ручной approve
+    `AppletMessage_RequestToDisplay` удалены, снова работает штатное
+    auto-approval libnx/AM, как в 1.8.3-1.8.6; в логе при старте должно быть
+    `qlaunch: display handoff mode=default` (строк `request-to-display
+    handling`, `approve display` и `transition buffer cleared` в 1.8.9 быть
+    не должно). Перед запуском игры на экране должен быть полностью тёмный
+    экран «Запуск…» (ожидание 0.18 с, чтобы переход завершился). После
+    `launch: executing` ищите по шагам: `qlaunch: launch save check title=...
+    ok=... acceptsUser=...`, `qlaunch: launch created title=...`,
+    `qlaunch: launch start begin title=...`, `qlaunch: launch started title=...`,
+    `qlaunch: launch foreground request begin title=...`,
+    `qlaunch: launch foreground request ok title=...`,
     `qlaunch: preselected user parameter sent uid=...` (для игры, принимающей
-    пользователя), `qlaunch: app started`, `qlaunch: background focus=...`,
+    пользователя), `qlaunch: app started title=... uid=...`,
+    `qlaunch: launch done title=...`, `qlaunch: background focus=...`,
     `main: present stopped for foreground handoff` (однократно) и строки
     `qlaunch: applet msg=<n> focus=<state>` (`focus=` — кэш libnx, обновляемый
     по сообщению 15, поэтому в строках сообщений 1/2 он может отставать на
-    один шаг). Если чёрные полосы сверху/снизу
-    (или меню в центре) всё ещё видны, зафиксируйте: видны ли они сразу после
-    A, во время заставки игры или всю сессию; что в центре — рабочий стол,
-    тёмный экран «Запуск…» или сама игра; портатив или ТВ; все ли игры;
-    приложите фото/видео и свежий `desknx-live.log`/`desknx.log`. Запуск той же
-    игры после HOME (resume) также должен писать `qlaunch: transition buffer
-    cleared stage=resume`.
+    один шаг). **Обязательный регресс-тест MGR-NX:** запустить Metal Gear
+    Rising (`01cbbd81cb758000`, если установлена) из HOME-меню DeskNX 1.8.9:
+    игра должна запуститься, кнопки должны реагировать, HOME должен вернуть в
+    DeskNX, повторный запуск той же игры должен идти как resume
+    (`qlaunch: resume foreground begin title=...`, `qlaunch: app resumed`).
+    Проверить также запуск другой установленной игры и Homebrew NRO. Если
+    снова появился жёсткий чёрный экран (кнопки не реагируют), зафиксируйте
+    игру, версию, что было на экране, и после перезагрузки пришлите
+    `desknx.log` (он дописывается между сессиями; `desknx-live.log` содержит
+    только хвост текущей сессии и после перезагрузки перезаписывается). Если
+    чёрные полосы сверху/снизу (или меню в центре) видны, но система жива,
+    зафиксируйте: сразу после A, во время заставки игры или всю сессию; что в
+    центре — рабочий стол, тёмный экран «Запуск…» или сама игра; портатив или
+    ТВ; все ли игры; приложите фото/видео и свежий `desknx-live.log`/`desknx.log`.
+    Запуск той же игры после HOME (resume) пишет `qlaunch: resume foreground
+    begin title=...` и `qlaunch: app resumed title=...`.
     **Живой лог для FTP:**
     во время работы qlaunch по FTP доступен
     `/switch/DeskNX/desknx-live.log` (обновляется в пределах ~15 с после
@@ -315,11 +332,12 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `sdmc:/atmosphere/contents/0100000000001000` (при необходимости вернуть
     `.desknx-backup` → `0100000000001000`) и, если Album открывает hbloader,
     удалить `sdmc:/atmosphere/contents/010000000000100D/exefs`.
-15. **Обновление из GitHub (1.8.2, таймауты/повторы 1.8.6):** Settings → System
-    (и About) → «Обновление из GitHub» (A). Оверлей показывает «Проверка
-    обновлений…», затем либо «Установлена последняя версия» (A — проверить
-    снова), либо «Доступно обновление» с версиями и файлами. В логе
-    `update: check http begin/ok`, `update: check ok version=...`.
+15. **Обновление из GitHub (1.8.2, таймауты/повторы 1.8.6, скорость 1.8.9):**
+    Settings → System (и About) → «Обновление из GitHub» (A). Оверлей показывает
+    «Проверка обновлений…», затем либо «Установлена последняя версия» (A —
+    проверить снова), либо «Доступно обновление» с версиями и файлами. В логе
+    `update: check http begin/ok`, `update: xfer kind=check ...`, `update: check
+    ok version=...`.
     **Таймауты и повторы (1.8.6):** проверка API до 30 с на попытку (2 попытки),
     загрузка ассета до 2 попыток с новым соединением (`CURLOPT_FRESH_CONNECT`
     при transient-ошибках сети/таймаута и 429/5xx), таймаут подключения 20 с,
@@ -328,20 +346,57 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     HTTPS/URL/размера/digest/NRO/NSP сохранены. В логе
     `update: download begin ... attempt=`, `update: download retry ...`,
     `update: download fail ... attempt=...`, `update: download ok ...`.
-    Нажать A («Установить»): прогресс
-    скачивания/установки (`update: download begin ...`, `update: download ok ...`,
-    `update: digest ok ...`, `update: install ok ...`), затем экран «Обновление
-    установлено» со списком обновлённых файлов. Проверить: `sdmc:/switch/de/desknx.nro`
-    и `desknx_qlaunch.nsp` заменены, `hbmenu.nro` обновлён если это DeskNX,
-    `atmosphere/contents/0100000000001000/exefs.nsp` обновлён если HOME-меню
-    установлено. Закрыть DeskNX и запустить снова (в host-режиме перезагрузить
-    консоль) — версия в About/Diagnostics и логе `main: start version=...` новая.
-    Проверить отмену (B во время скачивания/проверки — `update: worker stopped`)
-    и ошибку без сети/при выключенном Wi‑Fi (экран ошибки, кнопка «Повторить»,
-    файлы не повреждены; временные файлы в `cache/update/` отсутствуют).
+    **Скорость и диагностика (1.8.9):** нажать A («Установить») — сразу видно
+    «Соединение с GitHub…» до первых байт, затем `размер / всего · скорость ·
+    ~ETA`; на 100% — «Проверка файлов…» до конца `fsync`/SHA-256/валидации,
+    затем «Установка обновления…» и экран «Обновление установлено» со списком
+    обновлённых файлов. В релизе NRO+NSP «Проверка файлов…» появляется на 100%
+    после обоих ассетов, а `fsync`/SHA-256/валидация NRO между загрузками идут
+    при промежуточном проценте без строки скорости. В логе должны быть:
+    - `update: job begin kind=install core=1 core_mask=...`,
+      `update: worker core=1 prio=0x30`; при fallback — `update: worker
+      core=default prio=0x30 network_boost=0x2A (core1 rc=...)`, затем пары
+      `update: worker prio boosted=0x2A rc=...` перед каждым сетевым
+      `curl_easy_perform` (проверка релиза/свежий fetch метаданных, первая
+      попытка, retry, NRO и NSP) и `update: worker prio restored=0x30
+      rc=...` сразу после него (до метрик/`fflush`/`fsync`/`fclose`/SHA-256/
+      валидации);
+    - ровно один `update: xfer kind=check` за цикл check→install:
+      `update: install cache hit version=... age_s=...` (кэш `ReleaseInfo`,
+      TTL 180 с; повторная валидация allowlist/ненулевых размеров/лимитов/
+      версии, свежий fetch проходит ту же проверку);
+    - `update: xfer kind=download name=desknx.nro ... elapsed_ms=... total_ms=...
+      avg_kib_s=... dns_ms=... connect_ms=... appconnect_ms=... ttfb_ms=...
+      redir_n=... redir_ms=...` и такой же для `desknx_qlaunch.nsp`; у NSP
+      `dns_ms/connect_ms/appconnect_ms` обычно заметно меньше (переиспользование
+      curl handle/DNS-кэша), но GitHub может закрыть keep-alive;
+    - `update: download post ... flush_ms=... fsync_ms=... close_ms=...`,
+      `update: digest ok name=... hash_ms=...`, `update: validate name=nro|nsp
+      ms=... ok=1`, `update: install begin`, `update: replace dest=... copy_ms=...
+      verify_ms=... ok=1`, `update: install ok ... total_ms=...`;
+    - во время загрузки `main: perf` показывает `redraws` заметно меньше
+      `frames` (busy-оверлей обновляется 20 Гц, а не каждый кадр), без
+      регулярных `max_ms > 33`.
+    Проверить: `sdmc:/switch/de/desknx.nro` и `desknx_qlaunch.nsp` заменены,
+    `hbmenu.nro` обновлён если это DeskNX, `atmosphere/contents/0100000000001000/exefs.nsp`
+    обновлён если HOME-меню установлено. Закрыть DeskNX и запустить снова (в
+    host-режиме перезагрузить консоль) — версия в About/Diagnostics и логе
+    `main: start version=...` новая. Проверить отмену (B в фазе «Соединение…»
+    с 0 байт и в середине загрузки — `update: worker stopped`, временные файлы
+    удалены, файлы прежней версии целы), ошибку без сети/при выключенном Wi‑Fi
+    (экран ошибки, кнопка «Повторить»: после возврата сети Retry запускает
+    установку без кэша, воркер делает свежий `fetchLatestRelease` внутри
+    install-фазы, отдельной фазы Checking нет, установка проходит; временные
+    файлы в `cache/update/` отсутствуют).
+    **Важно:** обновляться можно только на релиз новее текущей версии. Обновление
+    с 1.8.8 на 1.8.9 ещё исполняется старым воркером 1.8.8 (его можно ускорить
+    только ручной заливкой по FTP/SD); ускорение и метрики относятся к
+    следующим обновлениям уже с 1.8.9. Host-тесты не компилируют
+    `github_updater.cpp`/`platform_switch.cpp`, поэтому ядро/приоритет/curl
+    подтверждаются только Switch-сборкой и этим консольным чек-листом.
     Ручной путь обновления через `/switch/de/...` и «Меню и лаунчер» остаётся.
     **Важно:** обновляться можно только на релиз новее текущей версии; после
-    выхода 1.8.7 кнопка проверит v1.8.7 и покажет «последняя версия».
+    выхода 1.8.9 кнопка проверит v1.8.9 и покажет «последняя версия».
 16. **Серийный номер / PRODINFO (1.8.2):** Settings → System: строка «Серийный
     номер» — на нормальной консоли «В порядке · XAW…452» (полный серийник не
     показывается); при включённом `blank_prodinfo_*` или затёртом PRODINFO —
@@ -525,11 +580,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
   `sdmc:/switch/DeskNX/desknx-live.log` (закрытый файл, хвост последних
   64 КиБ; пишется на старте, в пределах ~15 с после новых строк, в том числе
   в фоне qlaunch, и при выходе); отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.8 log start`, `main: start version=1.8.8
-  build=...`, `qlaunch: start version=1.8.8`, `qlaunch: initial focus=`,
-  `qlaunch: host ready`, `qlaunch: request-to-display handling`,
-  `qlaunch: applet msg=`, `qlaunch: approve display`,
-  `qlaunch: transition buffer cleared stage=launch|resume`,
+- Полезные маркеры: `=== DeskNX 1.8.9 log start`, `main: start version=1.8.9
+  build=...`, `qlaunch: start version=1.8.9`, `qlaunch: initial focus=`,
+  `qlaunch: host ready`, `qlaunch: display handoff mode=default`,
+  `qlaunch: applet msg=`, `qlaunch: launch save check title=`,
+  `qlaunch: launch created title=`, `qlaunch: launch start begin title=`,
+  `qlaunch: launch started title=`, `qlaunch: launch foreground request begin title=`,
+  `qlaunch: launch foreground request ok title=`, `qlaunch: launch done title=`,
+  `qlaunch: resume foreground begin title=`,
   `qlaunch: preselected user parameter sent uid=`,
   `main: present stopped for foreground handoff`,
   `app: page start kind=slide|slidefade dir=... dur_ms=... work_ms=...`,
@@ -539,10 +597,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
   `qlaunch: wake flag cleared by foreground`,
   `app: network help opened host=... dns_known=...`,
   `app: power reboot|shutdown ok=`, `launch: executing`,
-  `platform: serial check state=`, `update: check ok`,
-  `update: download begin`, `update: download retry`, `update: download fail`,
-  `update: download ok`, `update: digest ok`, `update: install ok`,
-  `update: job finished`, `app: lock screen locked reason=`,
+  `platform: serial check state=`, `update: check ok`, `update: xfer`,
+  `update: job begin kind=`, `update: worker core=1` / `update: install cache hit`,
+  `update: install cache miss`, `update: worker prio restored=`,
+  `update: worker prio boosted=`, `update: download begin`, `update: download retry`,
+  `update: download fail`, `update: download post`, `update: download ok`,
+  `update: digest ok`, `update: validate name=`, `update: install begin`,
+  `update: replace dest=`, `update: install ok`, `update: job finished`,
+  `app: lock screen locked reason=`,
   `app: lock password set`, `app: unlocked reason=`, `app: lifecycle wake`,
   `qlaunch: foreground synced from focus state`,
   `qlaunch: foreground/background`, `qlaunch: app started/resumed/finished`,

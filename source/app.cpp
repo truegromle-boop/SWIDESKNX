@@ -2313,7 +2313,7 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     // 100+ ms JPEG decode never lands in the middle of an animation or scroll.
     if (!transActive_ && !lockExitActive_ && !focusAnimActive_ && inputQuiet_ > 0.30f) updateIcons(dt);
     pollSteamGrid();
-    pollUpdate();
+    pollUpdate(dt);
     if (overlay_ == Overlay::Wallpapers && wpicker_.tab == 1) updateWallpaperThumbs();
 
     if (toast_.active) {

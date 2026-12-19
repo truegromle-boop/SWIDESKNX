@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.8)
+# DeskNX — архитектура (v1.8.9)
 
-Документ описывает фактическое устройство проекта в версии 1.8.8 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.9 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -310,27 +310,32 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `appletStart*Sequence` (с fallback на spsm для питания). `source/qlaunch_assets.h`
   (PFS0-парсер и патч NPDM hbloader: capability `0x9FFF`, Acid flags pool
   `Applet=4` + Production) покрыт `selftest`.
-  **Передача экрана при запуске игры (1.8.7):** `qlLaunchApplication` перед
-  запросом foreground (новая игра и resume) вызывает
-  `appletClearAppletTransitionBuffer(0xFF000000)` (непрозрачный чёрный в
-  RGBA8-раскладке libnx) и пишет `qlaunch: transition buffer cleared
-  stage=launch|resume`, чтобы композитор не показал старый буфер qlaunch;
-  `qlInitHost` включает обработку `AppletMessage_RequestToDisplay` (51) через
-  `appletSetHandlesRequestToDisplay(true)` (`qlaunch: request-to-display
-  handling rc=...`), `qlHandleAppletMessage` логирует каждое сообщение
-  (`qlaunch: applet msg=<n> focus=<state>`) и обрабатывает 51 через
-  `appletApproveToDisplay()` (`qlaunch: approve display`); `qlSetForeground`
-  пишет focus state
-  (`qlaunch: foreground/background focus=<n>`); успешная отправка
-  `PreselectedUser` логируется как `qlaunch: preselected user parameter sent
-  uid=...`. В `App::frame` экран `Overlay::Launching` рисуется полностью
-  непрозрачным и выдерживается 0.18 с до блокирующего запуска (переход
-  заканчивается максимум за ~0.12 с), поэтому последний буфер перед
+  **Передача экрана при запуске игры (1.8.7, откат в 1.8.9):** в 1.8.7
+  `qlLaunchApplication` перед запросом foreground вызывал
+  `appletClearAppletTransitionBuffer(0xFF000000)`, а `qlInitHost` включал
+  ручную обработку `AppletMessage_RequestToDisplay` (51) через
+  `appletSetHandlesRequestToDisplay(true)` + `appletApproveToDisplay()`.
+  После жёсткого чёрного экрана (кнопки не реагируют) при запуске Metal Gear
+  Rising (`01cbbd81cb758000`) из HOME-меню 1.8.8 эти два изменения откачены в
+  1.8.9: снова используется штатное auto-approval libnx/AM, как в
+  1.8.3-1.8.6, где запуск этой игры по логу проходил успешно; очистка
+  transition buffer и ручной approve удалены. В `qlInitHost` пишется
+  `qlaunch: display handoff mode=default`. Диагностические логи сохранены и
+  расширены пошаговыми метками запуска: `qlaunch: launch save check`,
+  `launch created`, `launch start begin`, `launch started`,
+  `launch foreground request begin`, `launch foreground request ok`,
+  `app started`, `launch done`, а для resume — `resume foreground begin`;
+  `qlSetForeground` пишет focus state (`qlaunch: foreground/background
+  focus=<n>`), `qlHandleAppletMessage` логирует `qlaunch: applet msg=<n>
+  focus=<state>`, успешная отправка `PreselectedUser` — `qlaunch: preselected
+  user parameter sent uid=...`. В `App::frame` экран `Overlay::Launching`
+  рисуется непрозрачным и выдерживается 0.18 с до блокирующего запуска
+  (переход заканчивается максимум за ~0.12 с), поэтому последний буфер перед
   handoff — законченный тёмный экран запуска; `main.cpp` после handoff не
   презентует кадр и один раз пишет `main: present stopped for foreground
-  handoff`. Эти изменения вкупе с логами предназначены для устранения
-  чёрных рамок/остаточного кадра меню при старте игры и требуют консольной
-  проверки.
+  handoff`. Причина зависания 1.8.8 без полного лога той сессии не
+  подтверждена; откат и новые метки требуют консольной проверки на MGR-NX и
+  других играх.
 - **Асинхронные штатные апплеты (1.8.5):** в режиме DeskNX как HOME-меню
   (`-DDESKNX_QLAUNCH`) штатные апплеты Альбом, Контроллеры, Mii-редактор и
   Профиль пользователя запускаются из «Функций Switch» асинхронно.
@@ -371,11 +376,41 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   System и About открывают `Overlay::Update` (`source/update_ui.cpp`).
   `Platform::updateCheck/updateInstall/updateCancel/updatePoll` и
   `UpdateSnapshot` (`UpdatePhase`: Idle/Checking/UpToDate/Available/Downloading/
-  Installing/Done/Error, прогресс, revision, флаги обновлённых целей). В
-  `SwitchPlatform` фоновый worker (`updateThread_`, статический стек
+  Installing/Done/Error, прогресс, `speedBps`, revision, флаги обновлённых
+  целей). В `SwitchPlatform` фоновый worker (`updateThread_`, статический стек
   `gUpdateThreadStack` 512 КиБ) вызывает `source/github_updater.cpp` (libcurl,
   HTTPS-only, redirect только HTTPS, User-Agent, лимит JSON 1 МиБ, лимит NRO/NSP
-  16 МиБ). С 1.8.6 таймауты и повторы увеличены для медленной сети:
+  16 МиБ). С 1.8.9 worker запускается на ядре 1 (`threadCreate(..., 0x30, 1)`,
+  лог `update: worker core=1 prio=0x30`), чтобы 60-Гц UI-поток на ядре 0
+  (`0x2C`) не душил сеть/расшифровку IPC и запись на SD во время перерисовки
+  оверлея; если ядро 1 запрещено маской процесса, fallback на default-ядро с
+  обычным приоритетом `0x30`, а `boostPrio=0x2A`/`restorePrio=0x30`
+  записываются до `threadStart` (воркер только читает). Перед каждым сетевым
+  `curl_easy_perform` (проверка релиза и свежий fetch метаданных, первая
+  попытка, retry, NRO и NSP) `TransferBeginFn` (`updateNetworkBeginCallback`)
+  поднимает приоритет до `0x2A`, а сразу после него `TransferDoneFn`
+  (`updateNetworkDoneCallback`) возвращает `0x30` — до метрик/`fflush`/`fsync`/
+  `fclose`/SHA-256/валидации/чтения больших файлов; логи
+  `update: worker prio boosted=.../restored=...` и
+  `update: worker core=default prio=0x30 network_boost=0x2A (...)`. Фактическое
+  ядро/маска пишутся в
+  `update: job begin kind=... core=... core_mask=...`. Установка после
+  проверки использует закэшированный `ReleaseInfo` (`update: install cache hit
+  version=... age_s=...`) без повторного запроса `api.github.com`: кэш живёт
+  в памяти с TTL 180 с по монотонным тикам (`releaseCacheFresh`), повторно
+  валидируется allowlist URL/лимитами/ненулевыми размерами/версией
+  (`releaseInfoUsableForInstall`); свежий `fetchLatestRelease` в install-ветке
+  проходит ту же проверку, а парсер релиза отклоняет ассеты с нулевым
+  размером. Кэш расходуется при старте установки, а неудачная установка не
+  кэшируется: Retry запускает установку без кэша, и воркер делает свежий
+  `fetchLatestRelease` внутри install-фазы (без отдельной фазы Checking).
+  `AssetDownloader` переиспользует один libcurl
+  easy handle для NRO и NSP (`curl_easy_reset` сохраняет DNS-кэш и живые
+  соединения, `CURLOPT_DNS_CACHE_TIMEOUT` 300 с), `CURLOPT_BUFFERSIZE` 64 КиБ и
+  stdio-буфер 128 КиБ уменьшают число callback'ов/IPC и мелких записей SD;
+  `CURLOPT_TCP_NODELAY` явно 1 (в 7.69.1 уже default). В сборке devkitPro
+  libcurl HTTPS идёт через системный сервис `ssl` libnx (не mbedTLS; HTTP/2 и
+  IPv6 отключены), поэтому менять TLS-бэкенд/HTTP-версию не требуется. С 1.8.6 таймауты и повторы увеличены для медленной сети:
   `CURLOPT_CONNECTTIMEOUT_MS` 20 с (было 7 с), общий таймаут проверки API 30 с
   на попытку (2 попытки), загрузка ассета до 2 попыток с новым соединением
   (`CURLOPT_FRESH_CONNECT`) при transient-ошибках сети/таймаута (включая
@@ -395,14 +430,29 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   `atmosphere/contents/0100000000001000/exefs.nsp`, если HOME-меню установлено
   (флаг обновляется). Временные файлы — в `sdmc:/switch/DeskNX/cache/update/`,
   удаляются после установки/отмены и чистятся при старте. Логи: `update: check
-  http ...` (с attempt), `update: check ok ...`, `update: download begin ...
-  attempt=N`, `update: download fail ... attempt=N rc=... bytes=...`,
-  `update: download retry name=... attempt=N`, `update: download ok ...
-  bytes=...`, `update: digest ok ...`, `update: install ok ...`,
-  `update: job finished ...`.
-  При busy-фазе оверлей перерисовывается (спиннер/прогресс-бар), B отменяет
-  worker; `shutdown()` отменяет и дожидается оба worker'а (update и SGDB) до
-  закрытия curl/socket.
+  http ...` (с attempt), `update: xfer kind=check|download name=... attempt=...
+  rc=... status=... bytes=... elapsed_ms=... total_ms=... avg_kib_s=...
+  dns_ms=... connect_ms=... appconnect_ms=... ttfb_ms=... redir_n=...
+  redir_ms=...` (1.8.9, на каждую попытку), `update: check ok ...`, `update:
+  download begin ... attempt=N`, `update: download fail ... attempt=N rc=...
+  bytes=...`, `update: download retry name=... attempt=N`, `update: download
+  post ... flush_ms/fsync_ms/close_ms`, `update: download ok ... bytes=...`,
+  `update: digest ok ... hash_ms=...`, `update: validate name=nro|nsp ms=...
+  ok=...`, `update: install begin`, `update: replace dest=... copy_ms=...
+  verify_ms=... ok=...`, `update: install ok ... total_ms=...`, `update: job
+  finished ...`. В `UpdateProgressContext` (1.8.9) прогресс каждого ассета
+  считает сглаженную скорость по тикам (`speedBps` в `UpdateSnapshot`),
+  сбрасывает её перед/после загрузки и при переходе в Installing. Оверлей
+  (1.8.9) показывает «Соединение с GitHub…» до первых байт, `downloaded /
+  total · скорость · ~ETA`, при `downloaded >= total` — «Проверка файлов…»
+  (в релизе NRO+NSP — на 100% после обоих ассетов; `fsync`/SHA-256/валидация
+  NRO между загрузками идут при промежуточном проценте без строки скорости),
+  а `App::pollUpdate(dt)` применяет значимые изменения (фаза/revision/ошибка/
+  total/флаги) сразу, но прогресс/скорость/спиннер обновляет с частотой 20 Гц
+  (`updatePollAccum_`, порог 0.05 с), чтобы не перерисовывать полный
+  программный кадр каждый кадр 60 Гц. B отменяет worker; `shutdown()`
+  отменяет и дожидается оба worker'а (update и SGDB) до закрытия
+  curl/socket.
 - **Проверка серийного номера (1.8.2):** `source/serial_check.h`
   (`desknx::serial::classify`) классифицирует строку из
   `setsysGetSerialNumber` (cal0/PRODINFO): `Ok` для стандартного формата
@@ -560,7 +610,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.8`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.9`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/

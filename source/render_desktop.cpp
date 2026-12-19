@@ -4,6 +4,7 @@
 #include "ui_draw.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -1835,7 +1836,7 @@ void App::renderDesktopHitsAndHints(Canvas &c, const Desktop &d) {
 std::string App::desktopSceneCacheKey(int di) const {
     std::string k;
     k.reserve(1024);
-    auto add = [&](const std::string &v) { k += v; k += '|'; };
+    auto add = [&](const std::string &v) { k += std::to_string(v.size()); k += ':'; k += v; };
     add(config_.theme);
     add(config_.accent);
     add(config_.language);
@@ -1843,40 +1844,58 @@ std::string App::desktopSceneCacheKey(int di) const {
     add(std::to_string(di));
     if (config_.desktops.empty()) return k;
     const Desktop &d = config_.desktops[static_cast<size_t>(std::clamp(di, 0, static_cast<int>(config_.desktops.size()) - 1))];
-    add(d.wallpaper);
-    add(now_.valid ? "t1" : "t0");
-    add(std::to_string(now_.year) + "." + std::to_string(now_.month) + "." + std::to_string(now_.day) + "." +
-        std::to_string(now_.wday) + "." + std::to_string(now_.hour) + "." + std::to_string(now_.minute));
-    add(config_.clock24 ? "c24" : "c12");
-    add(sysInfo_.batteryKnown ? "b1" : "b0");
-    add(std::to_string(sysInfo_.batteryPercent));
-    add(sysInfo_.charging ? "ch1" : "ch0");
+    add(config_.font);
+    add(std::to_string(config_.uiScale));
+    // Only visible widgets can invalidate this transparent layer. In particular
+    // an allocation on another page must not evict a page of games.
+    auto has = [&](const char *id) {
+        return std::any_of(d.cards.begin(), d.cards.end(), [id](const Card &c) { return c.itemId == id; });
+    };
+    if (has("widget:clock")) {
+        add(now_.valid ? "t1" : "t0");
+        add(std::to_string(now_.year) + "." + std::to_string(now_.month) + "." + std::to_string(now_.day) + "." +
+            std::to_string(now_.wday) + "." + std::to_string(now_.hour) + "." + std::to_string(now_.minute));
+        add(config_.clock24 ? "c24" : "c12");
+    }
+    const bool battery = has("widget:battery"), controllers = has("widget:controllers");
+    if (battery) {
+        add(sysInfo_.batteryKnown ? "b1" : "b0");
+        add(std::to_string(sysInfo_.batteryPercent));
+        add(sysInfo_.charging ? "ch1" : "ch0");
+    }
     auto addJoy = [&](const JoyConPower &j) {
         add(j.connected ? "j1" : "j0");
         add(std::to_string(j.batteryLevel));
         add(j.charging ? "jc1" : "jc0");
     };
-    addJoy(sysInfo_.joyconLeft);
-    addJoy(sysInfo_.joyconRight);
-    add(sysInfo_.memoryKnown ? "m1" : "m0");
-    // Quantize to the values actually shown by the widgets (formatSize): raw
-    // mallinfo() bytes fluctuate every few seconds and used to invalidate the
-    // whole cached desktop scene (100-300 ms rebuild) without any visible change.
-    add(formatSize(sysInfo_.memUsed) + "." + formatSize(sysInfo_.memTotal));
-    add(sysInfo_.storageKnown ? "s1" : "s0");
-    add(formatSize(sysInfo_.sdFree) + "." + formatSize(sysInfo_.sdTotal));
-    add(sysInfo_.netKnown ? "n1" : "n0");
-    add(sysInfo_.netConnected ? "nc1" : "nc0");
-    add(sysInfo_.wirelessEnabled ? "w1" : "w0");
-    add(std::to_string(sysInfo_.wifiStrength) + "." + std::to_string(sysInfo_.netType) + "|" + sysInfo_.ip);
-    add(sysInfo_.btKnown ? "bt1" : "bt0");
-    add(sysInfo_.btEnabled ? "bte1" : "bte0");
-    add(sysInfo_.btControllersKnown ? "btc1" : "btc0");
-    add(std::to_string(sysInfo_.btControllerCount));
-    add(sysInfo_.controllersKnown ? "k1" : "k0");
-    add(std::to_string(sysInfo_.controllerCount) + "|" + sysInfo_.controllerNames);
-    for (const auto &cp : sysInfo_.controllerPower) {
-        add(cp.name + ":" + std::to_string(cp.batteryLevel) + (cp.charging ? "+" : "-"));
+    if (battery || controllers) {
+        addJoy(sysInfo_.joyconLeft);
+        addJoy(sysInfo_.joyconRight);
+    }
+    if (has("widget:memory")) {
+        add(sysInfo_.memoryKnown ? "m1" : "m0");
+        add(formatSize(sysInfo_.memUsed) + "." + formatSize(sysInfo_.memTotal));
+    }
+    if (has("widget:storage")) {
+        add(sysInfo_.storageKnown ? "s1" : "s0");
+        add(formatSize(sysInfo_.sdFree) + "." + formatSize(sysInfo_.sdTotal));
+    }
+    if (has("widget:network")) {
+        add(sysInfo_.netKnown ? "n1" : "n0");
+        add(sysInfo_.netConnected ? "nc1" : "nc0");
+        add(sysInfo_.wirelessEnabled ? "w1" : "w0");
+        add(std::to_string(sysInfo_.wifiStrength) + "." + std::to_string(sysInfo_.netType) + "|" + sysInfo_.ip);
+        add(sysInfo_.btKnown ? "bt1" : "bt0");
+        add(sysInfo_.btEnabled ? "bte1" : "bte0");
+        add(sysInfo_.btControllersKnown ? "btc1" : "btc0");
+        add(std::to_string(sysInfo_.btControllerCount));
+    }
+    if (controllers) {
+        add(sysInfo_.controllersKnown ? "k1" : "k0");
+        add(std::to_string(sysInfo_.controllerCount) + "|" + sysInfo_.controllerNames);
+        for (const auto &cp : sysInfo_.controllerPower) {
+            add(cp.name + ":" + std::to_string(cp.batteryLevel) + (cp.charging ? "+" : "-"));
+        }
     }
     add(std::to_string(d.cards.size()));
     for (const Card &card : d.cards) {
@@ -1948,6 +1967,10 @@ void App::drawDesktopSuspendedGlow(Canvas &c, const Desktop &d) const {
 
 void App::renderDesktop(Canvas &c) {
     if (config_.desktops.empty()) return;
+    using Clock = std::chrono::steady_clock;
+    const auto sceneStart = Clock::now();
+    pageSceneHit_ = pageBgHit_ = false;
+    pageSceneMs_ = pageBgMs_ = 0;
     const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
     const Desktop &d = config_.desktops[static_cast<size_t>(di)];
     const bool cacheAllowed = cardMorphs_.empty() && !d.cards.empty();
@@ -1956,7 +1979,19 @@ void App::renderDesktop(Canvas &c) {
         // canvas; the wallpaper is drawn separately so its gyroscope parallax can
         // shift without rebuilding the expensive card layer.
         const std::string key = desktopSceneCacheKey(di);
-        if (!desktopSceneValid_ || desktopSceneKey_ != key || desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) {
+        const bool compatible = desktopSceneValid_ && desktopSceneCache_.w == c.w && desktopSceneCache_.h == c.h;
+        pageSceneHit_ = compatible && desktopSceneKey_ == key;
+        if (compatible && !pageSceneHit_ && sceneDesktop_ != di) {
+            trimPageHistory();
+            pageSceneHit_ = sceneHistory_.exchange(desktopSceneCache_, desktopSceneKey_, key,
+                platform_.canCachePages(desktopSceneCache_.px.size() * sizeof(RGBA)));
+            if (pageSceneHit_) {
+                desktopSceneKey_ = key;
+                ++pageReuseCount_;
+            }
+        }
+        sceneDesktop_ = di;
+        if (!pageSceneHit_) {
             if (desktopSceneCache_.w != c.w || desktopSceneCache_.h != c.h) desktopSceneCache_.resize(c.w, c.h);
             desktopSceneCache_.clear(RGBA{0, 0, 0, 0});
             const int savedFocus = deskFocusIndex_;
@@ -1969,7 +2004,10 @@ void App::renderDesktop(Canvas &c) {
             desktopSceneKey_ = key;
             desktopSceneValid_ = true;
         }
+        const auto bgStart = Clock::now();
+        pageSceneMs_ = std::chrono::duration<float, std::milli>(bgStart - sceneStart).count();
         drawBackground(c);
+        pageBgMs_ = std::chrono::duration<float, std::milli>(Clock::now() - bgStart).count();
         c.blit(desktopSceneCache_, 0, 0, 1.0f);
         if (editMode_) {
             drawEditGuide(c);
@@ -1981,7 +2019,10 @@ void App::renderDesktop(Canvas &c) {
         return;
     }
     drawBackground(c);
+    const auto visualsStart = Clock::now();
+    pageBgMs_ = std::chrono::duration<float, std::milli>(visualsStart - sceneStart).count();
     renderDesktopVisuals(c);
+    pageSceneMs_ = std::chrono::duration<float, std::milli>(Clock::now() - visualsStart).count();
     if (!editMode_ && overlay_ == Overlay::None) drawDesktopSuspendedGlow(c, d);
     renderDesktopHitsAndHints(c, d);
 }

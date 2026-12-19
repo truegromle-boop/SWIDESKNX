@@ -50,6 +50,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#ifdef DESKNX_QLAUNCH
+size_t desknxHomeHeapBytes();
+#endif
+
 namespace {
 
 constexpr const char *kConfigDir = "sdmc:/switch/DeskNX";
@@ -3152,7 +3156,8 @@ public:
         LOG_INFO("platform: openGallery begin");
 #ifdef DESKNX_QLAUNCH
         if (qlAppletActive_ || !qlForeground_ || qlSleeping_) return false;
-        // Never run an alternate loader as Album or delete foreign files.
+        // Refuse explicit ExeFS replacements. Atmosphere's separate HBL
+        // binding depends on physical buttons and is not detectable by stat.
         for (const char *path : {"/exefs/main", "/exefs/main.npdm", "/exefs.nsp"}) {
             struct stat st {};
             if (stat((std::string(kPhotoViewerRoot) + path).c_str(), &st) == 0 || errno != ENOENT) {
@@ -3164,7 +3169,7 @@ public:
         LibAppletArgs common {};
         libappletArgsCreate(&common, 0x10000);
         libappletArgsSetPlayStartupSound(&common, true);
-        LOG_INFO("qlaunch: album HOME args ready");
+        LOG_INFO("qlaunch: album HOME args ready held_r=%d", (padGetButtons(&pad_) & HidNpadButton_R) ? 1 : 0);
         return qlStartStockApplet(AppletId_LibraryAppletPhotoViewer, QlAppletKind::Album, &common, &arg,
                                   sizeof(arg));
 #else
@@ -3826,6 +3831,21 @@ public:
         removeQlRequestFiles();
         LOG_INFO("qlaunch: restore ok");
         return true;
+    }
+
+    bool canCachePages(size_t extraBytes) const override {
+#ifdef DESKNX_QLAUNCH
+        constexpr size_t MiB = 1024u * 1024u;
+        const size_t heap = desknxHomeHeapBytes();
+        if (heap < 160 * MiB) return false;
+        const auto mi = mallinfo();
+        const size_t used = size_t(mi.uordblks) + size_t(mi.hblkhd);
+        const size_t budget = heap - 64 * MiB;
+        return used < budget && extraBytes < budget - used;
+#else
+        (void)extraBytes;
+        return false;
+#endif
     }
 
     bool isHomeMenuHost() const override {

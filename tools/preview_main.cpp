@@ -2549,6 +2549,50 @@ static void scnCorruptConfig() {
 }
 
 static void scnMotionSpec() {
+    {
+        desknx::IdleGlow timer;
+        timer.update(14.5f, false);
+        const bool active = !timer.idle() && timer.interval(false) == 1.0f / 20;
+        timer.update(0.5f, false);
+        check(active && timer.idle() && timer.interval(false) == 1.0f / 5 && timer.interval(true) == 1.0f / 3 &&
+              timer.update(0.01f, true) && !timer.idle() && timer.interval(true) == 1.0f / 12,
+              "motion.idle_glow_and_input_reset");
+    }
+    {
+        desknx::PageHistory history;
+        Canvas layer(4, 2);
+        layer.clear(rgb(10, 0, 0));
+        const bool denied = !history.exchange(layer, "A", "B", false);
+        const bool cold = !history.exchange(layer, "A", "B", true);
+        layer.clear(rgb(20, 0, 0));
+        const bool cold2 = !history.exchange(layer, "B", "C", true);
+        layer.clear(rgb(30, 0, 0));
+        const bool hit = history.exchange(layer, "C", "A", false) && layer.px.back().r == 10 &&
+                         history.exchange(layer, "A", "B", false) && layer.px.front().r == 20;
+        history.clear();
+        check(denied && cold && cold2 && hit && !history.exchange(layer, "B", "C", false),
+              "motion.page_history_exchange_and_clear");
+    }
+    for (bool enabled : {false, true}) {
+        Session s(enabled ? "motion_history" : "motion_no_history",
+                  withMotionFlags(makeCfg("socoma", "auto", "ru", 0), true, false));
+        s.plat.pageCacheAllowed = enabled;
+        s.boot();
+        Canvas first = s.canvas;
+        s.press(Btn::Next);
+        s.press(Btn::Next);
+        s.press(Btn::Prev);
+        s.press(Btn::Prev);
+        const bool same = !std::memcmp(first.px.data(), s.canvas.px.data(), first.px.size() * sizeof(RGBA));
+        check(same && s.app.pageReuseCount() == (enabled ? 2u : 0u),
+              enabled ? "motion.socoma_cached_return_pixels" : "motion.socoma_low_memory_return_pixels");
+        s.press(Btn::Favorite);
+        s.settle(100);
+        s.press(Btn::Next);
+        s.press(Btn::Prev);
+        check(std::memcmp(first.px.data(), s.canvas.px.data(), first.px.size() * sizeof(RGBA)) != 0,
+              enabled ? "motion.cached_favorite_change" : "motion.uncached_favorite_change");
+    }
     // Desktop paging: normal = full slide with 35% outgoing parallax and
     // easeOutCubic (0.24 s); Reduced Motion = short slide+dissolve (SlideFade,
     // 0.204 s) where tiles still move; Animations off = instant.
@@ -3275,6 +3319,62 @@ static bool containsText(const std::string &haystack, const std::string &needle)
 }
 
 static void scnSystemSpec() {
+    {
+        Session s("systemspec_album", kRichRu);
+        s.plat.homeMenuHostMode = true;
+        s.boot();
+        auto calls = [&]() { return std::count(s.plat.launchLog.begin(), s.plat.launchLog.end(), "openGallery"); };
+        s.tap(822, 38);
+        s.settle(10);
+        s.shot("sys_album_home_prompt");
+        const bool prompted = s.app.isAlbumPrompt() && calls() == 0;
+        s.press(Btn::Back);
+        s.settle(10);
+        check(prompted && !s.app.isAlbumPrompt() && calls() == 0, "systemspec.album_cancel_before_ipc");
+        s.tap(822, 38);
+        s.settle(10);
+        RawInput r{};
+        r.held = Btn::Next;
+        for (int i = 0; i < 10; ++i) s.frame(r);
+        s.shot("sys_album_home_r");
+        const bool noAuto = calls() == 0 && s.app.albumOpenSelected();
+        s.frame();
+        s.press(Btn::Confirm);
+        check(noAuto && calls() == 0 && !s.app.isAlbumPrompt(), "systemspec.album_release_r_cancels");
+        s.settle(10);
+        RawInput tapR = r;
+        tapR.touchDown = tapR.touchHeld = true;
+        tapR.touchX = 822;
+        tapR.touchY = 38;
+        s.frame(tapR);
+        tapR.touchDown = tapR.touchHeld = false;
+        tapR.touchUp = true;
+        s.frame(tapR);
+        for (int i = 0; i < 10; ++i) s.frame(r);
+        check(s.app.albumOpenSelected() && calls() == 0, "systemspec.album_r_held_on_entry");
+        RawInput ra = r;
+        ra.held |= Btn::Confirm;
+        for (int i = 0; i < 4; ++i) s.frame(ra);
+        check(noAuto && calls() == 1 && !s.app.isAlbumPrompt(), "systemspec.album_hold_r_a_once");
+        s.frame();
+        s.plat.lifecycleQueue = LifecycleAlbumFailed;
+        for (int i = 0; i < 12; ++i) s.frame(r);
+        s.frame();
+        s.settle(10);
+        check(readCfgText(s.cfgDir).find("\"activeDesktop\": 0") != std::string::npos &&
+              s.app.pageReuseCount() == 0 && !s.app.isTransitionActive(), "systemspec.album_recovery_no_stale_r");
+        s.settle(10);
+        s.press(Btn::Minus);
+        s.settle(10);
+        s.tap(164, 491);
+        s.settle(10);
+        for (int i = 0; i < 3; ++i) s.press(Btn::Down);
+        s.press(Btn::Confirm);
+        const bool settingsPrompt = s.app.isAlbumPrompt() && calls() == 1;
+        s.press(Btn::Right);
+        s.press(Btn::Confirm);
+        check(settingsPrompt && calls() == 2, "systemspec.album_settings_custom_binding");
+    }
     {
         Session s("systemspec", kRichRu);
         s.boot();

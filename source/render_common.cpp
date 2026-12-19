@@ -422,6 +422,13 @@ void App::drawBackground(Canvas &c) {
     const int cachedH = static_cast<int>(kH) + pad * 2;
     const std::string cacheKey = wpTo_ + "|" + config_.theme + (config_.wallpaperEffects ? "|fx" : "|plain");
     if (wpFade_ >= 1.0f) {
+        pageBgHit_ = bgCacheValid_ && bgCache_.w == cachedW && bgCache_.h == cachedH;
+        if (pageBgHit_ && bgCacheKey_ != cacheKey) {
+            pageBgHit_ = screen_ == Screen::Desktop && config_.desktops.size() > 1 &&
+                         bgHistory_.exchange(bgCache_, bgCacheKey_, cacheKey,
+                                             platform_.canCachePages(bgCache_.px.size() * sizeof(RGBA)));
+            if (pageBgHit_) bgCacheKey_ = cacheKey;
+        }
         if (!bgCacheValid_ || bgCache_.w != cachedW || bgCache_.h != cachedH || bgCacheKey_ != cacheKey) {
             bgCache_.resize(cachedW, cachedH);
             drawWallpaper(bgCache_, wpTo_, 0, 0, static_cast<float>(cachedW), static_cast<float>(cachedH), 1.0f);

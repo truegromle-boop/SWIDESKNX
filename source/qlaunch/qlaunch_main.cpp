@@ -20,6 +20,8 @@ namespace {
 size_t gGrantedHeapBytes = 0;
 } // namespace
 
+size_t desknxHomeHeapBytes() { return gGrantedHeapBytes; }
+
 extern "C" {
 
 // Provided by libnx's display/default_window.c and runtime/newlib.c; declared

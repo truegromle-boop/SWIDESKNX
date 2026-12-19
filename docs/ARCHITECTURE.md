@@ -1,6 +1,6 @@
-# DeskNX: архитектура (v1.8.10)
+# DeskNX: архитектура (v1.8.11)
 
-Документ описывает фактическое устройство проекта в версии 1.8.10 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.11 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -181,6 +181,15 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   настройки (сайдбар, панель, строки). Хитбоксы и отрисовка читают одни и те же
   `RectF`; для старых областей (сетка рабочего стола) координаты пока хранятся
   в `render_desktop.cpp`, это запланированный долг.
+- В 1.8.11 `PageHistory` хранит до двух предыдущих слоёв плиток и двух
+  фонов отдельно от активных Canvas (до 15,2 МиБ дополнительно). На Switch
+  только qlaunch с кучей от 160 МиБ и запасом более 64 МиБ после выделения.
+  `nothrow` для пикселей, без предварительного рендера. При нехватке запаса
+  история сбрасывается при опросе системы и перед декодированием иконок и
+  обоев. Фокус, свечение, панель и док рисуются поверх. Ключ учитывает только
+  данные виджетов текущего стола. `app: page start` пишет `scene_hit`,
+  `bg_hit`, `scene_ms`, `bg_ms`. В простое после 15 с `IdleGlow` меняет
+  частоту подсветки 20 → 5 Гц (Reduced Motion 12 → 3 Гц), не опрос ввода.
 - `drawSelectionGlow`: кэшируемая маска мягкого гало вокруг скруглённой
   карточки (акцент → accent2), заменяет толстую обводку фокуса на карточках,
   виджетах, библиотеке и топбаре, включая Win98 (там свечение — оверлей состояния
@@ -365,7 +374,11 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   request`) и возвращает DeskNX. Ошибка старта даёт WARN с кодом, очистку
   holder и существующий тост «недоступно»; повторный запуск при активном
   апплете отклоняется с WARN. Payloads: Альбом запускает PhotoViewer с
-  `ShowAllAlbumFiles` и u8-аргументом; Контроллеры запускают Controller с
+  `ShowAllAlbumFilesForHomeMenu` (u8). С 1.8.11 `requestAlbum` из топбара и
+  настроек в HOME открывает подтверждение: удержание R выбирает «Открыть»,
+  отпускание возвращает «Отмена» до ручного выбора стрелками. Физическая R
+  нужна при стандартной привязке Atmosphère `!R`. `held_r` фиксирует состояние
+  ввода DeskNX, не факт старта PhotoViewer. Контроллеры запускают Controller с
   private- и public-аргументами; Mii-редактор запускает MiiEdit без
   `LibAppletArgs`; Профиль запускает MyPage с `FriendsLaArg`/V1 и
   `playStartupSound=true`. Политика версий и аргументов вынесена в чистый
@@ -619,7 +632,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.10`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.11`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/

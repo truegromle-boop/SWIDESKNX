@@ -208,6 +208,21 @@ bool App::loadInitialConfig() {
     return loaded;
 }
 
+void App::trimPageHistory() {
+    if ((sceneHistory_.allocated() || bgHistory_.allocated()) && !platform_.canCachePages(0)) {
+        sceneHistory_.clear();
+        bgHistory_.clear();
+    }
+}
+
+void App::invalidatePageHistory() {
+    sceneHistory_.clear();
+    bgHistory_.clear();
+    desktopSceneValid_ = false;
+    bgCacheValid_ = false;
+    sceneDesktop_ = -1;
+}
+
 void App::applyPalette() {
     pal_ = makePalette(config_.theme, config_.accent);
     gActivePalette = &pal_;
@@ -220,8 +235,7 @@ void App::applyPalette() {
     gUiStyle.chrome = static_cast<int>(pal_.chrome);
     gWallpaperEffects = config_.wallpaperEffects;
     topbarCacheValid_ = false;
-    bgCacheValid_ = false;
-    desktopSceneValid_ = false;
+    invalidatePageHistory();
     widgetSprites_.clear();
 }
 
@@ -282,6 +296,7 @@ void App::refreshSystem(bool full) {
     if (full) wakeRefreshPending_ = false;
     const SystemInfo prev = sysInfo_;
     sysInfo_ = platform_.querySystemInfo(full);
+    trimPageHistory();
     // Memory/SD figures change by tiny byte amounts; compare what is actually
     // displayed (formatSize) so widgets and the desktop cache are not rebuilt
     // for invisible fluctuations every few seconds.
@@ -623,6 +638,7 @@ void App::autoPopulateFirstRun() {
 }
 
 void App::startScan(bool manual) {
+    if (manual) invalidatePageHistory();
     if (scan_.active) {
         LOG_INFO("scan: already active (manual=%d)", manual ? 1 : 0);
         if (manual) showToast(tr("Сканирование уже выполняется", "Scan is already running"), 0);
@@ -925,6 +941,7 @@ void App::updateIcons(float dt) {
         const std::string &id = needed[ni];
         LibraryItem *li = item(id);
         if (!li || li->type == ObjType::Widget || !li->available || li->iconState != 0) continue;
+        trimPageHistory();
         Image icon;
         bool ok = false;
         if (li->type == ObjType::Game) {
@@ -1126,6 +1143,14 @@ void App::addNav(uint32_t held, float dt, uint32_t &pressed) {
 void App::handleInput(const RawInput &input, float dt) {
     uint32_t pressed = 0;
     addNav(input.held, dt, pressed);
+    if (isAlbumPrompt() && !albumManualFocus_) {
+        const int focus = (input.held & Btn::Next) ? 0 : 1;
+        if (confirm_.focus != focus) {
+            confirm_.focus = focus;
+            dirty_ = true;
+        }
+    }
+    const bool wasAlbumPrompt = isAlbumPrompt();
     if (touchEdgeCooldown_ > 0.0f) touchEdgeCooldown_ = std::max(0.0f, touchEdgeCooldown_ - dt);
 
     // Touch gestures:
@@ -1367,7 +1392,8 @@ void App::handleInput(const RawInput &input, float dt) {
             editTouchTapCandidate_ = false;
         }
     }
-    if (pressed) navigate(pressed);
+    // A simultaneous tap and R must not also page the desktop after closing.
+    if (pressed && wasAlbumPrompt == isAlbumPrompt()) navigate(pressed);
 }
 
 bool App::handleTap(float x, float y) {
@@ -1398,6 +1424,7 @@ void App::navigate(uint32_t p) {
             activateConfirm();
         } else if ((p & Btn::Left) || (p & Btn::Right)) {
             if (confirm_.showCancel) {
+                if (isAlbumPrompt()) albumManualFocus_ = true;
                 const int nf = (p & Btn::Left) ? 1 : 0;
                 if (nf != confirm_.focus) {
                     confirm_.focus = nf;
@@ -1507,9 +1534,7 @@ void App::handleAction(const std::string &action) {
         return;
     }
     if (action == "top:gallery") {
-        const bool ok = platform_.openGallery();
-        if (!ok) showToast(tr("Галерея недоступна", "Gallery unavailable"), 0);
-        dirty_ = true;
+        requestAlbum();
         return;
     }
     if (action == "top:pads") {
@@ -2182,8 +2207,11 @@ void App::handleAction(const std::string &action) {
 
 void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowInput) {
     if (events == 0) return;
-    if (events & LifecycleAlbumFailed)
+    if (events & LifecycleAlbumFailed) {
+        prevHeld_ = input.held;
+        swallowInput = true;
         showToast(tr("Не удалось открыть Альбом", "Could not open Album"), 2);
+    }
     const bool focusLost = (events & LifecycleFocusLost) != 0;
     const bool focusGained = (events & LifecycleFocusGained) != 0;
     const bool docked = (events & LifecycleDocked) != 0;
@@ -2305,7 +2333,8 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     updateParallax(dt);
-    const bool uiActive = input.held != 0 || input.touchDown || input.touchUp || input.touchHeld || transActive_ ||
+    const bool userInput = input.held != 0 || input.touchDown || input.touchUp || input.touchHeld;
+    const bool uiActive = userInput || transActive_ ||
                           lockExitActive_ || focusAnimActive_ || parallaxAnimating_ || launching_ || scan_.active;
     if (uiActive) inputQuiet_ = 0.0f;
     else inputQuiet_ = std::min(inputQuiet_ + dt, 10.0f);
@@ -2410,11 +2439,11 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     }
 
     trackCardGeometry();
-    // Keep the selected card's flowing glow alive (~20 fps; slower in Reduced
-    // Motion). This is a tiny highlight overlay over cached layers.
+    // Slow only glow-driven redraws after inactivity. Background work and
+    // incidental dirty frames (clock, icons, parallax) are not user input.
     {
         bool glowVisible = false;
-        if (config_.animations && overlay_ == Overlay::None && !transActive_ && !lockExitActive_ && !launching_) {
+        if (config_.animations && !locked_ && overlay_ == Overlay::None && !transActive_ && !lockExitActive_ && !launching_) {
             if (screen_ == Screen::Desktop && !editMode_ && !config_.desktops.empty()) {
                 const int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
                 const Desktop &d = config_.desktops[static_cast<size_t>(di)];
@@ -2433,10 +2462,13 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
                 glowVisible = !libSelectedId_.empty();
             }
         }
+        const bool resetGlow = userInput || !glowVisible || locked_ || wokeThisFrame ||
+                               (lifecycleEvents & LifecycleFocusGained) != 0;
+        if (idleGlow_.update(dt, resetGlow)) selectionGlowTimer_ = 0.0f;
         if (glowVisible) {
             selectionGlowTimer_ -= dt;
             if (selectionGlowTimer_ <= 0.0f) {
-                selectionGlowTimer_ = config_.reduceMotion ? (1.0f / 12.0f) : (1.0f / 20.0f);
+                selectionGlowTimer_ = idleGlow_.interval(config_.reduceMotion);
                 dirty_ = true;
             }
         } else {
@@ -2557,8 +2589,9 @@ bool App::frame(Canvas &canvas, const RawInput &input, float dt) {
     std::sort(sorted, sorted + n);
     frameWorkP95Ms_ = n ? sorted[static_cast<size_t>(static_cast<float>(n - 1) * 0.95f)] : 0.0f;
     if (pageStartedThisFrame) {
-        LOG_INFO("app: page start kind=%s dir=%d dur_ms=%.0f work_ms=%.1f",
-                 transKind_ == TransitionKind::SlideFade ? "slidefade" : "slide", transDir_, transDur_ * 1000.0f, workMs);
+        LOG_INFO("app: page start kind=%s dir=%d dur_ms=%.0f work_ms=%.1f scene_hit=%d bg_hit=%d scene_ms=%.1f bg_ms=%.1f",
+                 transKind_ == TransitionKind::SlideFade ? "slidefade" : "slide", transDir_, transDur_ * 1000.0f, workMs,
+                 int(pageSceneHit_), int(pageBgHit_), pageSceneMs_, pageBgMs_);
     }
     if (wokeThisFrame) {
         LOG_INFO("app: wake first_frame work_ms=%.1f lock=%d", workMs, locked_ ? 1 : 0);

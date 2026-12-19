@@ -138,6 +138,7 @@ void App::pollSteamGrid() {
         sgdb_.error.clear();
         dirty_ = true;
     } else if (snap.request == 4 && snap.phase == SgdbPhase::Applied) {
+        invalidatePageHistory();
         LibraryItem *it = item(sgdb_.itemId);
         if (it) {
             it->iconState = 0;
@@ -203,6 +204,7 @@ void App::sgdbToggleKind() {
 
 void App::sgdbClearCover() {
     if (sgdb_.busy) return;
+    invalidatePageHistory();
     platform_.sgdbClearCover(sgdb_.itemId);
     LibraryItem *it = item(sgdb_.itemId);
     if (it) {

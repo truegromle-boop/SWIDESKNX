@@ -77,6 +77,8 @@ public:
     bool installHomeMenu(std::string &error) override;
     bool restoreHomeMenu(std::string &error) override;
     bool isHomeMenuHost() const override { return homeMenuHostMode; }
+    bool canCachePages(size_t) const override { return pageCacheAllowed; }
+    bool pageCacheAllowed = true;
     bool exitRequested() const override { return homebrewExitArmed; }
     std::string suspendedHomeAppId() const override { return suspendedHomeApp; }
     bool closeSuspendedHomeApp(const std::string &expectedId, std::string &error) override;
@@ -172,7 +174,7 @@ public:
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.11";
+    std::string updateLatestVersion = "1.8.12";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
     bool updateInstallSimulateDownloading = false; // leave a busy Downloading phase with speed

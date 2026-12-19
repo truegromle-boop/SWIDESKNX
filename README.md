@@ -11,6 +11,15 @@ controls, atomic config persistence, and honest error/unavailable states.
 
 ## Status
 
+- **1.8.11: HOME Album prompt and desktop paging.** From the top bar or
+  Switch functions, hold R in the prompt, press A and keep R held until
+  Album opens. The default Atmosphère PhotoViewer binding is `!R` for HBL;
+  with custom bindings, select Open manually and use the appropriate button.
+  This is a workaround to test, not a confirmed fix. No changes to Atmosphère
+  settings, the 8 s handoff guard or direct NRO launch. With sufficient heap,
+  HOME keeps two previous card layers and two backgrounds for repeat visits.
+  After 15 s of inactivity only decorative glow ticks slow down.
+
 - **1.8.10: Album launch and stall diagnostics.** The HOME host now uses
   PhotoViewer's HOME argument and refuses to launch over an ExeFS replacement.
   Each launchable-event wait for Album is limited to 500 ms. If handoff is

@@ -362,6 +362,8 @@ public:
     }
     // True when DeskNX is running as the system HOME menu (qlaunch).
     virtual bool isHomeMenuHost() const { return false; }
+    // Optional extra page layers are disabled unless heap headroom is known.
+    virtual bool canCachePages(size_t) const { return false; }
     // Library id (game:<hex>) of an installed application suspended in the
     // background while the HOME menu is visible, or empty.
     virtual std::string suspendedHomeAppId() const { return ""; }

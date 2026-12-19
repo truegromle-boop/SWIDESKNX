@@ -118,9 +118,12 @@ void App::applyWallpaperNow(bool animate) {
     int di = std::clamp(config_.activeDesktop, 0, static_cast<int>(config_.desktops.size()) - 1);
     const std::string target = config_.desktops[static_cast<size_t>(di)].wallpaper;
     if (isAlbumWallpaperId(target) && !hasCustomWallpaper(target)) {
+        trimPageHistory();
         Image img;
         if (platform_.loadAlbumScreenshot(target.substr(6), 960, img) && img.valid()) {
             setCustomWallpaper(target, std::move(img));
+            bgCacheValid_ = false;
+            bgHistory_.clear(); // Drop any placeholder cached under this ID.
         } else {
             LOG_WARN("app: album wallpaper decode failed %s", target.c_str());
         }
@@ -188,6 +191,7 @@ void App::updateWallpaperThumbs() {
     for (int i = first; i <= last; ++i) {
         if (wpicker_.thumbState[static_cast<size_t>(i)] != 0) continue;
         Image img;
+        trimPageHistory();
         const bool ok = platform_.loadAlbumScreenshot(wpicker_.shots[static_cast<size_t>(i)].path, 256, img) &&
                         img.valid();
         if (ok) {
@@ -1478,8 +1482,7 @@ void App::changeFont(int delta) {
         showToast((ru() ? "Шрифт: " : "Font: ") + fontName(config_.font), 0);
     }
     topbarCacheValid_ = false;
-    bgCacheValid_ = false;
-    desktopSceneValid_ = false;
+    invalidatePageHistory();
     libCardSprites_.clear();
     libCardSpriteKeys_.clear();
     widgetSprites_.clear();
@@ -1907,15 +1910,30 @@ void App::openSwitchStockHome() {
     handleStockResult(res, "Не удалось открыть системное HOME-меню", "Could not open the stock HOME menu");
 }
 
+void App::requestAlbum() {
+    if (!platform_.isHomeMenuHost()) {
+        if (!platform_.openGallery()) showToast(tr("Альбом недоступен", "Album unavailable"), 0);
+        dirty_ = true;
+        return;
+    }
+    ConfirmState cs;
+    cs.action = ConfirmAction::OpenAlbum;
+    albumManualFocus_ = false;
+    cs.focus = (prevHeld_ & Btn::Next) ? 0 : 1;
+    cs.title = tr("Системный альбом", "System Album");
+    cs.message = tr("Удерживайте R и нажмите A. Не отпускайте R, пока не откроется Альбом. Без R стандартная настройка Atmosphère запускает Homebrew. Если вы меняли эту настройку, выберите «Открыть» с нужной кнопкой.",
+                    "Hold R and press A. Keep holding R until Album opens. Without R, Atmosphère normally starts Homebrew. If you changed this setting, select Open with your configured button.");
+    cs.confirmLabel = tr("Открыть", "Open");
+    cs.cancelLabel = tr("Отмена", "Cancel");
+    openConfirm(cs);
+}
+
 void App::activateSwitchFunction(int index) {
     switch (index) {
     case 0: openSwitchSystemSettings(); return;
     case 1: openSwitchSystemUpdate(); return;
     case 2: openSwitchStockHome(); return;
-    case 3:
-        if (!platform_.openGallery()) showToast(tr("Альбом недоступен", "Album unavailable"), 0);
-        dirty_ = true;
-        return;
+    case 3: requestAlbum(); return;
     case 4:
         if (!platform_.openControllersMenu())
             showToast(tr("Меню контроллеров недоступно", "Controllers menu unavailable"), 0);
@@ -2648,6 +2666,12 @@ void App::performDeleteLibraryItem(const std::string &itemId) {
 void App::performConfirm() {
     ConfirmAction act = confirm_.action;
     confirm_.action = ConfirmAction::None;
+    if (act == ConfirmAction::OpenAlbum) {
+        overlay_ = Overlay::None;
+        dirty_ = true;
+        if (!platform_.openGallery()) showToast(tr("Альбом недоступен", "Album unavailable"), 2);
+        return;
+    }
     if (act == ConfirmAction::PowerReboot || act == ConfirmAction::PowerShutdown) {
         const bool reboot = act == ConfirmAction::PowerReboot;
         saveConfig();

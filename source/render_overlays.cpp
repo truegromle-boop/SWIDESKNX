@@ -1141,7 +1141,7 @@ void App::drawConfirmOverlay(Canvas &c) {
         bts.weight = FontWeight::SemiBold;
         bts.size = 15.0f;
         bts.color = okFocus ? (danger ? rgb(38, 8, 14) : pal_.onAccent)
-                            : (danger ? mixc(pal_.danger, rgb(255, 255, 255), 0.30f) : pal_.onAccent);
+                            : (danger ? mixc(pal_.danger, rgb(255, 255, 255), 0.30f) : pal_.text);
         textVC(c, bx + bw * 0.5f, by, bh, bts,
                text_.ellipsize(bw - 28.0f, bts, confirm_.confirmLabel.empty() ? tr("Подтвердить", "Confirm") : confirm_.confirmLabel));
         addHit("confirm:ok", bx, by, bw, bh);
@@ -1171,6 +1171,7 @@ void App::drawConfirmOverlay(Canvas &c) {
     hs.size = 12.0f;
     hs.color = pal_.textFaint;
     textVC(c, px + pw * 0.5f, by + bh + 6.0f, 18.0f, hs,
+           isAlbumPrompt() ? tr("R + A открыть · B отмена", "R + A open · B cancel") :
            showCancel ? (cancelFocus ? tr("A / B — отмена", "A / B — cancel")
                                      : tr("A подтвердить · B отмена", "A confirm · B cancel"))
                       : tr("A или B — закрыть", "A or B — close"));

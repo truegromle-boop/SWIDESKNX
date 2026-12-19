@@ -7,6 +7,8 @@
 #include "text.h"
 #include "theme.h"
 #include "ui_layout.h"
+#include "idle_glow.h"
+#include "page_cache.h"
 
 #include <map>
 #include <set>
@@ -25,7 +27,7 @@ enum class MenuPurpose { CardContext, CardSize, CardCover, CardMove, LibItemMenu
 enum class ConfirmAction { None, DeleteDesktop, DeleteLibraryItem, ResetAppearance, ResetAllSettings,
                            InstallHomebrewMenu, RestoreHomebrewMenu, InstallHomeMenu, RestoreHomeMenu,
                            ReturnToSystemLauncher, LaunchClosingSuspended, CloseSuspendedApp,
-                           PowerReboot, PowerShutdown };
+                           PowerReboot, PowerShutdown, OpenAlbum };
 
 struct LibraryItem {
     std::string id;
@@ -165,10 +167,13 @@ public:
     bool isLocked() const { return locked_; }
     // Lightweight test/diagnostic accessors (read-only).
     bool isNetHelpOpen() const { return overlay_ == Overlay::NetHelp; }
+    bool isAlbumPrompt() const { return overlay_ == Overlay::Confirm && confirm_.action == ConfirmAction::OpenAlbum; }
+    bool albumOpenSelected() const { return isAlbumPrompt() && confirm_.focus == 0; }
     bool isLockExitActive() const { return lockExitActive_; }
     bool isTransitionActive() const { return transActive_; }
     const UpdateSnapshot &updateSnapshot() const { return update_; }
     uint64_t sampledHeapBytes() const { return sysInfo_.memoryKnown ? sysInfo_.memUsed : 0; }
+    unsigned pageReuseCount() const { return pageReuseCount_; }
     std::string dnsStatusText() const;
 
     // Layout constants.
@@ -270,6 +275,13 @@ private:
     Canvas desktopSceneCache_;
     std::string desktopSceneKey_;
     bool desktopSceneValid_ = false;
+    int sceneDesktop_ = -1;
+    desknx::PageHistory sceneHistory_, bgHistory_;
+    unsigned pageReuseCount_ = 0;
+    bool pageSceneHit_ = false, pageBgHit_ = false;
+    float pageSceneMs_ = 0, pageBgMs_ = 0;
+    void invalidatePageHistory();
+    void trimPageHistory();
     std::unordered_map<std::string, Canvas> libCardSprites_;
     std::unordered_map<std::string, std::string> libCardSpriteKeys_;
     float inputQuiet_ = 0.0f;
@@ -326,6 +338,7 @@ private:
     float parallaxX_ = 0.0f, parallaxY_ = 0.0f;
     bool parallaxAnimating_ = false;
     float selectionGlowTimer_ = 0.0f;
+    desknx::IdleGlow idleGlow_;
     Canvas topbarCache_;
     std::string topbarCacheKey_;
     bool topbarCacheValid_ = false;
@@ -512,6 +525,8 @@ private:
     void openSwitchSystemSettings();
     void openSwitchSystemUpdate();
     void openSwitchStockHome();
+    void requestAlbum();
+    bool albumManualFocus_ = false;
     void requestStockAccessViaLauncher(Overlay returnTo = Overlay::None);
     void handleStockResult(StockAppletResult res, const char *failRu, const char *failEn);
     void activateSwitchFunction(int index);

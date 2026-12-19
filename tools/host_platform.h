@@ -172,7 +172,7 @@ public:
     std::string fakeSerial = "XAW10075273452";
     // Simulated GitHub updater.
     bool updateAvailable = true;
-    std::string updateLatestVersion = "1.8.10";
+    std::string updateLatestVersion = "1.8.11";
     bool updateCheckFails = false;
     bool updateInstallFails = false;
     bool updateInstallSimulateDownloading = false; // leave a busy Downloading phase with speed

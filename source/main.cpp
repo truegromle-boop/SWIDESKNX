@@ -119,12 +119,17 @@ int desknxRunUi() {
     u64 perfWindowStart = armGetSystemTick();
     u64 perfSum = 0, perfMax = 0, renderSum = 0, presentSum = 0;
     u32 perfFrames = 0, perfRedraws = 0;
+    u64 logMax = 0, pollMax = 0;
     const u64 ticksPerFrame = std::max<u64>(1ull, tickFreq / 60ull);
     u64 frameDeadline = armGetSystemTick() + ticksPerFrame;
     while (true) {
+        const u64 beforeLog = armGetSystemTick();
         logTick();
+        const u64 beforePoll = armGetSystemTick();
+        logMax = std::max(logMax, beforePoll - beforeLog);
         if (hostMode) {
             platform->menuHostPoll();
+            pollMax = std::max(pollMax, armGetSystemTick() - beforePoll);
             if (app.quitRequested()) break;
             if (!platform->menuHostShouldRender()) {
                 platform->menuHostWaitBackground();
@@ -137,6 +142,7 @@ int desknxRunUi() {
             if (!appletAlive || app.quitRequested()) break;
         }
         const u64 nowTick = armGetSystemTick();
+        if (!hostMode) pollMax = std::max(pollMax, nowTick - beforePoll);
         float dt = 1.0f / 60.0f;
         if (haveLast && nowTick > lastTick) {
             const double seconds = static_cast<double>(nowTick - lastTick) / static_cast<double>(tickFreq);
@@ -188,12 +194,14 @@ int desknxRunUi() {
         if (frameDur > perfMax) perfMax = frameDur;
         if (nowTick - perfWindowStart >= tickFreq * 2ull && perfFrames > 0) {
             const double toMs = 1000.0 / static_cast<double>(tickFreq);
-            LOG_INFO("main: perf frames=%u redraws=%u work_avg_ms=%.1f max_ms=%.1f render_avg_ms=%.1f present_avg_ms=%.1f",
+            LOG_INFO("main: perf frames=%u redraws=%u work_avg_ms=%.1f max_ms=%.1f render_avg_ms=%.1f present_avg_ms=%.1f log_max_ms=%.1f poll_max_ms=%.1f heap_kib=%llu",
                      static_cast<unsigned>(perfFrames), static_cast<unsigned>(perfRedraws),
                      static_cast<double>(perfSum) / static_cast<double>(perfFrames) * toMs,
                      static_cast<double>(perfMax) * toMs,
                      static_cast<double>(renderSum) / static_cast<double>(perfFrames) * toMs,
-                     static_cast<double>(presentSum) / static_cast<double>(perfFrames) * toMs);
+                     static_cast<double>(presentSum) / static_cast<double>(perfFrames) * toMs,
+                     logMax * toMs, pollMax * toMs, static_cast<unsigned long long>(app.sampledHeapBytes() / 1024));
+            logMax = pollMax = 0;
             perfWindowStart = nowTick;
             perfSum = 0;
             perfMax = 0;

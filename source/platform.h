@@ -157,6 +157,7 @@ enum LifecycleEvent : uint32_t {
     LifecycleDocked = 1u << 3,
     LifecyclePerformanceChanged = 1u << 4,
     LifecycleWake = 1u << 5,
+    LifecycleAlbumFailed = 1u << 6,
 };
 
 // Result of trying to open a stock Switch system screen. On retail Switch 1

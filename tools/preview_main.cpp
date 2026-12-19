@@ -5,6 +5,7 @@
 #include "../source/app.h"
 #include "host_platform.h"
 #include "album_fixtures.h"
+#include "../source/album_guard.h"
 #include "../source/album_util.h"
 #include "../source/cache_policy.h"
 #include "../source/resource_limits.h"
@@ -336,6 +337,45 @@ static float testContrast(RGBA a, RGBA b) {
 
 static void scnSelfTest() {
     std::printf("=== selftest begin ===\n");
+    {
+        desknx::album::Guard guard{};
+        check(!guard.expired(10000), "album_guard.initially_inactive");
+        guard.start(10000);
+        guard.observe(false, false);
+        check(!guard.expired(17999), "album_guard.before_timeout");
+        check(guard.expired(18000), "album_guard.at_timeout");
+        check(guard.expired(18001), "album_guard.after_timeout");
+
+        guard.start(20000);
+        guard.observe(true, false);
+        guard.observe(false, false);
+        check(!guard.expired(40000), "album_guard.background_disarms");
+        guard.start(40000);
+        check(guard.expired(48000), "album_guard.restart_after_background");
+
+        guard.start(50000);
+        guard.observe(false, true);
+        guard.observe(false, false);
+        check(!guard.expired(70000), "album_guard.sleep_disarms");
+        guard.start(70000);
+        check(guard.expired(78000), "album_guard.restart_after_sleep");
+
+        guard.start(80000);
+        guard.reset();
+        check(!guard.expired(90000), "album_guard.reset_disarms");
+        guard.start(90000);
+        check(!guard.expired(97999) && guard.expired(98000), "album_guard.restart_after_reset");
+        using Action = desknx::album::Guard::Action;
+        check(guard.poll(98000) == Action::Probe && guard.poll(99499) == Action::None &&
+              guard.poll(99500) == Action::Probe && guard.poll(101000) == Action::Probe &&
+              guard.poll(102500) == Action::GiveUp && guard.poll(105000) == Action::None,
+              "album_guard.bounded_retries_on_ipc_failure");
+        guard.start(110000);
+        check(guard.poll(118000) == Action::Probe, "album_guard.rearm_after_failure");
+        guard.exitAccepted();
+        check(guard.poll(119500) == Action::ExitPending && guard.poll(121000) == Action::ExitPending &&
+              guard.poll(122500) == Action::GiveUp, "album_guard.no_duplicate_exit");
+    }
     // --- Config: v1 migration, roundtrip, rejection, sanitisation -------------------------------
     {
         Config c;

@@ -150,7 +150,7 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
 > и реальный рендер проверяются только на консоли. Скриншоты в сценариях —
 > синтетические фикстуры.
 
-## 2. Чек-лист проверки на консоли (1.8.7-1.8.9)
+## 2. Чек-лист проверки на консоли (1.8.7-1.8.10)
 
 Перед релизом или после изменений в Switch-бэкенде:
 
@@ -226,14 +226,14 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     `hbmenu.nro.bak` (`menu: restore ok`), сам DeskNX остаётся в
     `switch/de/desknx.nro`. Для NRO-режима на экране честно указано, что
     системное HOME-меню заменяет только отдельный пакет `desknx_qlaunch.nsp`.
-14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.9):** скопировать `desknx.nro` и
+14. **DeskNX как HOME-меню (qlaunch, 1.8.1-1.8.10):** скопировать `desknx.nro` и
     `desknx_qlaunch.nsp` в `sdmc:/switch/de/`; Settings → System → «Меню и
     лаунчер» → «Установить DeskNX как HOME-меню» → проверка предупреждения
     (риск CFW/бан, восстановление) → Right + A. В логе
     `qlaunch: hbl-applet prepared`, `qlaunch: hbmenu backup created` (при
     необходимости), `qlaunch: install ok`.
     Перезагрузить консоль: должен открыться рабочий стол DeskNX как HOME-меню;
-    в логе `qlaunch: start version=1.8.9 ... (HOME menu host)`,
+    в логе `qlaunch: start version=1.8.10 ... (HOME menu host)`,
     `qlaunch: initial focus=1`, `qlaunch: host ready (Home menu host)`,
     `qlaunch: foreground focus=...` (1.8.3: синхронизация с реальным focus
     state, а не ожидание сообщения AM — иначе был чёрный экран после
@@ -318,9 +318,17 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
     (если AM не прислал foreground сам, дополнительно будет fallback
     `qlaunch: request foreground source=applet-finished ok`); после возврата
     меню работает. При ошибке запуска показывается существующий тост
-    «недоступно», в логе WARN с кодом; ожидание ограничено 2 с на создание и
-    2 с на старт, UI не зависает навсегда; повторный запуск при уже активном
+    «недоступно», в логе WARN; ожидание события готовности перед созданием и
+    стартом по 500 мс для Альбома, по 2 с для остальных; повторный запуск при уже активном
     апплете отклоняется с WARN в логе.
+    **Альбом 1.8.10:** после сохранения прогресса без свёрнутой игры нажать
+    папку вверху один раз. Если открылся Альбом, листать 15 с, вернуться HOME,
+    проверить отзывчивость стола и повторить через «Функции Switch». При сбое
+    не повторять, один раз нажать HOME. Нужны `openGallery begin`, `stock`,
+    `album handoff unconfirmed`, `album recovery request`, `applet result`,
+    `applet finished`, `main: perf` (какие есть). После перезапуска первым делом
+    скопировать `sdmc:/switch/DeskNX/desknx-last.log` (до 64 КиБ полных строк
+    основного лога до ротации, best effort, может содержать несколько сессий).
     **Возврат в системный лаунчер:** Power → «Вернуться в системный лаунчер»
     (или та же строка в «Меню и лаунчер» / Settings → About) → диалог с
     «Отменой» по умолчанию → Right + A: в логе `qlaunch: restore ok`,
@@ -580,8 +588,8 @@ Win98 solid accent), `fontspec` (custom TTF save + persistence), `honest`
   `sdmc:/switch/DeskNX/desknx-live.log` (закрытый файл, хвост последних
   64 КиБ; пишется на старте, в пределах ~15 с после новых строк, в том числе
   в фоне qlaunch, и при выходе); отчёт диагностики — `diagnostics.txt`.
-- Полезные маркеры: `=== DeskNX 1.8.9 log start`, `main: start version=1.8.9
-  build=...`, `qlaunch: start version=1.8.9`, `qlaunch: initial focus=`,
+- Полезные маркеры: `=== DeskNX 1.8.10 log start`, `main: start version=1.8.10
+  build=...`, `qlaunch: start version=1.8.10`, `qlaunch: initial focus=`,
   `qlaunch: host ready`, `qlaunch: display handoff mode=default`,
   `qlaunch: applet msg=`, `qlaunch: launch save check title=`,
   `qlaunch: launch created title=`, `qlaunch: launch start begin title=`,

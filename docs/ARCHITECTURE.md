@@ -1,6 +1,6 @@
-# DeskNX — архитектура (v1.8.9)
+# DeskNX: архитектура (v1.8.10)
 
-Документ описывает фактическое устройство проекта в версии 1.8.9 и честно
+Документ описывает фактическое устройство проекта в версии 1.8.10 и честно
 отмечает, что ещё остаётся техническим долгом (см. `docs/MASTER_PLAN.md`).
 
 ## 1. Слои
@@ -340,10 +340,19 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
   (`-DDESKNX_QLAUNCH`) штатные апплеты Альбом, Контроллеры, Mii-редактор и
   Профиль пользователя запускаются из «Функций Switch» асинхронно.
   `qlCreateForegroundApplet`/`qlStartForegroundApplet` повторяют IPC-команды
-  создания/старта library applet с ограниченным ожиданием (таймаут 2 с на
-  создание и старт) вместо блокирующих libnx-хелперов
+  создания/старта library applet с ограниченным ожиданием события готовности
+  (по 500 мс для Альбома с 1.8.10, по 2 с для остальных; это не лимит IPC) вместо блокирующих libnx-хелперов
   `appletCreateLibraryApplet`/`appletHolderStart`; аргументы передаются через
   `libappletArgsPush` и `libappletPushInData`.
+  В HOME Альбом получает `ShowAllAlbumFilesForHomeMenu` и звук запуска.
+  `album_guard.h` отсчитывает 8 с только до передачи управления. Уход в фон,
+  потеря фокуса по сообщению AM, сон и запрос выхода выключают таймер.
+  Если AM по запросу подтверждает фокус DeskNX, отправляется однократный
+  RequestExit. При ошибке IPC до трёх попыток с интервалом 1,5 с, после принятия
+  запроса только наблюдение. Это не гарантия завершения: holder остаётся до сигнала выхода,
+  HOME сохраняет обычный путь закрытия. Код выхода пишется до освобождения.
+  `main: perf` включает максимум времени logTick и опроса цикла, а также
+  последнее измерение памяти аллокатора в КиБ (0 при отсутствии данных).
   `openGallery`/`openControllersMenu`/`openMiiEditor`/`openUserProfile`
   возвращают `true` сразу после успешного старта, поэтому UI-поток и
   `menuHostPoll` продолжают работать. Вид апплета отслеживается
@@ -610,7 +619,7 @@ main.cpp (libnx: framebuffer, 60 Hz pacing, present)
 
 ## 6. Сборка, идентичность, CI
 
-- `Makefile`: `APP_VERSION=1.8.9`, `BUILD_ID=$(git rev-parse --short HEAD)` →
+- `Makefile`: `APP_VERSION=1.8.10`, `BUILD_ID=$(git rev-parse --short HEAD)` →
   `-DDESKNX_VERSION`, `-DDESKNX_BUILD_ID`; `version.h` даёт fallback для host.
   `Makefile.qlaunch` собирает `desknx_qlaunch.nsp` из `source` + `source/qlaunch`
   с `APP_JSON=source/qlaunch/desknx_qlaunch.json` (devkitPro `elf2nso`/`npdmtool`/

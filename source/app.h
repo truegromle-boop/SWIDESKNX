@@ -168,6 +168,7 @@ public:
     bool isLockExitActive() const { return lockExitActive_; }
     bool isTransitionActive() const { return transActive_; }
     const UpdateSnapshot &updateSnapshot() const { return update_; }
+    uint64_t sampledHeapBytes() const { return sysInfo_.memoryKnown ? sysInfo_.memUsed : 0; }
     std::string dnsStatusText() const;
 
     // Layout constants.

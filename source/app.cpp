@@ -2182,6 +2182,8 @@ void App::handleAction(const std::string &action) {
 
 void App::applyLifecycle(uint32_t events, const RawInput &input, bool &swallowInput) {
     if (events == 0) return;
+    if (events & LifecycleAlbumFailed)
+        showToast(tr("Не удалось открыть Альбом", "Could not open Album"), 2);
     const bool focusLost = (events & LifecycleFocusLost) != 0;
     const bool focusGained = (events & LifecycleFocusGained) != 0;
     const bool docked = (events & LifecycleDocked) != 0;

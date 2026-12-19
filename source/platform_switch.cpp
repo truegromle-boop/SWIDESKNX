@@ -12,6 +12,7 @@
 #include "model.h"
 #include "qlaunch_assets.h"
 #include "stock_applet_args.h"
+#include "album_guard.h"
 #include "switch_cache_codec.h"
 #include "album_util.h"
 #include "update_util.h"
@@ -3150,10 +3151,20 @@ public:
     bool openGallery() override {
         LOG_INFO("platform: openGallery begin");
 #ifdef DESKNX_QLAUNCH
-        const u8 arg = static_cast<u8>(AlbumLaArg_ShowAllAlbumFiles);
+        if (qlAppletActive_ || !qlForeground_ || qlSleeping_) return false;
+        // Never run an alternate loader as Album or delete foreign files.
+        for (const char *path : {"/exefs/main", "/exefs/main.npdm", "/exefs.nsp"}) {
+            struct stat st {};
+            if (stat((std::string(kPhotoViewerRoot) + path).c_str(), &st) == 0 || errno != ENOENT) {
+                LOG_WARN("qlaunch: album blocked: PhotoViewer override or SD error (%s)", path);
+                return false;
+            }
+        }
+        const u8 arg = static_cast<u8>(AlbumLaArg_ShowAllAlbumFilesForHomeMenu);
         LibAppletArgs common {};
         libappletArgsCreate(&common, 0x10000);
-        libappletArgsSetPlayStartupSound(&common, false);
+        libappletArgsSetPlayStartupSound(&common, true);
+        LOG_INFO("qlaunch: album HOME args ready");
         return qlStartStockApplet(AppletId_LibraryAppletPhotoViewer, QlAppletKind::Album, &common, &arg,
                                   sizeof(arg));
 #else
@@ -3905,6 +3916,7 @@ public:
             if (qlAppletActive_) qlRequestAppletExit("launch-request");
         }
         qlFinishAppletHolderIfDone();
+        qlCheckAlbumHandoff();
         if (qlPendingLaunch_ && !qlAppletActive_) {
             const uint64_t tid = qlPendingLaunchTitle_;
             const AccountUid uid = qlPendingLaunchUid_;
@@ -4065,8 +4077,15 @@ private:
             return false;
         };
         qlCloseAppletHolder();
-        Result rc = qlCreateForegroundApplet(qlApplet_, id, 2'000'000'000ULL);
+        const bool album = kind == QlAppletKind::Album;
+        // Allow delayed readiness after wake, without two 2-second UI stalls.
+        const u64 waitNs = album ? 500'000'000ULL : 2'000'000'000ULL;
+        LOG_INFO("qlaunch: stock create begin kind=%s", kindName);
+        const u64 createTick = armGetSystemTick();
+        Result rc = qlCreateForegroundApplet(qlApplet_, id, waitNs);
+        LOG_INFO("qlaunch: stock create_ms=%llu", (unsigned long long)ticksToMs(armGetSystemTick() - createTick));
         if (R_FAILED(rc)) return fail("create", rc);
+        LOG_INFO("qlaunch: stock created kind=%s", kindName);
         if (commonArgs) {
             LibAppletArgs args = *commonArgs;
             rc = libappletArgsPush(&args, &qlApplet_);
@@ -4080,8 +4099,12 @@ private:
             rc = libappletPushInData(&qlApplet_, inData2, inData2Size);
             if (R_FAILED(rc)) return fail("data2", rc);
         }
-        rc = qlStartForegroundApplet(qlApplet_, 2'000'000'000ULL);
+        LOG_INFO("qlaunch: stock start begin kind=%s", kindName);
+        const u64 startTick = armGetSystemTick();
+        rc = qlStartForegroundApplet(qlApplet_, waitNs);
+        LOG_INFO("qlaunch: stock start_ms=%llu", (unsigned long long)ticksToMs(armGetSystemTick() - startTick));
         if (R_FAILED(rc)) return fail("start", rc);
+        if (album) albumGuard_.start(ticksToMs(armGetSystemTick()));
         qlAppletActive_ = true;
         qlAppletExitRequested_ = false;
         qlAppletKind_ = kind;
@@ -4151,6 +4174,7 @@ private:
     }
 
     void qlSetForeground(bool fg) {
+        albumGuard_.observe(!fg, qlSleeping_);
         if (fg && qlSleeping_) {
             // Foreground/focus confirmation can arrive before or instead of the
             // wake applet message. Never leave the render gate stuck in sleep.
@@ -4400,6 +4424,7 @@ private:
     }
 
     void qlRequestAppletExit(const char *reason) {
+        albumGuard_.reset();
         if (!qlAppletActive_ || qlAppletExitRequested_) return;
         qlAppletExitRequested_ = true;
         LOG_INFO("qlaunch: applet exit request kind=%s reason=%s", qlAppletKindName(qlAppletKind_), reason);
@@ -4419,6 +4444,7 @@ private:
     void qlStartSleep(const char *why) {
         if (qlSleeping_) return;
         qlSleeping_ = true;
+        albumGuard_.reset();
         LOG_INFO("qlaunch: sleep sequence source=%s", why);
         const Result rc = appletStartSleepSequence(true);
         logWriteResult(R_FAILED(rc) ? LogLevel::Warn : LogLevel::Info, "qlaunch: StartSleepSequence", rc);
@@ -4452,6 +4478,8 @@ private:
     void qlHandleAppletMessage(uint32_t msg) {
         LOG_INFO("qlaunch: applet msg=%u focus=%d", msg, static_cast<int>(appletGetFocusState()));
         appletProcessMessage(msg); // updates libnx focus/operation/performance caches; ExitRequest return ignored
+        if (msg == AppletMessage_FocusStateChanged)
+            albumGuard_.observe(appletGetFocusState() != AppletFocusState_InFocus, qlSleeping_);
         switch (msg) {
         case 1: // ChangeIntoForeground
             qlSetForeground(true);
@@ -4526,10 +4554,48 @@ private:
         return true;
     }
 
+    void qlCheckAlbumHandoff() {
+        if (!qlAppletActive_ || qlAppletKind_ != QlAppletKind::Album) return;
+        albumGuard_.observe(!qlForeground_, qlSleeping_);
+        using Action = desknx::album::Guard::Action;
+        switch (albumGuard_.poll(ticksToMs(armGetSystemTick()))) {
+        case Action::None: return;
+        case Action::ExitPending: LOG_WARN("qlaunch: album exit pending"); return;
+        case Action::GiveUp: LOG_WARN("qlaunch: album recovery exhausted; waiting for HOME or exit"); return;
+        case Action::Probe: break;
+        }
+        // Recheck AM directly: libnx's focus cache may be stale. Never force
+        // termination on elapsed time alone. HOME remains available for exit.
+        Service *getter = appletGetServiceSession_CommonStateGetter();
+        if (!getter || !serviceIsActive(getter)) {
+            LOG_WARN("qlaunch: album focus service unavailable");
+            return;
+        }
+        serviceAssumeDomain(getter);
+        u8 focus = 0;
+        const Result rc = serviceDispatchOut(getter, 9, focus);
+        LOG_WARN("qlaunch: album handoff unconfirmed focus=%u rc=0x%X", unsigned(focus), unsigned(rc));
+        if (R_FAILED(rc)) return;
+        if (focus != AppletFocusState_InFocus) { albumGuard_.reset(); return; }
+        if (appletHolderCheckFinished(&qlApplet_)) return;
+        const Result exitRc = appletHolderRequestExit(&qlApplet_);
+        logWriteResult(LogLevel::Warn, "qlaunch: album recovery request", exitRc);
+        if (R_SUCCEEDED(exitRc)) {
+            albumGuard_.exitAccepted();
+            qlLifecyclePending_ |= LifecycleAlbumFailed;
+        }
+    }
+
     void qlFinishAppletHolderIfDone() {
         if (!qlAppletActive_) return;
         if (!appletHolderCheckFinished(&qlApplet_)) return;
         appletHolderJoin(&qlApplet_);
+        const auto reason = appletHolderGetExitReason(&qlApplet_);
+        albumGuard_.reset();
+        LOG_INFO("qlaunch: applet result kind=%s reason=%d", qlAppletKindName(qlAppletKind_), int(reason));
+        if (qlAppletKind_ == QlAppletKind::Album && !qlAppletExitRequested_ &&
+            (reason == LibAppletExitReason_Unexpected || reason == LibAppletExitReason_Abnormal))
+            qlLifecyclePending_ |= LifecycleAlbumFailed;
         appletHolderClose(&qlApplet_);
         qlApplet_ = {};
         qlAppletActive_ = false;
@@ -4570,6 +4636,7 @@ private:
     bool qlAppSuspended_ = false;
     AppletHolder qlApplet_ {};
     bool qlAppletActive_ = false;
+    desknx::album::Guard albumGuard_;
     bool qlAppletExitRequested_ = false;
     QlAppletKind qlAppletKind_ = QlAppletKind::None;
     std::string qlAppletPath_;

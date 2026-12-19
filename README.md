@@ -11,6 +11,14 @@ controls, atomic config persistence, and honest error/unavailable states.
 
 ## Status
 
+- **1.8.10: Album launch and stall diagnostics.** The HOME host now uses
+  PhotoViewer's HOME argument and refuses to launch over an ExeFS replacement.
+  Each launchable-event wait for Album is limited to 500 ms. If handoff is
+  still unconfirmed after 8 seconds and AM confirms DeskNX has focus, request
+  a graceful exit once. No forced timeout for browsing. NRO launch is unchanged.
+  Startup saves up to 64 KiB of previous complete log lines in `desknx-last.log`.
+  The reported slowdown still needs console verification (TESTING.md, step 14).
+
 - Application code, Switch platform backend and CI build are implemented.
 - Builds with devkitPro locally and in GitHub Actions; CI runs the host test
   suite (scenarios + self-test), an ASan/UBSan host job, and the NRO build, and

@@ -24,6 +24,9 @@ constexpr const char *kLogDir = "sdmc:/switch/DeskNX";
 constexpr const char *kLogPath = "sdmc:/switch/DeskNX/desknx.log";
 constexpr const char *kPrevLogPath = "sdmc:/switch/DeskNX/desknx-prev.log";
 constexpr const char *kLiveLogPath = "sdmc:/switch/DeskNX/desknx-live.log";
+constexpr const char *kLastLogPath = "sdmc:/switch/DeskNX/desknx-last.log";
+constexpr const char *kLastTempPath = "sdmc:/switch/DeskNX/desknx-last.log.tmp";
+constexpr const char *kLastBackupPath = "sdmc:/switch/DeskNX/desknx-last.log.bak";
 constexpr size_t kMaxLogBytes = 512u * 1024u;
 constexpr size_t kLiveTailBytes = desknx::logring::TailBuffer::kCapacity;
 constexpr size_t kAppTextMax = 64;
@@ -42,7 +45,8 @@ volatile std::sig_atomic_t gNoSnapshot = 0;
 
 desknx::logring::TailBuffer gRing;
 Mutex gRingMutex = 0;
-char gSnapshot[kLiveTailBytes];
+// One extra byte lets startup check whether the tail begins at a line boundary.
+char gSnapshot[kLiveTailBytes + 1];
 std::atomic_flag gSnapshotBusy = ATOMIC_FLAG_INIT;
 bool gSnapshotArmed = false;
 bool gSnapshotDirty = false;
@@ -80,8 +84,8 @@ void rotateIfNeeded() {
 // Raw-descriptor writes keep the crash path free of stdio locks. The log is
 // written line by line, so even a sudden fatal error leaves the last stage on
 // the SD card.
-void writeAll(int fd, const char *data, size_t len) {
-    if (fd < 0) return;
+bool writeAll(int fd, const char *data, size_t len) {
+    if (fd < 0) return false;
     size_t off = 0;
     while (off < len) {
         const ssize_t n = ::write(fd, data + off, len - off);
@@ -90,9 +94,63 @@ void writeAll(int fd, const char *data, size_t len) {
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
-            break;
+            return false;
         }
     }
+    return true;
+}
+
+bool publishLastLog() {
+    if (rename(kLastTempPath, kLastLogPath) == 0) return true;
+    // Some filesystems cannot rename over an existing file. Keep the old
+    // snapshot recoverable until the new one has been moved into place.
+    if (errno != EEXIST) return false;
+    if (remove(kLastBackupPath) != 0 && errno != ENOENT) return false;
+    if (rename(kLastLogPath, kLastBackupPath) != 0) return false;
+    if (rename(kLastTempPath, kLastLogPath) != 0) {
+        rename(kLastBackupPath, kLastLogPath);
+        return false;
+    }
+    remove(kLastBackupPath);
+    return true;
+}
+
+// Called before rotation and before arming live snapshots. Read only the
+// final window, never modifying the source or publishing a partial write.
+void saveLastLog() {
+    const int src = ::open(kLogPath, O_RDONLY);
+    if (src < 0) return;
+    const off_t end = ::lseek(src, 0, SEEK_END);
+    const off_t window = static_cast<off_t>(sizeof(gSnapshot));
+    const off_t start = end > window ? end - window : 0;
+    if (end <= 0 || ::lseek(src, start, SEEK_SET) != start) {
+        ::close(src);
+        return;
+    }
+    const size_t len = static_cast<size_t>(end - start);
+    size_t got = 0;
+    while (got < len) {
+        const ssize_t n = ::read(src, gSnapshot + got, len - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += static_cast<size_t>(n);
+    }
+    if (::close(src) != 0 || got != len) return;
+
+    size_t first = 0;
+    if (len > kLiveTailBytes) {
+        while (first < len && gSnapshot[first] != '\n') ++first;
+        if (first == len) return;
+        ++first;
+    }
+    size_t last = len;
+    while (last > first && gSnapshot[last - 1] != '\n') --last;
+    if (first == last) return;
+
+    const int dst = ::open(kLastTempPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (dst < 0) return;
+    const bool saved = writeAll(dst, gSnapshot + first, last - first) && fsync(dst) == 0;
+    if (::close(dst) != 0 || !saved || !publishLastLog()) remove(kLastTempPath);
 }
 
 void writeRaw(const char *line, size_t len) {
@@ -123,7 +181,7 @@ void writeLiveSnapshot(bool force) {
     bool have = false;
     mutexLock(&gRingMutex);
     if (gSnapshotArmed && (force || gSnapshotDirty)) {
-        len = gRing.copyTo(gSnapshot, sizeof(gSnapshot));
+        len = gRing.copyTo(gSnapshot, kLiveTailBytes);
         gSnapshotDirty = false;
         gLastSnapshotTick = armGetSystemTick();
         have = true;
@@ -131,6 +189,7 @@ void writeLiveSnapshot(bool force) {
     mutexUnlock(&gRingMutex);
 
     if (have) {
+        const u64 writeStart = armGetSystemTick();
         const int fd = ::open(kLiveLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (fd >= 0) {
             char header[192];
@@ -143,6 +202,14 @@ void writeLiveSnapshot(bool force) {
             if (len > 0) writeAll(fd, gSnapshot, len);
             fsync(fd);
             ::close(fd);
+        }
+        const u64 elapsed = armGetSystemTick() - writeStart;
+        if (gTickFreq && elapsed > gTickFreq / 50) {
+            // Raw only: logging recursively here would schedule another snapshot.
+            char note[96];
+            const int size = std::snprintf(note, sizeof(note), "W log: live snapshot slow ms=%llu\n",
+                                           (unsigned long long)(elapsed * 1000 / gTickFreq));
+            if (size > 0 && size < int(sizeof(note))) writeRaw(note, size);
         }
     }
     gSnapshotBusy.clear(std::memory_order_release);
@@ -159,6 +226,10 @@ void logInit(const char *appName, const char *appVersion) {
     if (freq != 0) gTickFreq = freq;
 
     ensureLogDir();
+    if (!gSnapshotBusy.test_and_set(std::memory_order_acquire)) {
+        saveLastLog();
+        gSnapshotBusy.clear(std::memory_order_release);
+    }
     rotateIfNeeded();
     gFd = ::open(kLogPath, O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (gFd >= 0) {
